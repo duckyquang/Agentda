@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { amendmentReason } from '@agentda/core'
-import type { ApprovalQueue, ApprovalRequest, Db, Persona, PersonaPatch } from '@agentda/core'
+import type { ApprovalQueue, ApprovalRequest, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec } from '@agentda/core'
 
 // Loopback-only control API for the desktop app.
 //
@@ -47,6 +47,22 @@ export interface ApiDeps {
   // turning it on — and say that they have.
   routineSteps: (botId: string, routineId: string) => { path: string; source: string } | undefined
   reviewRoutine: (botId: string, routineId: string, reviewed: boolean) => void
+  // Rooms: group chats where bots discuss with each other. Optional so a
+  // client built before rooms still constructs.
+  rooms?: {
+    list: () => unknown[]
+    messages: (id: string, limit?: number) => RoomMessage[]
+    board: (id: string) => string
+    post: (id: string, text: string) => string // returns the discussion id
+    stop: (id: string) => boolean
+    create: (spec: RoomSpec) => Room
+  }
+  // Event triggers: fires a bot's webhook trigger. Returns an HTTP status and
+  // message; the route itself authenticates with the trigger's secret, not the
+  // control token, because the caller is GitHub or Stripe, not the app.
+  // Every trigger with its webhook URL and secret, for the app only.
+  triggers?: () => unknown[]
+  webhook?: (bot: string, trigger: string, req: { headers: Record<string, string | string[] | undefined>; body: Buffer }) => Promise<{ status: number; message: string }>
 }
 
 // What the browser server is told to do next. Frames flow one way; this is the
@@ -101,6 +117,32 @@ export class ControlApi {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       const json = (code: number, body: unknown) =>
         res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+
+      // Event-trigger webhooks (SPEC T3). Before the host and token checks on
+      // purpose: the caller is GitHub or Stripe through a tunnel, so it neither
+      // knows the control token nor uses a loopback Host header. It is
+      // authenticated by the trigger's own secret instead, and reaches nothing
+      // but "start this bot's turn with this payload as untrusted data".
+      const hookRoute = /^\/hooks\/([\w-]+)\/([\w-]+)$/.exec(url.pathname)
+      if (hookRoute) {
+        if (!this.deps.webhook) return void json(404, { error: 'no triggers' })
+        if (req.method !== 'POST') return void json(405, { error: 'POST only' })
+        const chunks: Buffer[] = []
+        let size = 0
+        for await (const c of req) {
+          size += (c as Buffer).length
+          if (size > 1_000_000) {
+            // Answer and hang up: otherwise the sender keeps streaming a body
+            // nobody will read, and the socket stays open until it gives up.
+            res.writeHead(413, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify({ error: 'payload too large' }))
+            req.destroy()
+            return
+          }
+          chunks.push(c as Buffer)
+        }
+        const r = await this.deps.webhook(hookRoute[1], hookRoute[2], { headers: req.headers, body: Buffer.concat(chunks) })
+        return void json(r.status, { message: r.message })
+      }
 
       // Only names we expect may talk to us. Without this a page on the open
       // internet could DNS-rebind to 127.0.0.1 and then answer approvals — the
@@ -306,6 +348,32 @@ export class ControlApi {
           return void json(400, { error: (err as Error).message })
         }
       }
+
+      const roomRoute = /^\/api\/rooms\/([\w-]+)\/(messages|board|post|stop)$/.exec(url.pathname)
+      if (this.deps.rooms && (url.pathname === '/api/rooms' || roomRoute)) {
+        const rooms = this.deps.rooms
+        try {
+          if (req.method === 'GET' && url.pathname === '/api/rooms') return void json(200, { rooms: rooms.list() })
+          if (req.method === 'POST' && url.pathname === '/api/rooms') return void json(200, { room: rooms.create((await readBody(req)) as RoomSpec) })
+          if (roomRoute && req.method === 'GET' && roomRoute[2] === 'messages') {
+            const asked = Number(url.searchParams.get('limit') ?? 200)
+            const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 1000) : 200
+            return void json(200, { messages: rooms.messages(roomRoute[1], limit) })
+          }
+          if (roomRoute && req.method === 'GET' && roomRoute[2] === 'board') return void json(200, { board: rooms.board(roomRoute[1]) })
+          if (roomRoute && req.method === 'POST' && roomRoute[2] === 'post') {
+            const text = String((await readBody(req)).text ?? '').trim()
+            if (!text) return void json(400, { error: 'text is required' })
+            return void json(200, { discussion: rooms.post(roomRoute[1], text) })
+          }
+          if (roomRoute && req.method === 'POST' && roomRoute[2] === 'stop') return void json(200, { stopped: rooms.stop(roomRoute[1]) })
+        } catch (err) {
+          return void json(400, { error: (err as Error).message })
+        }
+        return void json(405, { error: 'method not allowed' })
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/triggers') return void json(200, { triggers: this.deps.triggers?.() ?? [] })
 
       if (req.method === 'GET' && url.pathname === '/api/audit') {
         const asked = Number(url.searchParams.get('limit') ?? 100)

@@ -65,7 +65,30 @@ Multi-bot threads. Several bots can share one thread, from the MVP onward. Addre
 
 Memory. Two layers. Session transcripts come free from the CLIs (`claude --resume`, `codex exec resume`), giving each bot conversational continuity. On top, each bot keeps durable notes as plain Markdown files in its folder (contacts, preferences, running state of long tasks), injected into context each run and editable like any other file on your disk.
 
+Rooms. A group chat for bots. You post once, and the members discuss it in one shared transcript that each of them reads before it speaks, each in a role (lead, researcher, critic, engineer, planner, writer, analyst, scribe, ops, or your own brief). There are three protocols: *moderated*, where the lead calls on members, reviews and concludes; *round-robin*, where everyone speaks each round until a whole round passes; and *parallel*, a brainstorm where everyone answers at once and the lead synthesises. Decisions get pinned to a shared board. Every room turn still goes through the gate, and approval cards from a room reach you in the room's thread. That is the gap reviewers point out in Grok Bot's group chats. See [docs/rooms.md](docs/rooms.md).
+
+Coding hands. `code = true` gives any bot, on any provider, Claude Code's toolset: read, write, exact-string edit, multi-edit, glob, grep, bash with background jobs, git, todos and web fetch. Two things go further than Claude Code: an edit is refused unless the file was read first and hasn't changed since, and every write is checkpointed so `undo` can put it back. See [docs/coding.md](docs/coding.md).
+
+Connectors. There are 50 services and 282 tools, each tool classed as read, write, outbound or destructive: Google Workspace (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts, Forms), Microsoft 365 (Outlook mail and calendar, OneDrive, Teams, SharePoint), GitHub, GitLab, Linear, Jira, Confluence, Sentry, Vercel, Figma, Slack, Discord, Twilio, SendGrid, Zoom, WhatsApp, Notion, Trello, Asana, Todoist, Airtable, ClickUp, Dropbox, Calendly, HubSpot, Salesforce, Stripe, Shopify, Zendesk, Intercom, Pipedrive, Mailchimp, Brave Search, Tavily, Wikipedia, RSS, X and a safe web fetch. Reads are auto-approved, and sends and deletes keep asking even in Auto. `pnpm connect google|microsoft` runs the OAuth consent flow once. Every connector is contract-tested against a mock of the vendor's documented API. None has run against a real account yet, and [docs/connectors.md](docs/connectors.md) says so per service.
+
+Triggers and skills. Webhooks (HMAC-verified, GitHub and Stripe style) and directory watches start a bot when something happens, with the payload fenced as untrusted ([docs/triggers.md](docs/triggers.md)). Skills are `skills/<name>/SKILL.md` files: the bot sees their names and loads the full text only when it needs one.
+
 Routines. Cron-style schedules per bot: the morning briefing at 7am, the inbox sweep every hour, the weekly expense roll-up. A routine is just a scheduled prompt to a persona, so everything above (tools, memory, approvals) applies unchanged. Routines fire only while the machine is awake, and they respect quiet hours and token budgets.
+
+## Agentda and Grok Bot
+
+[Grok Bot](docs/SPEC-v2.md#where-grok-bot-is-today-december-2026) (xAI, beta since August 2026) set the product shape: named bots with roles, team group chats under a chief of staff, routines, teach-by-demonstration, and connectors. Agentda now covers each of those. Where reviewers have found Grok Bot weak, it goes further:
+
+| Grok Bot (as reported) | Agentda |
+|---|---|
+| All bots share one cloud computer | each bot has its own scope, browser profile, memory, and desktop container |
+| Approval cards don't appear in group chats | room turns go through the normal gate; cards reach the room's thread |
+| Approvals can't be undone; "Always allow" bypasses them | code edits are checkpointed and can be undone; outbound and destructive tools keep asking even in Auto |
+| Per-conversation audit, last 20 routine runs | SQLite audit log and routine ledger, all kept, filterable |
+| Chief-of-staff hierarchy only | moderated, round-robin and parallel rooms, nine roles plus custom briefs, a shared board |
+| Grok models only, around $120 a seat | Claude, Codex, Anthropic/OpenAI/xAI/Gemini APIs, or a local model, with failover |
+
+The full gap analysis, with sources, and the acceptance tests are in [docs/SPEC-v2.md](docs/SPEC-v2.md).
 
 ## Providers
 
@@ -85,7 +108,7 @@ The API-key rows matter for anyone running bots hard enough to hit plan windows,
 
 | Interface | Notes | Status |
 |---|---|---|
-| Desktop app | bot roster, chat with a live checklist, approvals inbox, audit log with filters, routine history, persona editor, bot-screen preview with take-over, mic | **working**, live-verified |
+| Desktop app | bot roster, rooms (transcript, board, stop), chat with a live checklist, approvals inbox, audit log with filters, routine history, persona editor, bot-screen preview with take-over, mic | **working**, live-verified |
 | Telegram | long polling, inline-keyboard approvals, owner pairing, voice notes, one BotFather identity per bot | **built** — needs your token for a live run |
 | Slack | Socket Mode, so no public URL; [app manifest](examples/slack/app-manifest.yaml) checked in | **built** — needs a workspace for a live run |
 | Discord | gateway + buttons; bots can only DM users who share a server, so onboarding runs through a small private guild | **built** — needs a bot token for a live run |
@@ -133,6 +156,9 @@ pnpm canary                       # one cheap turn: login works, bot turns are i
 
 mkdir -p ~/.agentda
 cp -r examples/bots ~/.agentda/bots
+cp -r examples/rooms ~/.agentda/rooms
+
+pnpm connect google               # optional: Gmail, Calendar, Drive, Docs, Sheets… (docs/connectors.md)
 
 pnpm daemon                       # prints a URL for the desktop UI
 ```

@@ -1,0 +1,11 @@
+id = "critic"
+name = "Critic"
+provider = "claude"
+mode = "ask"
+
+# A thinker, not a doer: no hands beyond its own memory. Its job in a room is
+# to find what is wrong with everyone else's answer.
+agentda_tools = true
+auto_approve = ["mcp__agentda__memory_read", "mcp__agentda__skill_read", "mcp__agentda__skill_list"]
+
+daily_turn_cap = 40

@@ -1,0 +1,226 @@
+# Connectors
+
+Agentda ships **50 connectors with 282 tools** for the services people use most: Google
+Workspace, Microsoft 365, developer tools, team chat, productivity apps, CRM and commerce,
+and the web. They are built on one declarative engine (`packages/mcp-connectors`). Each
+service is a spec that lists its tools, the HTTP call each tool makes, how it
+authenticates, and a **risk class** for every tool.
+
+## Honest status
+
+Every connector is **contract-tested**, and only GitHub has been run live so far. Each tool, run with its example
+arguments against a mock of the vendor's documented API, is checked for the method, path,
+query, body and authentication it sends (`packages/mcp-connectors/test/`). Apart from GitHub
+(below), none has been run against the real service, because that needs your account. The persona editor and
+`/packs` say this next to every connector. Please report a connector that fails against the
+real API: the fix is usually one line in its spec.
+
+**GitHub, live (2026-12-08):** every read tool was called against `api.github.com`
+on this repository, with results checked against git itself, and a bot on the real
+`claude` CLI answered from that data while its attempt to open an issue stopped at an
+approval card. Limits: the issue and PR detail tools were only route-checked because the
+repository has no issues or PRs yet, `repos_list` could not be reached from the sandbox,
+and write tools were not run (only their gating was checked). Record:
+[evidence/github-live.md](evidence/github-live.md). Two spec fixes came out of the run:
+a new `commits_list` tool, and a note that `issues_search` needs `is:issue` or `is:pr`.
+
+Specific uncertainties, found while building and not yet confirmed against the vendor:
+
+- **Todoist** uses REST v2 (`api.todoist.com/rest/v2`). Todoist has announced a unified v1
+  API, and v2 may be retired.
+- **Mailchimp** sends the API key as a bearer token. Mailchimp documents basic auth (any
+  username plus the key), and bearer is not confirmed to work.
+- **Zoom** `meeting_delete`'s "email registrants" flag maps to `schedule_for_reminder`. That
+  mapping is a best reading of Zoom's docs, not a confirmed one.
+- **Google Drive** asks for the full `drive` scope, so the bot can read files it did not create.
+  If you only need files the bot made, `drive.file` is narrower. Change it in `GOOGLE_SCOPES`.
+- **Microsoft Graph** OData parameters (`$top`, `$filter`, …) are sent percent-encoded
+  (`%24top`). Graph is expected to accept that, but it has not been confirmed.
+
+## Using one
+
+A connector is a **pack**, so a bot opts in the same way:
+
+```toml
+packs = ["gmail", "gcalendar", "github"]
+```
+
+You can also tick it in the desktop app's persona editor, which shows which credentials are
+still missing. The gate rules apply without change:
+
+| risk | in Ask mode | in Auto mode |
+|---|---|---|
+| `read` | auto-approved | auto-approved |
+| `write` | asks | runs, audited |
+| `outbound` (sends, posts, invites, shares) | asks | **still asks** |
+| `destructive` (deletes, cancels, refunds) | asks | **still asks** |
+
+Responses from services that carry other people's text (mail, chat, tickets, web pages)
+are marked untrusted. After a bot reads them, its memory writes are flagged, as they are
+after browsing.
+
+Credentials come from the daemon's environment, which means `.env.local` at the repo root
+(0600) or your shell. They never come from the bot folder. Two variables help with testing
+and self-hosting: `AGENTDA_CONNECTOR_<ID>_URL` points one connector at another base URL
+(for GitHub Enterprise, a self-hosted GitLab, or a mock), and `AGENTDA_OAUTH_TOKEN_URL`
+overrides the token endpoint.
+
+`http` and `rss` fetch arbitrary public URLs. They refuse private and loopback addresses,
+and they check every redirect hop again after DNS resolution, so a page cannot redirect a
+bot into your LAN.
+
+## Google Workspace and Microsoft 365: `pnpm connect`
+
+Both use OAuth with **your own** OAuth client. Agentda ships no client id and never sees a
+password.
+
+**Google**
+
+1. In Google Cloud Console, create a project. Enable the APIs you want (Gmail, Calendar,
+   Drive, Docs, Sheets, Slides, Tasks, People, Forms) and configure the OAuth consent
+   screen. While the app is in *Testing*, add yourself as a test user.
+2. Under **Credentials → Create credentials → OAuth client ID**, choose **Desktop app**.
+3. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env.local`. Alternatively, set
+   `GOOGLE_OAUTH_CREDENTIALS=/path/to/client_secret.json` to point at the downloaded JSON.
+4. Run `pnpm connect google`, or `pnpm connect google gmail gcalendar` to ask only for those
+   scopes. Open the printed URL and approve. The redirect lands on 127.0.0.1, and
+   `GOOGLE_REFRESH_TOKEN` is written to `.env.local` with 0600 permissions.
+
+Google expires refresh tokens after 7 days while the consent screen is in *Testing*. Publish
+the app (it can stay unverified for your own use) to keep them.
+
+**Microsoft**
+
+1. In the Entra admin center, go to **App registrations → New registration**. Add a
+   **Mobile and desktop applications** redirect URI of `http://127.0.0.1`, which is what
+   the flow listens on, on a random port. Entra ignores the port for loopback addresses.
+   If the portal refuses the IP form, add it in the app manifest instead. Then create a
+   client secret. The Microsoft flow has not been run against a real tenant yet.
+2. Put `MS_CLIENT_ID` and `MS_CLIENT_SECRET` in `.env.local`.
+3. Run `pnpm connect microsoft` (or `pnpm connect microsoft outlook teams`).
+   `offline_access` is always requested so that a refresh token comes back.
+
+The flow uses PKCE and a random state, and it times out if nothing arrives. To cut every
+connector off at once, revoke the app in your Google or Microsoft account.
+
+## Token-based services
+
+Set the variable named in the table, in `.env.local`. Where to get each token:
+
+- **GitHub:** a fine-grained personal access token. **GitLab:** a personal access token.
+- **Linear:** a personal API key. **Sentry:** an auth token. **Vercel:** an access token.
+  **Figma:** a personal access token.
+- **Jira, Confluence:** an Atlassian API token plus your email, and your site URL
+  (`https://you.atlassian.net`) in `JIRA_BASE_URL` or `CONFLUENCE_BASE_URL`.
+- **Slack:** a bot token (`xoxb-…`) for an app with the scopes you need. **Discord:** a bot
+  token.
+- **Twilio:** your account SID and auth token. **SendGrid:** an API key. **Zoom:** a
+  server-to-server OAuth access token. **WhatsApp:** a Cloud API token.
+- **Notion:** an internal integration secret. Share the pages you want it to see with the
+  integration.
+- **Trello:** an API key and token. **Asana, Todoist, Airtable, ClickUp, Dropbox,
+  Calendly:** a personal access token.
+- **HubSpot:** a private app token. **Salesforce:** an access token and your instance URL.
+  **Stripe:** a restricted key is strongly recommended over the secret key. **Shopify:** an
+  admin API token and your store URL. **Zendesk:** an email, an API token and your subdomain
+  URL. **Intercom:** an access token. **Pipedrive:** an API token. **Mailchimp:** an API key
+  and your data-centre URL (`https://us21.api.mailchimp.com/3.0`).
+- **Brave Search, Tavily:** an API key. **X:** a bearer token. **Wikipedia, http, rss:**
+  nothing needed.
+
+## Every connector
+
+Tool counts are broken down by risk: read / write / outbound / destructive.
+### Google Workspace
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `gmail` | Gmail | 8 (4/2/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gcalendar` | Google Calendar | 8 (4/1/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gdrive` | Google Drive | 8 (3/3/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gdocs` | Google Docs | 4 (1/3/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gsheets` | Google Sheets | 6 (2/3/0/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gslides` | Google Slides | 3 (1/2/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gtasks` | Google Tasks | 5 (2/2/0/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gcontacts` | Google Contacts | 3 (2/1/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gforms` | Google Forms | 2 (2/0/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+
+### Microsoft 365
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `outlook` | Outlook Mail | 7 (2/2/2/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `outlook-calendar` | Outlook Calendar | 7 (3/0/2/2) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `onedrive` | OneDrive | 8 (4/2/1/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `teams` | Microsoft Teams | 7 (5/0/2/0) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `sharepoint` | SharePoint | 4 (4/0/0/0) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+
+### Developer tools
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `github` | GitHub | 20 (12/3/4/1) | `GITHUB_TOKEN` |
+| `gitlab` | GitLab | 11 (7/0/3/1) | `GITLAB_TOKEN` |
+| `linear` | Linear | 8 (5/2/1/0) | `LINEAR_API_KEY` |
+| `jira` | Jira | 7 (3/3/1/0) | `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_BASE_URL` |
+| `confluence` | Confluence | 4 (2/1/1/0) | `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_BASE_URL` |
+| `sentry` | Sentry | 5 (4/1/0/0) | `SENTRY_AUTH_TOKEN` |
+| `vercel` | Vercel | 4 (4/0/0/0) | `VERCEL_TOKEN` |
+| `figma` | Figma | 4 (3/0/1/0) | `FIGMA_TOKEN` |
+
+### Communication
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `slack` | Slack | 9 (6/1/2/0) | `SLACK_BOT_TOKEN` |
+| `discord` | Discord | 5 (2/0/3/0) | `DISCORD_BOT_TOKEN` |
+| `twilio` | Twilio | 3 (1/0/2/0) | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` |
+| `sendgrid` | SendGrid | 3 (2/0/1/0) | `SENDGRID_API_KEY` |
+| `zoom` | Zoom | 5 (3/1/0/1) | `ZOOM_ACCESS_TOKEN` |
+| `whatsapp` | WhatsApp Business | 2 (0/0/2/0) | `WHATSAPP_TOKEN` |
+
+### Productivity and files
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `notion` | Notion | 7 (4/3/0/0) | `NOTION_TOKEN` |
+| `trello` | Trello | 6 (3/2/1/0) | `TRELLO_API_KEY`, `TRELLO_TOKEN` |
+| `asana` | Asana | 7 (4/2/1/0) | `ASANA_TOKEN` |
+| `todoist` | Todoist | 5 (2/2/0/1) | `TODOIST_TOKEN` |
+| `airtable` | Airtable | 6 (3/2/0/1) | `AIRTABLE_TOKEN` |
+| `clickup` | ClickUp | 7 (5/2/0/0) | `CLICKUP_TOKEN` |
+| `dropbox` | Dropbox | 7 (4/1/1/1) | `DROPBOX_TOKEN` |
+| `calendly` | Calendly | 3 (3/0/0/0) | `CALENDLY_TOKEN` |
+
+### CRM, support and commerce
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `hubspot` | HubSpot | 8 (4/4/0/0) | `HUBSPOT_TOKEN` |
+| `salesforce` | Salesforce | 6 (4/2/0/0) | `SALESFORCE_ACCESS_TOKEN`, `SALESFORCE_INSTANCE_URL` |
+| `stripe` | Stripe | 11 (5/3/2/1) | `STRIPE_SECRET_KEY` |
+| `shopify` | Shopify | 7 (5/1/1/0) | `SHOPIFY_ACCESS_TOKEN`, `SHOPIFY_STORE_URL` |
+| `zendesk` | Zendesk | 6 (3/2/1/0) | `ZENDESK_USER`, `ZENDESK_API_TOKEN`, `ZENDESK_BASE_URL` |
+| `intercom` | Intercom | 5 (3/1/1/0) | `INTERCOM_TOKEN` |
+| `pipedrive` | Pipedrive | 4 (3/1/0/0) | `PIPEDRIVE_API_TOKEN` |
+| `mailchimp` | Mailchimp | 4 (2/1/1/0) | `MAILCHIMP_API_KEY`, `MAILCHIMP_BASE_URL` |
+
+### Web
+
+| id | service | tools (read/write/outbound/destructive) | needs |
+|---|---|---|---|
+| `brave-search` | Brave Search | 2 (2/0/0/0) | `BRAVE_API_KEY` |
+| `tavily` | Tavily | 2 (2/0/0/0) | `TAVILY_API_KEY` |
+| `http` | Web page fetch | 1 (1/0/0/0) | — |
+| `wikipedia` | Wikipedia | 3 (3/0/0/0) | — |
+| `rss` | RSS & Atom feeds | 1 (1/0/0/0) | — |
+| `x` | X (Twitter) | 4 (3/0/1/0) | `X_BEARER_TOKEN` |
+
+
+## Adding one
+
+Write a `ConnectorSpec` in `packages/mcp-connectors/src/connectors/` (copy `github` in
+`dev.ts`), add it to `CONNECTORS`, and give every tool a `risk` and an `example`. The
+conformance test (`specs.test.ts`) then runs every example against the mock and fails on
+anything malformed: a duplicate name, a missing risk, an undeclared path parameter, or a
+request that doesn't match.

@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "daemon": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/daemon/src/index.ts",
-    "test:live": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --no-file-parallelism"
+    "test:live": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --no-file-parallelism",
+    "connect": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/cli/src/connect.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

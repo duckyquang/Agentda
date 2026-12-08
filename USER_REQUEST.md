@@ -13,9 +13,9 @@ you're not blocking anything.
 | 3 | A Slack app, if you use Slack | Needs your workspace and your admin click | ~5 min |
 | 4 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
 | 5 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
-| 6 | Google OAuth credentials, for the mail/calendar packs | Needs your Google account and consent screen | ~10 min |
+| 6 | A Google (and/or Microsoft) OAuth client, then `pnpm connect google` | Needs your Google account and consent screen | ~10 min |
 | 7 | One API key, if you want | Verifies the hosted providers, and one honest evaluation I couldn't run | ~2 min |
-| 8 | `gh auth refresh -s workflow` | Your GitHub token can't touch CI files, and two CI jobs are waiting | ~1 min |
+| 8 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
 
 Phases 1, 2 and 3 are built. What's left in each is exactly the parts that need one of the
 above, and every one of those is marked ⏳ in [PLAN.md](PLAN.md) rather than quietly ticked.
@@ -249,6 +249,14 @@ default, but it's two lines and it works.
 
 ## 6. Google OAuth, for the mail and calendar packs
 
+> **Update (v2):** this is now built in. The Google Workspace connectors (Gmail, Calendar,
+> Drive, Docs, Sheets, Slides, Tasks, Contacts, Forms) ship in `packages/mcp-connectors`.
+> They are contract-tested against mocks but have not run against a real account. Make
+> the OAuth client as in steps 1–4 below, put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
+> (or `GOOGLE_OAUTH_CREDENTIALS`) in `.env.local`, then run `pnpm connect google`. Full
+> steps, including Microsoft 365, are in [docs/connectors.md](docs/connectors.md). The
+> original text below is kept for the record.
+
 **What this unlocks:** the Gmail, Sheets, and Calendar tool packs — a bot that reads your
 mail through a maintained MCP server and asks before sending.
 
@@ -313,6 +321,11 @@ the product's actual pitch, and the API adapters exist mainly as the policy hedg
 ---
 
 ## 8. One GitHub scope, so CI can grow two jobs
+
+> **Done (2026-12-08).** With GitHub connected, both jobs are in `.github/workflows/ci.yml`:
+> `live` runs the seven live suites that need no credentials, in a real Chromium, and
+> `desktop-shell` runs `cargo check` on the Tauri shell. CI now also runs on `claude/**`
+> branches and by hand. The original text is kept below.
 
 **What this unlocks:** the two CI jobs that would have caught most of what a sweep found by
 hand on 2026-08-21 — `cargo check` on the Tauri shell, which nothing else looks at, and a

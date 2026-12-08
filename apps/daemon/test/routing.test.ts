@@ -22,6 +22,9 @@ const persona = (id: string, coordinator = false): Persona =>
     routines: [],
     packs: [],
     coordinator,
+    triggers: [],
+    skills: [],
+    code: false,
   }) as Persona
 
 const chief = persona('chief')

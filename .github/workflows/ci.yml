@@ -2,8 +2,10 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # claude/** so a working branch gets the same checks before it is a PR.
+    branches: [main, 'claude/**']
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -19,3 +21,55 @@ jobs:
       - run: pnpm typecheck
       # Fixture tests parse recorded streams — no claude binary, no auth, no quota.
       - run: pnpm test
+
+  # The live suites that need nothing a runner lacks: no provider CLI, no
+  # login, no API key, no Docker, no Ollama model. They are the ones that
+  # catch a page that renders nothing, a Playwright bump that moves a private
+  # API, or a shipped pack whose tool surface drifted from its classification —
+  # none of which a fixture can see. The suites that need claude, codex, Docker
+  # or Ollama are left out by name rather than left to skip, so a green tick
+  # here never stands in for them.
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # From @agentda/watch because it pins Playwright exactly, so the browser
+      # revision installed is the one the lockfile's Playwright asks for. The
+      # full chromium, not the headless shell: every launch uses
+      # channel: 'chromium', which renders like the browser users actually get.
+      - run: pnpm --filter @agentda/watch exec playwright install --with-deps chromium
+      - run: >-
+          pnpm test:live
+          apps/daemon/test/boot-live.test.ts
+          apps/daemon/test/mcp-live.test.ts
+          apps/daemon/test/packs-live.test.ts
+          apps/daemon/test/preview-live.test.ts
+          apps/daemon/test/replay-live.test.ts
+          apps/daemon/test/ui-live.test.ts
+          packages/watch/test/record-live.test.ts
+        env:
+          AGENTDA_LIVE: '1'
+
+  # The Tauri shell is Rust and nothing in the TypeScript jobs compiles it, so
+  # a change to its API use would otherwise surface only on someone's laptop.
+  desktop-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Tauri 2's documented Linux prerequisites; webkit2gtk-4.1 is what the
+      # wry webview links against, and cargo check needs its pkg-config files.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: cargo check --locked
+        working-directory: apps/desktop/src-tauri

@@ -270,11 +270,13 @@ weak. The definition of done, with one acceptance test per criterion, is
 - [x] Rooms ([docs](docs/rooms.md)): bots discuss in one shared transcript, in roles, under a moderated, round-robin or parallel protocol, with a shared board, hard caps, `/room stop`, and approvals that still reach a human. Run live on the `claude` CLI: three bots held a moderated discussion, the critic pushed back, and the lead concluded ([transcript](docs/evidence/room-live-transcript.md)).
 - [x] Rooms in the desktop app: transcript with speaker and role, posting, the board, a stop link, and member approval cards inline. Checked in a real browser (`ui-live.test.ts`).
 - [x] Coding hands for every provider ([docs](docs/coding.md)): 21 tools in `packages/mcp-code`, with read-before-edit, staleness checks, checkpoints and undo. Run live: an edit under Auto, then a `bash` call that waited for a human tap ([audit](docs/evidence/coding-live-audit.md)).
-- [x] Connectors ([docs](docs/connectors.md)): 50 services and 281 tools, each tool risk-classed, wired in as packs, plus `pnpm connect google|microsoft`. **Contract-tested only.** None has met a real account. That needs your credentials, and the docs list the specific uncertainties.
+- [x] Connectors ([docs](docs/connectors.md)): 50 services and 282 tools, each tool risk-classed, wired in as packs, plus `pnpm connect google|microsoft`. **Contract-tested only.** None has met a real account. That needs your credentials, and the docs list the specific uncertainties.
 - [x] Triggers ([docs](docs/triggers.md)): HMAC-verified webhooks and scoped directory watches, rate-limited, with payloads fenced as untrusted. Run live ([evidence](docs/evidence/triggers-live.md)).
 - [x] Skills: `skills/<name>/SKILL.md`, listed in the briefing and loaded on demand.
+- [x] CI grows the two jobs that waited on a token scope: the credential-free live suites in a real browser, and `cargo check` on the Tauri shell.
+- [x] GitHub connector run live against `api.github.com` ([evidence](docs/evidence/github-live.md)): every read tool, plus a bot on the real CLI reading from it while its issue-create stopped at an approval and was denied. Nothing was posted.
 - [x] Per-bot model choice on Claude (`--model`), used by the live tests to run cheaply.
 
-**Not done, and why.** No connector has been run against the real service, because each one
-needs an account. The live room, coding and trigger runs used Claude's smallest model (haiku)
+**Not done, and why.** Apart from GitHub's read tools, no connector has been run against the
+real service, because each one needs an account. The live room, coding and trigger runs used Claude's smallest model (haiku)
 to keep them cheap. A run on a larger model is worth doing, but nothing here depends on it.

@@ -103,6 +103,9 @@ export interface ConnectorSpec {
   // included, must resolve to a public address. Off when a base-URL override is
   // set, which is how tests and self-hosted setups point at a local server.
   publicOnly?: boolean
+  // What has actually been run against the real service, and where the record
+  // is. Absent means contract-tested only, and the pack says so.
+  live?: string
 }
 
 // Environment variables a connector needs before it can be attached.

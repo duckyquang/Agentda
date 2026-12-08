@@ -38,6 +38,7 @@ import { ControlApi } from './api'
 import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
+import { RoomHub } from './rooms'
 import { planDispatch, Serial, type Speaker, Speakers } from './routing'
 import { createBridge } from './telegram'
 
@@ -49,6 +50,8 @@ const owners = new Owners(db)
 // copied and shared, a token is a password.
 const tokens = new TokenStore(join(home, 'telegram.json'))
 const botsDir = process.env.AGENTDA_BOTS ?? join(home, 'bots')
+// Rooms are folders too, next to the bots they seat.
+const roomsDir = process.env.AGENTDA_ROOMS ?? join(home, 'rooms')
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 
 // Packs ship with the repo and can be added per user; a user copy of the same
@@ -245,6 +248,23 @@ function sendToBot(botId: string, text: string): void {
   void enqueueTurn(p, `desktop:${botId}`, text, randomUUID())
 }
 
+// Group chats where bots discuss with each other. Every member turn is an
+// ordinary turn through enqueueTurn — same gate, same budgets, same audit log —
+// marked silent so a member's @mentions steer the room rather than starting a
+// handoff chain of their own.
+const roomHub = new RoomHub({
+  db,
+  roomsDir,
+  personas: () => personas,
+  runTurn: (p, chat, prompt, task) => enqueueTurn(p, chat, prompt, task, { silent: true }),
+  notice: async (lead, chat, text) => {
+    if (lead) await say(lead, chat, text)
+    else api.emit('message-out', { bot: 'room', text })
+  },
+  emit: (event, data) => api?.emit(event, data),
+})
+for (const e of roomHub.load().errors) console.warn(`room skipped: ${e}`)
+
 const api = new ControlApi({
   db,
   queue,
@@ -357,6 +377,14 @@ const api = new ControlApi({
     return text
   },
   send: sendToBot,
+  rooms: {
+    list: () => roomHub.status(),
+    messages: (id, limit) => roomHub.messages(id, limit),
+    board: (id) => roomHub.board(id),
+    post: (id, text) => roomHub.post(id, `room:${id}`, text).discussion,
+    stop: (id) => roomHub.stop(id),
+    create: (spec) => roomHub.create(spec),
+  },
 })
 await api.listen()
 console.log(`desktop UI at ${api.url()}`)
@@ -386,6 +414,17 @@ function bridgeHost(bound?: string) {
     // Approve tap that same turn is waiting for, so every gated action would
     // time out to deny with the human staring at a card that does nothing.
     onMessage: async (persona: Persona, chat: string, text: string) => {
+      // A chat bound to a room talks to the whole room, unless the message
+      // opens by addressing one bot by name.
+      const room = roomHub.log.boundRoom(chat)
+      if (room && !new RegExp(`^\\s*@?${persona.id}\\b`, 'i').test(text)) {
+        try {
+          roomHub.post(room, chat, text)
+          return
+        } catch (err) {
+          console.warn(`room ${room}: ${(err as Error).message}`)
+        }
+      }
       void enqueueTurn(persona, chat, stripAddress(text, persona), randomUUID())
     },
     onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>) =>
@@ -523,6 +562,7 @@ async function say(persona: Persona, chat: string, text: string): Promise<void> 
 }
 
 async function handleCommand(cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>): Promise<void> {
+  if (cmd === 'room' || cmd === 'rooms') return roomHub.command(args, chat, reply)
   if (cmd === 'mode') {
     const [botId, mode] = args.split(/\s+/)
     const p = personas.find((x) => x.id === botId)
@@ -627,7 +667,7 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     return reply(`reloaded ${personas.length} bot(s)`)
   }
   return reply(
-    'commands: /bots /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
+    'commands: /bots /room /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
   )
 }
 
@@ -693,7 +733,7 @@ function enqueueTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { scheduled?: boolean; replay?: unknown } = {},
+  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean } = {},
 ): Promise<string> {
   const queued = turns.run(persona.id, () => {
     if (recordings.has(persona.id)) {
@@ -820,6 +860,7 @@ const shutdown = async (code = 0) => {
   shuttingDown = true
   console.log('\nshutting down…')
   scheduler.stop()
+  roomHub.stopAll()
   await recordings.stopAll()
   queue.denyAll('daemon shutting down') // never leave a turn blocked on a dead daemon
   // Denying the open approvals is what lets a parked routine finish; give the

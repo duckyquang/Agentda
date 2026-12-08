@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { type BotPolicy, defaultPolicy, type Mode } from './gate'
+import { loadSkills, type Skill } from './skills'
+import { parseTriggers, type Trigger } from './triggers'
 
 // A bot is a directory, not a database row (PRD FR-9): bot.toml + prompt.md +
 // memory/*.md. Copy the folder to share the bot; edit the files by hand any time.
@@ -36,6 +38,13 @@ export interface Persona {
   // `steps` points at a recorded routine file in the bot directory. A routine
   // with one replays that script; a routine without one is a prompt, as before.
   routines: { id: string; cron: string; prompt: string; enabled: boolean; steps?: string }[]
+  // Event triggers (webhooks, directory watches): routines started by
+  // something happening rather than by the clock.
+  triggers: Trigger[]
+  // skills/<name>/SKILL.md: how-tos listed in the briefing, loaded on demand.
+  skills: Skill[]
+  // Coding hands for any provider (packages/mcp-code), rooted at `scope`.
+  code: boolean
   quietHours?: { start: number; end: number } // local hours, [start, end)
   dailyTurnCap?: number
   weeklyTurnCap?: number
@@ -101,6 +110,7 @@ export function loadPersona(dir: string): Persona {
             ...(cfg.browser === true ? ['mcp__browser__*'] : []),
             ...(cfg.desktop === true ? ['mcp__desktop__*'] : []),
             ...(cfg.email === true ? ['mcp__email__*'] : []),
+            ...(cfg.code === true ? ['mcp__code__*'] : []),
             ...mcpServerNames(dir, cfg).map((s) => `mcp__${s}__*`),
           ],
       autoApprove: asStringArray(cfg.auto_approve),
@@ -119,6 +129,9 @@ export function loadPersona(dir: string): Persona {
     mcpConfig: typeof cfg.mcp_config === 'string' ? join(dir, cfg.mcp_config) : undefined,
     packs: asStringArray(cfg.packs),
     coordinator: cfg.coordinator === true,
+    triggers: parseTriggers(cfg.triggers, dir),
+    skills: loadSkills(dir),
+    code: cfg.code === true,
     routines: Array.isArray(cfg.routines)
       ? cfg.routines.map((r: any, i: number) => ({
           id: String(r.id ?? `r${i}`),

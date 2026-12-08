@@ -106,3 +106,41 @@ export interface ProviderAdapter {
   // their own extra options (tool grants, gate wiring) on the same object.
   startTurn(input: string, opts?: { resume?: string; [k: string]: unknown }): AsyncIterable<AgentEvent>
 }
+export {
+  appendBoard,
+  boardPath,
+  createRoom,
+  DEFAULT_MAX_ROUNDS,
+  DEFAULT_MAX_TURNS,
+  type Directives,
+  type DiscussionResult,
+  loadRoom,
+  loadRooms,
+  parseDirectives,
+  type Phase,
+  type Protocol,
+  PROTOCOLS,
+  readBoard,
+  ROLES,
+  type Room,
+  RoomLog,
+  type RoomHooks,
+  type RoomMember,
+  type RoomMessage,
+  RoomOrchestrator,
+  roomPrompt,
+  type RoomSpec,
+  type StopReason,
+} from './room'
+export {
+  DirWatch,
+  parseTriggers,
+  RateLimiter,
+  type Trigger,
+  type TriggerKind,
+  TriggerSecrets,
+  verifyWebhook,
+  watchPrompt,
+  webhookPrompt,
+} from './triggers'
+export { loadSkills, readSkill, safeSkillName, type Skill, skillsBriefing } from './skills'

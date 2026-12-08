@@ -8,6 +8,7 @@ import type { Db } from './db'
 import type { HookServer } from './hook-server'
 import type { AgentEvent, ProviderAdapter } from './index'
 import { type Persona, readMemory } from './persona'
+import { skillsBriefing } from './skills'
 import type { SessionStore } from './store'
 
 export interface TurnResult {
@@ -46,6 +47,9 @@ export class TurnRunner {
       // How to launch Agentda's own MCP servers for a bot. Injected so core
       // stays free of assumptions about where the packages live.
       mcpEntries?: (p: Persona) => Record<string, { command: string; args: string[]; env?: Record<string, string> }>
+      // Fully-qualified tools whose output a stranger wrote (connector reads of
+      // issues, tickets, messages). Added to the built-in pattern for FR-26.
+      untrustedTools?: string[]
     },
   ) {}
 
@@ -64,6 +68,9 @@ export class TurnRunner {
       // model would hand it the routine's prompt as prose.
       provider?: string
       adapterOptions?: Record<string, unknown>
+      // The input itself came from outside (a webhook body, a watched file):
+      // the run is tainted from the first token, whatever tools it calls.
+      untrustedInput?: boolean
     } = {},
   ): Promise<TurnResult> {
     if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts)
@@ -93,7 +100,7 @@ export class TurnRunner {
     persona: Persona,
     chat: string,
     input: string,
-    opts: { scheduled?: boolean; onEvent?: (e: AgentEvent) => void; adapterOptions?: Record<string, unknown> } = {},
+    opts: { scheduled?: boolean; onEvent?: (e: AgentEvent) => void; adapterOptions?: Record<string, unknown>; untrustedInput?: boolean } = {},
   ): Promise<TurnResult> {
     const guard = { ...this.deps.guardrails, ...personalGuardrails(persona) }
     // Interactive turns bypass quiet hours: the human is right there asking.
@@ -116,7 +123,7 @@ export class TurnRunner {
     const systemFile = join(runDir, 'system.md')
     writeFileSync(
       systemFile,
-      [persona.prompt.trim(), toolBriefing(persona, mcpConfig), memory && `# Memory\n${memory}`]
+      [persona.prompt.trim(), toolBriefing(persona, mcpConfig), persona.agentdaTools ? skillsBriefing(persona.skills ?? []) : '', memory && `# Memory\n${memory}`]
         .filter(Boolean)
         .join('\n\n'),
     )
@@ -170,7 +177,8 @@ export class TurnRunner {
       return { text: text.join(''), toolCalls, error: { kind: e.kind ?? 'other', message: e.message, hint: e.hint } }
     }
 
-    const tainted = toolCalls.some((t) => UNTRUSTED_READ.test(t))
+    const extra = new Set(this.deps.untrustedTools ?? [])
+    const tainted = !!opts.untrustedInput || toolCalls.some((t) => UNTRUSTED_READ.test(t) || extra.has(t))
     const memoryWrites = toolCalls.filter((t) => /memory_write/.test(t))
     return {
       text: text.join(''),
@@ -223,6 +231,11 @@ function toolBriefing(p: Persona, mcpConfig: string | undefined): string {
       p.scope.length
         ? `- \`mcp__agentda__file_read\` / \`file_list\` / \`file_write\`: files under ${p.scope.join(', ')}.`
         : '- file tools exist but no directories are in scope, so they will fail.',
+    )
+  }
+  if (p.code) {
+    lines.push(
+      `- \`mcp__code__*\`: coding hands rooted at ${p.scope[0] ?? '(no scope — they will fail)'}: read (with line numbers), write, edit (exact string replace; read the file first), multi_edit, glob, grep, ls, bash, git_status/diff/log/branch/commit/push, todo_write, checkpoints and undo. Read before you edit; run the tests after; undo if you broke something.`,
     )
   }
   if (p.email) {

@@ -1,0 +1,20 @@
+id = "review-board"
+name = "Code review board"
+topic = "Change a codebase with a reviewer in the loop"
+# Everyone speaks each round; a round where everyone passes ends it.
+protocol = "round-robin"
+max_turns = 12
+max_rounds = 3
+
+[[members]]
+bot = "coder"
+role = "engineer"
+
+[[members]]
+bot = "critic"
+role = "critic"
+brief = "Review every change the engineer reports: correctness, missing tests, edge cases, security. Ask for the diff if it wasn't shown. Say PASS once you would approve it."
+
+[[members]]
+bot = "chief"
+role = "lead"

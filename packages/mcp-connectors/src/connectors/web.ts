@@ -1,3 +1,4 @@
+import { isPrivateHost } from '../net'
 import { pick, pickAll } from '../engine'
 import type { ConnectorSpec } from '../types'
 
@@ -44,49 +45,7 @@ export function htmlToText(html: unknown): string {
     .trim()
 }
 
-// True for hosts a server-side fetch must never reach: loopback, RFC 1918,
-// link-local (cloud metadata lives at 169.254.169.254), CGNAT, unspecified,
-// IPv6 loopback/ULA/link-local, and *.localhost / *.internal names. Takes a
-// URL hostname (IPv6 may be bracketed).
-export function isPrivateHost(host: string): boolean {
-  let h = String(host ?? '').trim().toLowerCase().replace(/\.$/, '')
-  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1)
-  if (!h) return true
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1 or ::ffff:7f00:1)
-  const mapped = h.match(/^::ffff:(.+)$/)
-  if (mapped) {
-    const rest = mapped[1]
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(rest)) return isPrivateHost(rest)
-    const hex = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-    if (hex) {
-      const n = (parseInt(hex[1], 16) << 16) | parseInt(hex[2], 16)
-      return isPrivateHost([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.'))
-    }
-    return true
-  }
-  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])]
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      a >= 224
-    )
-  }
-  if (h.includes(':')) {
-    if (h === '::' || h === '::1' || /^0*:(0*:)*0*1?$/.test(h)) return true
-    if (/^f[cd][0-9a-f]{0,2}:/.test(h)) return true // fc00::/7 unique local
-    if (/^fe[89ab][0-9a-f]?:/.test(h)) return true // fe80::/10 link-local
-    return false
-  }
-  return false
-}
+export { isPrivateHost } from '../net'
 
 // Parses an absolute URL a tool is about to fetch and refuses anything that
 // is not public http(s).
@@ -270,6 +229,7 @@ export const tavily: ConnectorSpec = {
 
 export const http: ConnectorSpec = {
   id: 'http',
+  publicOnly: true,
   name: 'Web page fetch',
   category: 'web',
   description: 'Fetch any public web page and read it as plain text. Private and local addresses are refused.',
@@ -369,6 +329,7 @@ export const wikipedia: ConnectorSpec = {
 
 export const rss: ConnectorSpec = {
   id: 'rss',
+  publicOnly: true,
   name: 'RSS & Atom feeds',
   category: 'web',
   description: 'Read any public RSS 2.0 or Atom feed: newest items with title, link, date and summary.',

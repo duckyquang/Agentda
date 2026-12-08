@@ -1,0 +1,20 @@
+id = "war-room"
+name = "War room"
+topic = "Plan and decide, with research and a second opinion"
+# The lead plans and calls on members; members answer; the lead reviews and
+# either calls on someone again or writes the answer.
+protocol = "moderated"
+max_turns = 10
+max_rounds = 2
+
+[[members]]
+bot = "chief"
+role = "lead"
+
+[[members]]
+bot = "scout"
+role = "researcher"
+
+[[members]]
+bot = "critic"
+role = "critic"

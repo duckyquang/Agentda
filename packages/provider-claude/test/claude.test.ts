@@ -85,3 +85,11 @@ describe('classifyError (synthetic inputs)', () => {
     expect(classifyError('port 4290 unreachable')).toBe('other') // digits alone must not read as 429
   })
 })
+
+describe('per-bot model', () => {
+  it('passes --model only when the bot names one', async () => {
+    const { claudeArgs } = await import('../src/index')
+    expect(claudeArgs({ model: 'haiku' })).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(claudeArgs({})).not.toContain('--model')
+  })
+})

@@ -9,8 +9,15 @@ import {
   archivePersona,
   createPersona,
   HookServer,
+  DirWatch,
   type LiveChecklist,
   loadPacks,
+  type Pack,
+  RateLimiter,
+  TriggerSecrets,
+  verifyWebhook,
+  watchPrompt,
+  webhookPrompt,
   loadPersonas,
   loadRoutine,
   missingEnv,
@@ -34,6 +41,7 @@ import { ClaudeAdapter } from '@agentda/provider-claude'
 import { CodexAdapter } from '@agentda/provider-codex'
 import { AnthropicClient, ApiAdapter, GeminiClient, OpenAICompatClient } from '@agentda/provider-api'
 import { ReplayAdapter } from '@agentda/watch'
+import { connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
 import { ControlApi } from './api'
 import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
@@ -53,6 +61,8 @@ const botsDir = process.env.AGENTDA_BOTS ?? join(home, 'bots')
 // Rooms are folders too, next to the bots they seat.
 const roomsDir = process.env.AGENTDA_ROOMS ?? join(home, 'rooms')
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
+// Our own MCP servers run from source through tsx, like the rest of the workspace.
+const tsxLoader = join(repoRoot, 'node_modules/tsx/dist/cli.mjs')
 
 // Packs ship with the repo and can be added per user; a user copy of the same
 // id wins.
@@ -60,8 +70,18 @@ const packDirs = [join(repoRoot, 'packs'), join(home, 'packs')]
 
 // Bots are always loaded with their packs attached, so nothing downstream has
 // to remember to do it.
+// Every connector (Gmail, GitHub, Slack, …) is offered as a pack, served by one
+// engine. A pack folder with the same id wins, so a user can swap any of them
+// for a server they prefer.
+const allPacks = (): Pack[] => {
+  const byId = new Map<string, Pack>()
+  for (const p of connectorPacks({ command: process.execPath, args: [tsxLoader, join(repoRoot, 'packages/mcp-connectors/src/server.ts')] })) byId.set(p.id, p)
+  for (const p of loadPacks(...packDirs)) byId.set(p.id, p)
+  return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
+}
+
 const readPersonas = () => {
-  const packs = loadPacks(...packDirs)
+  const packs = allPacks()
   return loadPersonas(botsDir).map((p) => {
     const withThem = withPacks(p, packs)
     for (const n of withThem.packNotices ?? []) console.warn(`${p.id}: ${n}`)
@@ -134,8 +154,6 @@ console.log(`gate listening on 127.0.0.1:${port}`)
 
 // The MCP server runs as a stdio child of the CLI. Spawned through tsx so it
 // runs from source like the rest of the workspace (no build step yet).
-const mcpServerEntry = join(repoRoot, 'packages/mcp-agentda/src/index.ts')
-const tsxLoader = join(repoRoot, 'node_modules/tsx/dist/cli.mjs')
 const runner = new TurnRunner({
   db,
   sessions,
@@ -144,12 +162,22 @@ const runner = new TurnRunner({
   adapters: buildAdapters(),
   isPaused: () => paused,
   guardrails: { perWindow: Number(process.env.AGENTDA_TURNS_PER_WINDOW ?? 60) },
+  untrustedTools: untrustedTools(),
   mcpEntries: (p) => ({
     ...(p.agentdaTools && {
       agentda: {
         command: process.execPath,
         args: [tsxLoader, join(repoRoot, 'packages/mcp-agentda/src/index.ts')],
         env: { AGENTDA_BOT_DIR: p.dir, AGENTDA_SCOPE: p.scope.join(':') },
+      },
+    }),
+    ...(p.code && {
+      code: {
+        command: process.execPath,
+        args: [tsxLoader, join(repoRoot, 'packages/mcp-code/src/index.ts')],
+        // Rooted at the bot's scope; undo history lives with the bot, not in
+        // the repository it is editing.
+        env: { AGENTDA_CODE_ROOTS: p.scope.join(':'), AGENTDA_CODE_STATE: join(p.dir, 'code-state'), PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
       },
     }),
     ...(p.email && {
@@ -246,6 +274,34 @@ function sendToBot(botId: string, text: string): void {
   // the human takes, and the UI shows that card meanwhile. Same path as a chat
   // message, so the desktop gets handoffs and provider notices too.
   void enqueueTurn(p, `desktop:${botId}`, text, randomUUID())
+}
+
+// Event triggers. Secrets live in one 0600 file in the Agentda home, never in a
+// bot folder; rate limits are per trigger; watches restart on every reload.
+const triggerSecrets = new TriggerSecrets(join(home, 'triggers.json'))
+const triggerLimits = new RateLimiter()
+const watches = new Map<string, DirWatch>()
+function syncWatches(): void {
+  for (const w of watches.values()) w.stop()
+  watches.clear()
+  for (const p of personas) {
+    for (const t of p.triggers) {
+      if (t.kind !== 'watch' || !t.enabled || !t.path) continue
+      try {
+        const path = t.path.startsWith('~') ? join(homedir(), t.path.slice(1)) : t.path
+        const w = new DirWatch(path, p.scope, t.debounceMs, (files) => {
+          if (!triggerLimits.allow(`${p.id}/${t.id}`, t.minIntervalSec)) return
+          void enqueueTurn(p, chatFor.get(p.id) ?? `desktop:${p.id}`, watchPrompt(t, w.root, files), `trigger:${t.id}:${randomUUID()}`, {
+            scheduled: true,
+            untrusted: true,
+          })
+        }).start()
+        watches.set(`${p.id}/${t.id}`, w)
+      } catch (err) {
+        console.warn(`${p.id}: watch trigger ${t.id} not started — ${(err as Error).message}`)
+      }
+    }
+  }
 }
 
 // Group chats where bots discuss with each other. Every member turn is an
@@ -351,7 +407,7 @@ const api = new ControlApi({
     api.emit('bots', { changed: botId })
   },
   packs: () => {
-    const packs = loadPacks(...packDirs)
+    const packs = allPacks()
     return packs.map((p) => ({
       id: p.id,
       name: p.name,
@@ -365,6 +421,7 @@ const api = new ControlApi({
   reload: () => {
     personas = readPersonas()
     syncBridges()
+    syncWatches()
     api.emit('bots', { changed: null })
     return personas.length
   },
@@ -377,6 +434,36 @@ const api = new ControlApi({
     return text
   },
   send: sendToBot,
+  webhook: async (botId, triggerId, { headers, body }) => {
+    const p = personas.find((x) => x.id === botId)
+    const t = p?.triggers.find((x) => x.id === triggerId && x.kind === 'webhook')
+    if (!p || !t) return { status: 404, message: 'no such trigger' }
+    const v = verifyWebhook(headers, body, triggerSecrets.get(p.id, t.id))
+    if (!v.ok) {
+      console.warn(`webhook ${p.id}/${t.id} refused: ${v.reason}`)
+      return { status: 401, message: v.reason }
+    }
+    if (!t.enabled) return { status: 409, message: 'trigger is disabled' }
+    if (!triggerLimits.allow(`${p.id}/${t.id}`, t.minIntervalSec)) return { status: 429, message: `at most one event every ${t.minIntervalSec}s` }
+    void enqueueTurn(p, chatFor.get(p.id) ?? `desktop:${p.id}`, webhookPrompt(t, headers, body), `trigger:${t.id}:${randomUUID()}`, {
+      scheduled: true,
+      untrusted: true,
+    })
+    return { status: 202, message: 'accepted' }
+  },
+  triggers: (): unknown[] =>
+    personas.flatMap((p): unknown[] =>
+      p.triggers.map((t) => ({
+        bot: p.id,
+        id: t.id,
+        kind: t.kind,
+        enabled: t.enabled,
+        path: t.path,
+        url: t.kind === 'webhook' ? `${(api as ControlApi).url().split('/?')[0]}/hooks/${p.id}/${t.id}` : undefined,
+        secret: t.kind === 'webhook' ? triggerSecrets.get(p.id, t.id) : undefined,
+        watching: watches.has(`${p.id}/${t.id}`),
+      })),
+    ),
   rooms: {
     list: () => roomHub.status(),
     messages: (id, limit) => roomHub.messages(id, limit),
@@ -661,13 +748,24 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
           : 'They will be able to answer approval cards, and every decision will be recorded under their name.'),
     )
   }
+  if (cmd === 'triggers') {
+    const rows = personas.flatMap((p) =>
+      p.triggers.map((t) =>
+        t.kind === 'webhook'
+          ? `${p.id}/${t.id} — webhook POST /hooks/${p.id}/${t.id}${t.enabled ? '' : ' (off)'}`
+          : `${p.id}/${t.id} — watching ${t.path}${watches.has(`${p.id}/${t.id}`) ? '' : ' (not running)'}`,
+      ),
+    )
+    return reply(rows.length ? `${rows.join('\n')}\nWebhook secrets are in the app, never in chat.` : 'no triggers — add [[triggers]] to a bot.toml')
+  }
   if (cmd === 'reload') {
     personas = readPersonas()
     syncBridges()
+    syncWatches()
     return reply(`reloaded ${personas.length} bot(s)`)
   }
   return reply(
-    'commands: /bots /room /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
+    'commands: /bots /room /triggers /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
   )
 }
 
@@ -733,7 +831,7 @@ function enqueueTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean } = {},
+  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean } = {},
 ): Promise<string> {
   const queued = turns.run(persona.id, () => {
     if (recordings.has(persona.id)) {
@@ -756,7 +854,7 @@ async function runTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown } = {},
+  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean } = {},
 ): Promise<string> {
   chatFor.set(persona.id, chat)
   // The desktop renders a live checklist off these, so they are emitted as the
@@ -768,6 +866,7 @@ async function runTurn(
   const res = await runner
     .run(persona, chat, input, {
       scheduled: opts.scheduled,
+      untrustedInput: opts.untrusted,
       ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
       onEvent: (e) => {
         if (e.type === 'result') sessionOwner.set(e.sessionId, persona.id)
@@ -861,6 +960,7 @@ const shutdown = async (code = 0) => {
   console.log('\nshutting down…')
   scheduler.stop()
   roomHub.stopAll()
+  for (const w of watches.values()) w.stop()
   await recordings.stopAll()
   queue.denyAll('daemon shutting down') // never leave a turn blocked on a dead daemon
   // Denying the open approvals is what lets a parked routine finish; give the
@@ -889,6 +989,7 @@ if (process.env.AGENTDA_EXIT_WITH_PARENT === '1') {
 }
 
 scheduler.start()
+syncWatches()
 // Bridges poll on their own; the daemon stays up for the desktop app and the
 // scheduler until a signal arrives.
 await new Promise(() => {})

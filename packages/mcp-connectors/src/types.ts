@@ -99,6 +99,10 @@ export interface ConnectorSpec {
   // Untrusted content: tools whose output is text a stranger wrote. Used by
   // the runner's taint check, so a memory write after reading mail is flagged.
   untrusted?: string[]
+  // The connector fetches URLs the model chose (http, rss): every hop, redirects
+  // included, must resolve to a public address. Off when a base-URL override is
+  // set, which is how tests and self-hosted setups point at a local server.
+  publicOnly?: boolean
 }
 
 // Environment variables a connector needs before it can be attached.

@@ -1,4 +1,5 @@
 import { Authenticator } from './auth'
+import { fetchPublic } from './net'
 import type { ConnectorSpec, HttpRequest, ParamSpec, ToolSpec } from './types'
 
 type Env = Record<string, string | undefined>
@@ -183,7 +184,9 @@ export class ConnectorRuntime {
     const auth = await this.auth.apply()
     const url = fullUrl(this.spec, req, this.env, auth.query)
     const { body, contentType } = encodeBody(req)
-    return this.fetchImpl(url, {
+    const overridden = !!this.env[`AGENTDA_CONNECTOR_${this.spec.id.toUpperCase().replace(/-/g, '_')}_URL`]
+    const send = this.spec.publicOnly && !overridden ? (u: string, init: RequestInit) => fetchPublic(this.fetchImpl, u, init) : this.fetchImpl
+    return send(url, {
       method: req.method,
       headers: {
         accept: 'application/json',

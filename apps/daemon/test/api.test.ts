@@ -358,3 +358,61 @@ describe('what a credential is allowed to do', () => {
   })
 })
 
+
+describe('webhook route (T3)', () => {
+  const hook = (secret: string) => async (bot: string, trigger: string, req: { headers: Record<string, any>; body: Buffer }) => {
+    if (bot !== 'chief' || trigger !== 'gh') return { status: 404, message: 'no such trigger' }
+    if (req.headers['x-agentda-secret'] !== secret) return { status: 401, message: 'wrong secret' }
+    return { status: 202, message: `accepted ${req.body.length} bytes` }
+  }
+
+  it('reaches the trigger without the control token, and with a foreign Host header (tunnels)', async () => {
+    const s = await serve({ webhook: hook('k') })
+    const res = await fetch(s.url('/hooks/chief/gh'), { method: 'POST', headers: { 'x-agentda-secret': 'k', host: 'abc.ngrok.app' }, body: '{"a":1}' })
+    expect(res.status).toBe(202)
+    expect((await res.json()).message).toBe('accepted 7 bytes')
+    await s.api.close()
+  })
+
+  it('is refused without the right secret, and the control routes stay closed to that Host', async () => {
+    const s = await serve({ webhook: hook('k') })
+    expect((await fetch(s.url('/hooks/chief/gh'), { method: 'POST', headers: { 'x-agentda-secret': 'no' }, body: '{}' })).status).toBe(401)
+    expect((await fetch(s.url('/hooks/chief/other'), { method: 'POST', body: '{}' })).status).toBe(404)
+    expect((await fetch(s.url('/hooks/chief/gh'))).status).toBe(405)
+    // The secret opens one door only.
+    expect((await fetch(s.url('/api/state'), { headers: { 'x-agentda-secret': 'k' } })).status).toBe(401)
+    await s.api.close()
+  })
+
+  it('caps the payload size', async () => {
+    const s = await serve({ webhook: hook('k') })
+    const res = await fetch(s.url('/hooks/chief/gh'), { method: 'POST', headers: { 'x-agentda-secret': 'k' }, body: 'x'.repeat(1_100_000) }).catch(() => null)
+    expect(res === null || res.status === 413).toBe(true)
+    await s.api.close()
+  })
+})
+
+describe('room routes (R10)', () => {
+  it('lists rooms, posts, reads messages and the board, all behind the token', async () => {
+    const posted: string[] = []
+    const s = await serve({
+      rooms: {
+        list: () => [{ id: 'war', running: false }],
+        messages: (id) => [{ room: id, discussion: 'd', seq: 1, speaker: 'human', role: 'human', text: 'hi', ts: '' }],
+        board: () => '- decided',
+        post: (id, text) => (posted.push(`${id}:${text}`), 'disc-1'),
+        stop: () => true,
+        create: (spec) => ({ id: spec.id }) as any,
+      },
+    })
+    expect((await fetch(s.url('/api/rooms'))).status).toBe(401)
+    expect((await (await fetch(s.url('/api/rooms'), { headers: s.auth })).json()).rooms[0].id).toBe('war')
+    expect((await (await fetch(s.url('/api/rooms/war/post'), { method: 'POST', headers: s.auth, body: JSON.stringify({ text: 'go' }) })).json()).discussion).toBe('disc-1')
+    expect(posted).toEqual(['war:go'])
+    expect((await fetch(s.url('/api/rooms/war/post'), { method: 'POST', headers: s.auth, body: '{}' })).status).toBe(400)
+    expect((await (await fetch(s.url('/api/rooms/war/messages'), { headers: s.auth })).json()).messages[0].text).toBe('hi')
+    expect((await (await fetch(s.url('/api/rooms/war/board'), { headers: s.auth })).json()).board).toBe('- decided')
+    expect((await (await fetch(s.url('/api/rooms/war/stop'), { method: 'POST', headers: s.auth, body: '{}' })).json()).stopped).toBe(true)
+    await s.api.close()
+  })
+})

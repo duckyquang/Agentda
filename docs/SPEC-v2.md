@@ -1,6 +1,6 @@
 # Agentda v2 spec: rooms, coding hands, connectors, triggers, skills
 
-Status: in progress, started 2026-12-08. This document is the definition of done for the v2
+Status: done 2026-12-08 (see the checklist for what "done" covers, and what still needs your credentials). This document is the definition of done for the v2
 round. Every acceptance criterion names the test that proves it. The round is finished when
 every row in [the checklist](#done-checklist) is ticked, `pnpm typecheck` is clean and
 `pnpm test` is green.
@@ -108,10 +108,11 @@ else is gated, and `outbound` and `destructive` tools stay on the always-ask lis
 Auto. A bot opts in with `packs = ["gmail", "github"]`.
 
 Coverage: Google Workspace (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Contacts,
-Forms), Microsoft 365 (Outlook mail, Outlook calendar, OneDrive, Teams), GitHub, GitLab,
-Linear, Jira, Confluence, Sentry, Slack, Discord, Twilio, SendGrid, Zoom, Notion, Trello,
-Asana, Todoist, Airtable, ClickUp, Dropbox, Figma, HubSpot, Salesforce, Stripe, Shopify,
-Zendesk, Intercom, Calendly, web search (Brave, Tavily), and a generic HTTP fetch.
+Forms), Microsoft 365 (Outlook mail, Outlook calendar, OneDrive, Teams, SharePoint), GitHub, GitLab,
+Linear, Jira, Confluence, Sentry, Vercel, Figma, Slack, Discord, Twilio, SendGrid, Zoom,
+WhatsApp, Notion, Trello, Asana, Todoist, Airtable, ClickUp, Dropbox, Calendly, HubSpot,
+Salesforce, Stripe, Shopify, Zendesk, Intercom, Pipedrive, Mailchimp, web search (Brave,
+Tavily), Wikipedia, RSS, X, and a generic HTTP fetch: 50 connectors, 281 tools.
 
 Auth: bearer token, a custom header, basic auth, query key, and OAuth refresh-token flows
 for Google and Microsoft. `pnpm connect google` runs a loopback consent flow and stores the
@@ -187,11 +188,15 @@ when needed.
 
 ## Done checklist
 
-- [ ] R1–R10 rooms
-- [ ] C1–C7 coding hands
-- [ ] I1–I7 connectors
-- [ ] T1–T4 triggers
-- [ ] S1 skills
-- [ ] Example personas: `coder`, `critic`, and a room `war-room`
-- [ ] README, PLAN and docs updated (rooms.md, coding.md, connectors.md, triggers.md)
-- [ ] `pnpm typecheck` clean, `pnpm test` green
+- [x] R1–R10 rooms, plus the live run in [evidence/room-live-transcript.md](evidence/room-live-transcript.md)
+- [x] Rooms view in the desktop app (`apps/daemon/test/ui-live.test.ts`, real Chromium)
+- [x] C1–C7 coding hands, plus the live run in [evidence/coding-live-audit.md](evidence/coding-live-audit.md)
+- [x] I1–I7 connectors: contract-tested. **Not live-tested against any real service.** That needs your accounts. See [connectors.md](connectors.md#honest-status).
+- [x] T1–T4 triggers, plus the live run in [evidence/triggers-live.md](evidence/triggers-live.md)
+- [x] S1 skills
+- [x] Example personas: `coder`, `critic`, and the rooms `war-room` and `review-board`
+- [x] README, PLAN and docs updated (rooms.md, coding.md, connectors.md, triggers.md)
+- [x] `pnpm typecheck` clean, `pnpm test` green
+
+Live runs are opt-in (`AGENTDA_LIVE=1`, which needs the `claude` CLI; `AGENTDA_LIVE_MODEL` defaults to haiku):
+`apps/daemon/test/rooms-live.test.ts`, `coding-live.test.ts`, `triggers-live.test.ts`, `ui-live.test.ts`.

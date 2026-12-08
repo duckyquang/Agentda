@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 
 import { join, resolve } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { resolveInScope, safeMemoryName } from '@agentda/core'
+import { loadSkills, readSkill, resolveInScope, safeMemoryName } from '@agentda/core'
 import { z } from 'zod'
 
 // Agentda's own MCP server: the bot's memory, plus scoped file access. Runs as a
@@ -82,6 +82,22 @@ server.tool(
     writeFileSync(abs, content)
     return { content: [{ type: 'text', text: `wrote ${abs}` }] }
   },
+)
+
+server.tool(
+  'skill_list',
+  'List this bot\'s skills: short how-tos for tasks it does repeatedly.',
+  {},
+  async () => ({
+    content: [{ type: 'text', text: loadSkills(botDir).map((s) => `${s.name}: ${s.description}`).join('\n') || '(no skills yet)' }],
+  }),
+)
+
+server.tool(
+  'skill_read',
+  'Load the full text of one skill before doing the task it covers.',
+  { name: z.string().describe('skill name, e.g. weekly-report') },
+  async ({ name }) => ({ content: [{ type: 'text', text: readSkill(botDir, name) }] }),
 )
 
 await server.connect(new StdioServerTransport())

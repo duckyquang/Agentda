@@ -36,6 +36,9 @@ const persona = (id: string, dir: string): Persona => ({
   routines: [],
   packs: [],
   coordinator: false,
+  triggers: [],
+  skills: [],
+  code: false,
 })
 
 async function harness() {

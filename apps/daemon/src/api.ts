@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { amendmentReason } from '@agentda/core'
-import type { ApprovalQueue, ApprovalRequest, Db, Persona, PersonaPatch } from '@agentda/core'
+import type { ApprovalQueue, ApprovalRequest, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec } from '@agentda/core'
 
 // Loopback-only control API for the desktop app.
 //
@@ -47,6 +47,20 @@ export interface ApiDeps {
   // turning it on — and say that they have.
   routineSteps: (botId: string, routineId: string) => { path: string; source: string } | undefined
   reviewRoutine: (botId: string, routineId: string, reviewed: boolean) => void
+  // Rooms: group chats where bots discuss with each other. Optional so a
+  // client built before rooms still constructs.
+  rooms?: {
+    list: () => unknown[]
+    messages: (id: string, limit?: number) => RoomMessage[]
+    board: (id: string) => string
+    post: (id: string, text: string) => string // returns the discussion id
+    stop: (id: string) => boolean
+    create: (spec: RoomSpec) => Room
+  }
+  // Event triggers: fires a bot's webhook trigger. Returns an HTTP status and
+  // message; the route itself authenticates with the trigger's secret, not the
+  // control token, because the caller is GitHub or Stripe, not the app.
+  webhook?: (bot: string, trigger: string, req: { headers: Record<string, string | string[] | undefined>; body: Buffer }) => Promise<{ status: number; message: string }>
 }
 
 // What the browser server is told to do next. Frames flow one way; this is the
@@ -305,6 +319,30 @@ export class ControlApi {
         } catch (err) {
           return void json(400, { error: (err as Error).message })
         }
+      }
+
+      const roomRoute = /^\/api\/rooms\/([\w-]+)\/(messages|board|post|stop)$/.exec(url.pathname)
+      if (this.deps.rooms && (url.pathname === '/api/rooms' || roomRoute)) {
+        const rooms = this.deps.rooms
+        try {
+          if (req.method === 'GET' && url.pathname === '/api/rooms') return void json(200, { rooms: rooms.list() })
+          if (req.method === 'POST' && url.pathname === '/api/rooms') return void json(200, { room: rooms.create((await readBody(req)) as RoomSpec) })
+          if (roomRoute && req.method === 'GET' && roomRoute[2] === 'messages') {
+            const asked = Number(url.searchParams.get('limit') ?? 200)
+            const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 1000) : 200
+            return void json(200, { messages: rooms.messages(roomRoute[1], limit) })
+          }
+          if (roomRoute && req.method === 'GET' && roomRoute[2] === 'board') return void json(200, { board: rooms.board(roomRoute[1]) })
+          if (roomRoute && req.method === 'POST' && roomRoute[2] === 'post') {
+            const text = String((await readBody(req)).text ?? '').trim()
+            if (!text) return void json(400, { error: 'text is required' })
+            return void json(200, { discussion: rooms.post(roomRoute[1], text) })
+          }
+          if (roomRoute && req.method === 'POST' && roomRoute[2] === 'stop') return void json(200, { stopped: rooms.stop(roomRoute[1]) })
+        } catch (err) {
+          return void json(400, { error: (err as Error).message })
+        }
+        return void json(405, { error: 'method not allowed' })
       }
 
       if (req.method === 'GET' && url.pathname === '/api/audit') {

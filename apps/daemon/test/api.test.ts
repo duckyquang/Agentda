@@ -28,6 +28,9 @@ const persona = (id: string): Persona => ({
   routines: [],
   packs: [],
   coordinator: false,
+  triggers: [],
+  skills: [],
+  code: false,
 })
 
 let n = 0

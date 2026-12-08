@@ -324,8 +324,8 @@ the product's actual pitch, and the API adapters exist mainly as the policy hedg
 
 > **Done (2026-12-08).** With GitHub connected, both jobs are in `.github/workflows/ci.yml`:
 > `live` runs the seven live suites that need no credentials, in a real Chromium, and
-> `desktop-shell` runs `cargo check` on the Tauri shell. CI now also runs on `claude/**`
-> branches and by hand. The original text is kept below.
+> `desktop-shell` runs `cargo check` on the Tauri shell. CI can now also be run by hand.
+> The original text is kept below.
 
 **What this unlocks:** the two CI jobs that would have caught most of what a sweep found by
 hand on 2026-08-21 — `cargo check` on the Tauri shell, which nothing else looks at, and a

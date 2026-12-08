@@ -2,8 +2,7 @@ name: ci
 
 on:
   push:
-    # claude/** so a working branch gets the same checks before it is a PR.
-    branches: [main, 'claude/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

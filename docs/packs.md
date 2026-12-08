@@ -1,5 +1,10 @@
 # Tool packs
 
+> The 50 built-in [connectors](connectors.md) (Google Workspace, Microsoft 365, GitHub,
+> Slack, Notion, CRMs…) show up as packs too, under their own ids (`packs = ["gmail"]`).
+> A pack file in `packs/` with the same id wins, so you can swap a connector for a
+> maintained MCP server of your choice.
+
 A pack is a curated pointer at an MCP server somebody else maintains, plus the two things a
 config file cannot infer: what credentials it needs, and which of its verbs reach the
 outside world.

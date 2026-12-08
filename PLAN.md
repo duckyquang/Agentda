@@ -259,3 +259,22 @@ measured and is mostly wrong; the ADR now carries the numbers.
 **Exit criteria.** A bot runs for a week on a cloud box with zero laptop involvement, on API-key credentials, with its usage visible to its owner. A second team member chats with a shared bot and approves its actions under their own identity, and the audit log attributes every decision.
 
 **Riskiest assumption.** Cloud plus consumer-subscription auth. Hosted automation on consumer credentials is exactly the pattern both vendors have been tightening against. The cloud option is therefore API-key-first by design; if the consumer-auth side paths close entirely, Phase 5 loses nothing structural, and the rest of the plan survives untouched.
+
+## v2: rooms, coding hands, connectors, triggers, skills (2026-12)
+
+**Goal.** Match what Grok Bot shipped in late 2026 and go beyond it where reviewers found it
+weak. The definition of done, with one acceptance test per criterion, is
+[docs/SPEC-v2.md](docs/SPEC-v2.md).
+
+**Task checklist.**
+- [x] Rooms ([docs](docs/rooms.md)): bots discuss in one shared transcript, in roles, under a moderated, round-robin or parallel protocol, with a shared board, hard caps, `/room stop`, and approvals that still reach a human. Run live on the `claude` CLI: three bots held a moderated discussion, the critic pushed back, and the lead concluded ([transcript](docs/evidence/room-live-transcript.md)).
+- [x] Rooms in the desktop app: transcript with speaker and role, posting, the board, a stop link, and member approval cards inline. Checked in a real browser (`ui-live.test.ts`).
+- [x] Coding hands for every provider ([docs](docs/coding.md)): 21 tools in `packages/mcp-code`, with read-before-edit, staleness checks, checkpoints and undo. Run live: an edit under Auto, then a `bash` call that waited for a human tap ([audit](docs/evidence/coding-live-audit.md)).
+- [x] Connectors ([docs](docs/connectors.md)): 50 services and 281 tools, each tool risk-classed, wired in as packs, plus `pnpm connect google|microsoft`. **Contract-tested only.** None has met a real account. That needs your credentials, and the docs list the specific uncertainties.
+- [x] Triggers ([docs](docs/triggers.md)): HMAC-verified webhooks and scoped directory watches, rate-limited, with payloads fenced as untrusted. Run live ([evidence](docs/evidence/triggers-live.md)).
+- [x] Skills: `skills/<name>/SKILL.md`, listed in the briefing and loaded on demand.
+- [x] Per-bot model choice on Claude (`--model`), used by the live tests to run cheaply.
+
+**Not done, and why.** No connector has been run against the real service, because each one
+needs an account. The live room, coding and trigger runs used Claude's smallest model (haiku)
+to keep them cheap. A run on a larger model is worth doing, but nothing here depends on it.

@@ -39,6 +39,7 @@ Bots are folders. Copy the examples to get started:
 ```bash
 mkdir -p ~/.agentda
 cp -r examples/bots ~/.agentda/bots
+cp -r examples/rooms ~/.agentda/rooms   # group chats where the bots discuss together
 ```
 
 Each bot is a directory:

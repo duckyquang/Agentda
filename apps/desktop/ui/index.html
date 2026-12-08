@@ -17,20 +17,23 @@
   .brand { padding: 14px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .brand b { font-size: 18px; letter-spacing: -.01em; }
   .bots { overflow-y: auto; flex: 1; }
-  .bot { padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; gap: 10px; align-items: flex-start; }
-  .bot:hover { background: #23262c; }
-  .bot[aria-selected="true"] { background: #262b33; box-shadow: inset 3px 0 0 var(--accent); }
+  :is(.bot, .room) { padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; gap: 10px; align-items: flex-start; }
+  :is(.bot, .room):hover { background: #23262c; }
+  :is(.bot, .room)[aria-selected="true"] { background: #262b33; box-shadow: inset 3px 0 0 var(--accent); }
   .dot { width: 26px; height: 26px; border-radius: 50%; background: #3a4048; flex: none;
     display: grid; place-items: center; font-size: 12px; font-weight: 600; }
-  .bot .meta { min-width: 0; flex: 1; }
-  .bot .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-  .bot .name { font-weight: 600; }
-  .bot .last { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bot .last.alert { color: var(--auto); }
+  :is(.bot, .room) .meta { min-width: 0; flex: 1; }
+  :is(.bot, .room) .row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  :is(.bot, .room) .name { font-weight: 600; }
+  :is(.bot, .room) .last { color: var(--dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :is(.bot, .room) .last.alert { color: var(--auto); }
   .tag { font-size: 11px; letter-spacing: .04em; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); cursor: default; }
   .tag.auto { color: var(--auto); border-color: #4a3f26; }
   .tag.on { color: var(--ok); border-color: #2c4a38; }
   .newbot { padding: 10px 16px; border-top: 1px solid var(--line); }
+  .section { padding: 8px 16px 4px; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .msg .speaker { display: block; font-size: 11px; color: var(--dim); margin-bottom: 4px; }
+  .board { max-width: 80ch; white-space: pre-wrap; background: var(--panel); padding: 12px 14px; border-radius: 12px; font-size: 13px; }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   header { padding: 10px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   header strong { font-size: 17px; }
@@ -89,7 +92,7 @@
     body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
     aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
     .bots { display: flex; overflow-x: auto; overflow-y: hidden; flex: none; }
-    .bot { flex: 0 0 auto; min-width: 46vw; border-bottom: 0; border-right: 1px solid var(--line); }
+    :is(.bot, .room) { flex: 0 0 auto; min-width: 46vw; border-bottom: 0; border-right: 1px solid var(--line); }
     .newbot { border-top: 0; }
     /* Tabs scroll sideways rather than stacking: a header taller than the
        content it labels is not a header. */
@@ -111,6 +114,8 @@
   <div class="brand"><b>Agentda</b><span><button id="reload" title="Re-read the bot files from disk">↻</button>
     <button id="pause">Pause</button></span></div>
   <div class="bots" id="bots"></div>
+  <div class="section">Rooms</div>
+  <div class="bots" id="rooms"></div>
   <div class="newbot"><button id="new-bot">+ New bot</button></div>
 </aside>
 <main>
@@ -143,6 +148,11 @@ const api = (path, opts = {}) =>
     .then((r) => r.json())
 
 let state = { bots: [], pending: [], paused: false }
+let rooms = []             // from /api/rooms
+let currentRoom = null     // a room id when a room, not a bot, is open
+let roomTab = 'chat'       // 'chat' | 'board'
+const roomThreads = new Map() // roomId -> RoomMessage[]
+let roomBoard = ''
 let current = null
 let view = 'chat'
 let detail = null          // the bot being edited, loaded on demand
@@ -173,7 +183,7 @@ function renderBots() {
       </div></div>`
   }).join('') || '<div class="empty">No bots yet.</div>'
   for (const node of document.querySelectorAll('.bot')) {
-    node.onclick = () => { current = node.dataset.id; detail = null; editingNew = false; if (view === 'settings') loadDetail(); render() }
+    node.onclick = () => { currentRoom = null; current = node.dataset.id; detail = null; editingNew = false; if (view === 'settings') loadDetail(); render() }
   }
 }
 
@@ -623,10 +633,78 @@ function renderNewBot() {
   el('n-cancel').onclick = () => { editingNew = false; render() }
 }
 
+// ---- rooms ----------------------------------------------------------------
+// A room is a group chat of bots: you post once, the lead calls on members,
+// they discuss on a shared transcript, and the lead concludes. Every member
+// still runs through its own gate, so approvals show up in the inbox as usual.
+
+function renderRooms() {
+  el('rooms').innerHTML = rooms.map((r) => `<div class="room" data-room="${esc(r.id)}" aria-selected="${currentRoom === r.id}">
+      <div class="dot">#</div>
+      <div class="meta">
+        <div class="row"><span class="name">${esc(r.name)}</span>
+          <span class="tag ${r.running ? 'auto' : ''}">${r.running ? 'LIVE' : esc(r.protocol.toUpperCase())}</span></div>
+        <div class="last">${esc(r.members.map((m) => `${m.bot} (${m.role})`).join(', '))}</div>
+      </div></div>`).join('') || '<div class="empty">No rooms. Copy examples/rooms to ~/.agentda/rooms.</div>'
+  for (const node of document.querySelectorAll('[data-room]')) {
+    node.onclick = async () => { currentRoom = node.dataset.room; current = null; roomTab = 'chat'; await loadRoom(); render() }
+  }
+}
+
+async function loadRoom() {
+  if (!currentRoom) return
+  const r = await api(`/api/rooms/${encodeURIComponent(currentRoom)}/messages?limit=200`)
+  roomThreads.set(currentRoom, r.messages || [])
+}
+
+function renderRoom() {
+  const r = rooms.find((x) => x.id === currentRoom)
+  if (!r) { el('view').innerHTML = '<div class="empty">That room is gone.</div>'; return }
+  const bar = `<div class="msg sys">${esc(r.protocol)} · lead ${esc(r.lead)} · ${r.running ? `discussing (${r.turns} turns)` : 'idle'}
+    · <a href="#" id="room-tab">${roomTab === 'chat' ? 'board' : 'transcript'}</a>${r.running ? ' · <a href="#" id="room-stop">stop</a>' : ''}</div>`
+  if (roomTab === 'board') {
+    el('view').innerHTML = bar + `<div class="board">${esc(roomBoard || 'The board is empty. Members add lines to it with NOTE:.')}</div>`
+  } else {
+    const items = (roomThreads.get(currentRoom) || []).map((m) => m.speaker === 'human'
+      ? `<div class="msg me">${esc(m.text)}</div>`
+      : m.speaker === 'system'
+        ? `<div class="msg sys">${esc(m.text)}</div>`
+        : `<div class="msg"><span class="speaker">${esc(m.speaker)} · ${esc(m.role)}</span>${esc(m.text)}</div>`).join('')
+    const cards = state.pending.filter((p) => r.members.some((m) => m.bot === p.bot)).map((p) => approvalCard(p, true)).join('')
+    el('view').innerHTML = bar + (items || '<div class="empty">Post a question and the room will discuss it.</div>') + cards
+    wireCards()
+  }
+  el('view').scrollTop = el('view').scrollHeight
+  el('room-tab').onclick = async (e) => {
+    e.preventDefault()
+    roomTab = roomTab === 'chat' ? 'board' : 'chat'
+    if (roomTab === 'board') roomBoard = (await api(`/api/rooms/${encodeURIComponent(currentRoom)}/board`)).board || ''
+    render()
+  }
+  const stop = el('room-stop')
+  if (stop) stop.onclick = async (e) => { e.preventDefault(); await api(`/api/rooms/${encodeURIComponent(currentRoom)}/stop`, { method: 'POST', body: '{}' }); await refreshRooms() }
+}
+
+async function refreshRooms() {
+  const r = await api('/api/rooms').catch(() => ({}))
+  rooms = r.rooms || []
+  render()
+}
+
 // ---- shell ----------------------------------------------------------------
 
 function render() {
   renderBots()
+  renderRooms()
+  if (currentRoom) {
+    const r = rooms.find((x) => x.id === currentRoom)
+    el('title').textContent = r ? `# ${r.name}` : '—'
+    el('mode-toggle').style.display = 'none'
+    el('composer').style.display = 'flex'
+    el('text').placeholder = 'Post to the room…'
+    return renderRoom()
+  }
+  el('text').placeholder = 'Message your bot…'
   const b = bot()
   el('title').textContent = b ? b.name : '—'
   el('mode-toggle').textContent = b ? (state.paused ? 'PAUSED' : b.mode.toUpperCase()) : ''
@@ -655,6 +733,7 @@ async function refresh() {
 
 for (const tab of document.querySelectorAll('[data-view]')) {
   tab.onclick = async () => {
+    currentRoom = null
     view = tab.dataset.view
     if ((view === 'settings' || view === 'routines') && current) await loadDetail()
     render()
@@ -692,6 +771,12 @@ el('pause').onclick = async () => {
 el('composer').onsubmit = async (e) => {
   e.preventDefault()
   const text = el('text').value.trim()
+  if (text && currentRoom) {
+    el('text').value = ''
+    // The room's own transcript echoes the post back on the event stream.
+    await api(`/api/rooms/${encodeURIComponent(currentRoom)}/post`, { method: 'POST', body: JSON.stringify({ text }) })
+    return
+  }
   if (!text || !current) return
   el('text').value = ''
   push(current, 'me', text)
@@ -755,6 +840,13 @@ es.addEventListener('message-out', (e) => { const d = JSON.parse(e.data); push(d
 es.addEventListener('message-in', (e) => { const d = JSON.parse(e.data); push(d.bot, 'me', d.text); render() })
 es.addEventListener('activity', (e) => { onActivity(JSON.parse(e.data)); render() })
 es.addEventListener('bots', () => refresh())
+es.addEventListener('room', (e) => {
+  const m = JSON.parse(e.data)
+  const t = roomThreads.get(m.room)
+  if (t && !t.some((x) => x.discussion === m.discussion && x.seq === m.seq)) t.push(m)
+  if (currentRoom === m.room) render()
+})
+es.addEventListener('rooms', () => refreshRooms())
 es.addEventListener('recording', (e) => {
   const d = JSON.parse(e.data)
   recording = d.stopped ? null : { bot: d.bot, steps: d.steps }
@@ -773,7 +865,8 @@ es.addEventListener('browser-control', (e) => {
 })
 
 refresh()
-setInterval(refresh, 15000) // catches anything the stream missed
+refreshRooms()
+setInterval(() => { refresh(); refreshRooms() }, 15000) // catches anything the stream missed
 </script>
 </body>
 </html>

@@ -112,7 +112,7 @@ Forms), Microsoft 365 (Outlook mail, Outlook calendar, OneDrive, Teams, SharePoi
 Linear, Jira, Confluence, Sentry, Vercel, Figma, Slack, Discord, Twilio, SendGrid, Zoom,
 WhatsApp, Notion, Trello, Asana, Todoist, Airtable, ClickUp, Dropbox, Calendly, HubSpot,
 Salesforce, Stripe, Shopify, Zendesk, Intercom, Pipedrive, Mailchimp, web search (Brave,
-Tavily), Wikipedia, RSS, X, and a generic HTTP fetch: 50 connectors, 281 tools.
+Tavily), Wikipedia, RSS, X, and a generic HTTP fetch: 50 connectors, 282 tools.
 
 Auth: bearer token, a custom header, basic auth, query key, and OAuth refresh-token flows
 for Google and Microsoft. `pnpm connect google` runs a loopback consent flow and stores the
@@ -191,7 +191,7 @@ when needed.
 - [x] R1–R10 rooms, plus the live run in [evidence/room-live-transcript.md](evidence/room-live-transcript.md)
 - [x] Rooms view in the desktop app (`apps/daemon/test/ui-live.test.ts`, real Chromium)
 - [x] C1–C7 coding hands, plus the live run in [evidence/coding-live-audit.md](evidence/coding-live-audit.md)
-- [x] I1–I7 connectors: contract-tested. **Not live-tested against any real service.** That needs your accounts. See [connectors.md](connectors.md#honest-status).
+- [x] I1–I7 connectors: contract-tested. Only GitHub has been run live ([evidence](evidence/github-live.md)); the rest are **not live-tested**. That needs your accounts. See [connectors.md](connectors.md#honest-status).
 - [x] T1–T4 triggers, plus the live run in [evidence/triggers-live.md](evidence/triggers-live.md)
 - [x] S1 skills
 - [x] Example personas: `coder`, `critic`, and the rooms `war-room` and `review-board`

@@ -15,7 +15,7 @@ you're not blocking anything.
 | 5 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 6 | A Google (and/or Microsoft) OAuth client, then `pnpm connect google` | Needs your Google account and consent screen | ~10 min |
 | 7 | One API key, if you want | Verifies the hosted providers, and one honest evaluation I couldn't run | ~2 min |
-| 8 | `gh auth refresh -s workflow` | Your GitHub token can't touch CI files, and two CI jobs are waiting | ~1 min |
+| 8 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
 
 Phases 1, 2 and 3 are built. What's left in each is exactly the parts that need one of the
 above, and every one of those is marked ⏳ in [PLAN.md](PLAN.md) rather than quietly ticked.
@@ -321,6 +321,11 @@ the product's actual pitch, and the API adapters exist mainly as the policy hedg
 ---
 
 ## 8. One GitHub scope, so CI can grow two jobs
+
+> **Done (2026-12-08).** With GitHub connected, both jobs are in `.github/workflows/ci.yml`:
+> `live` runs the seven live suites that need no credentials, in a real Chromium, and
+> `desktop-shell` runs `cargo check` on the Tauri shell. CI now also runs on `claude/**`
+> branches and by hand. The original text is kept below.
 
 **What this unlocks:** the two CI jobs that would have caught most of what a sweep found by
 hand on 2026-08-21 — `cargo check` on the Tauri shell, which nothing else looks at, and a

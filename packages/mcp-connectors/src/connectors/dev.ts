@@ -18,10 +18,12 @@ export const github: ConnectorSpec = {
   category: 'dev',
   description: 'Repositories, issues, pull requests, code search, file contents, Actions runs.',
   docs: 'https://docs.github.com/en/rest',
+  live:
+    '2026-12-08: every read tool called against api.github.com (issue/PR detail tools only route-checked, repos_list unreached); writes not run, only their gating (docs/evidence/github-live.md)',
   baseUrl: 'https://api.github.com',
   auth: { kind: 'bearer', env: 'GITHUB_TOKEN' },
   headers: { 'x-github-api-version': '2022-11-28', accept: 'application/vnd.github+json' },
-  untrusted: ['issue_get', 'issues_list', 'pr_get', 'file_get', 'code_search', 'issue_comments'],
+  untrusted: ['issue_get', 'issues_list', 'pr_get', 'file_get', 'code_search', 'issue_comments', 'commits_list'],
   tools: [
     {
       name: 'repos_list',
@@ -302,7 +304,11 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'issues_search',
-      description: 'Search issues and PRs with GitHub search syntax (e.g. "is:open is:pr author:me").',
+      // The live API rejects a query without is:issue or is:pull-request (422,
+      // "Query must include 'is:issue' or 'is:pull-request'"), so the model is
+      // told up front rather than finding out from an error.
+      description:
+        'Search issues and PRs with GitHub search syntax. The query must include is:issue or is:pr (e.g. "is:pr is:closed repo:owner/name"); GitHub rejects it otherwise.',
       risk: 'read',
       method: 'GET',
       path: '/search/issues',
@@ -312,6 +318,29 @@ export const github: ConnectorSpec = {
       },
       transform: (d) => ({ total: d?.total_count, items: (d?.items ?? []).map(slimIssue) }),
       example: { query: 'is:open is:issue repo:octo/demo' },
+    },
+    // Not in the first cut of this spec. Added when it was first run against
+    // the live API: "what changed last" is the most common question about a
+    // repo, and nothing else here can answer it (runs_list names workflows,
+    // not commits).
+    {
+      name: 'commits_list',
+      description: 'List recent commits on a branch (or touching a path), newest first, with their messages.',
+      risk: 'read',
+      method: 'GET',
+      path: '/repos/{owner}/{repo}/commits',
+      params: {
+        owner: { type: 'string', description: 'Repository owner', required: true, in: 'path' },
+        repo: { type: 'string', description: 'Repository name', required: true, in: 'path' },
+        sha: { type: 'string', description: 'Branch name or commit SHA to start from (default branch if omitted)', in: 'query' },
+        path: { type: 'string', description: 'Only commits touching this file path', in: 'query' },
+        per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 10 },
+      },
+      transform: (d) =>
+        Array.isArray(d)
+          ? d.map((c: any) => ({ sha: c.sha, message: c.commit?.message, author: c.author?.login ?? c.commit?.author?.name, date: c.commit?.author?.date, html_url: c.html_url }))
+          : d,
+      example: { owner: 'octo', repo: 'demo', sha: 'main' },
     },
     {
       name: 'runs_list',

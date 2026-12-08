@@ -18,7 +18,9 @@ export function connectorPack(spec: ConnectorSpec, launch: { command: string; ar
     name: spec.name,
     description: spec.description,
     docs: spec.docs,
-    verified: 'contract-tested against a mock of the documented API; not yet run against the live service',
+    verified: spec.live
+      ? `contract-tested against a mock of the documented API; live: ${spec.live}`
+      : 'contract-tested against a mock of the documented API; not yet run against the live service',
     servers: [
       {
         name: spec.id,

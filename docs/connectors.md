@@ -1,6 +1,6 @@
 # Connectors
 
-Agentda ships **50 connectors with 281 tools** for the services people use most: Google
+Agentda ships **50 connectors with 282 tools** for the services people use most: Google
 Workspace, Microsoft 365, developer tools, team chat, productivity apps, CRM and commerce,
 and the web. They are built on one declarative engine (`packages/mcp-connectors`). Each
 service is a spec that lists its tools, the HTTP call each tool makes, how it
@@ -8,12 +8,21 @@ authenticates, and a **risk class** for every tool.
 
 ## Honest status
 
-Every connector is **contract-tested, not live-tested**. Each tool, run with its example
+Every connector is **contract-tested**, and only GitHub has been run live so far. Each tool, run with its example
 arguments against a mock of the vendor's documented API, is checked for the method, path,
-query, body and authentication it sends (`packages/mcp-connectors/test/`). None has yet been
-run against the real service, because that needs your account. The persona editor and
+query, body and authentication it sends (`packages/mcp-connectors/test/`). Apart from GitHub
+(below), none has been run against the real service, because that needs your account. The persona editor and
 `/packs` say this next to every connector. Please report a connector that fails against the
 real API: the fix is usually one line in its spec.
+
+**GitHub, live (2026-12-08):** every read tool was called against `api.github.com`
+on this repository, with results checked against git itself, and a bot on the real
+`claude` CLI answered from that data while its attempt to open an issue stopped at an
+approval card. Limits: the issue and PR detail tools were only route-checked because the
+repository has no issues or PRs yet, `repos_list` could not be reached from the sandbox,
+and write tools were not run (only their gating was checked). Record:
+[evidence/github-live.md](evidence/github-live.md). Two spec fixes came out of the run:
+a new `commits_list` tool, and a note that `issues_search` needs `is:issue` or `is:pr`.
 
 Specific uncertainties, found while building and not yet confirmed against the vendor:
 
@@ -150,7 +159,7 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `github` | GitHub | 19 (11/3/4/1) | `GITHUB_TOKEN` |
+| `github` | GitHub | 20 (12/3/4/1) | `GITHUB_TOKEN` |
 | `gitlab` | GitLab | 11 (7/0/3/1) | `GITLAB_TOKEN` |
 | `linear` | Linear | 8 (5/2/1/0) | `LINEAR_API_KEY` |
 | `jira` | Jira | 7 (3/3/1/0) | `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_BASE_URL` |

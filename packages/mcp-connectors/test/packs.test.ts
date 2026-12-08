@@ -22,7 +22,8 @@ describe('connectors as packs (I5)', () => {
     expect(packs).toHaveLength(CONNECTORS.length)
     const gh = packs.find((p) => p.id === 'github')!
     expect(gh.servers[0]).toMatchObject({ name: 'github', command: 'node', args: ['server.ts', 'github'], envRequired: ['GITHUB_TOKEN'] })
-    expect(gh.verified).toMatch(/not yet run against the live service/)
+    expect(gh.verified).toMatch(/live: 2026-12-08/)
+    expect(packs.find((p) => p.id === 'gmail')!.verified).toMatch(/not yet run against the live service/)
   })
 
   it('reads auto-approve; writes ask; outbound and destructive ask even in Auto', () => {

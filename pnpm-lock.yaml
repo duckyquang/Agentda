@@ -26,6 +26,9 @@ importers:
       '@agentda/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agentda/mcp-connectors':
+        specifier: workspace:*
+        version: link:../../packages/mcp-connectors
       '@agentda/provider-claude':
         specifier: workspace:*
         version: link:../../packages/provider-claude
@@ -38,6 +41,9 @@ importers:
       '@agentda/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@agentda/mcp-connectors':
+        specifier: workspace:*
+        version: link:../../packages/mcp-connectors
       '@agentda/provider-api':
         specifier: workspace:*
         version: link:../../packages/provider-api

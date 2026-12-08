@@ -105,6 +105,9 @@ export interface TurnOptions {
   mcpConfig?: string // path to an MCP config; --strict-mcp-config keeps it exact
   settings?: string // path to the gate hook's settings file
   appendSystemPromptFile?: string
+  // A model alias or id the user's plan can use (e.g. "haiku" for a cheap
+  // bot). Absent means whatever the CLI defaults to for this login.
+  model?: string
 }
 
 export function claudeArgs(opts: TurnOptions = {}): string[] {
@@ -135,6 +138,7 @@ export function claudeArgs(opts: TurnOptions = {}): string[] {
   if (opts.mcpConfig) args.push('--mcp-config', opts.mcpConfig)
   if (opts.settings) args.push('--settings', opts.settings)
   if (opts.appendSystemPromptFile) args.push('--append-system-prompt-file', opts.appendSystemPromptFile)
+  if (opts.model) args.push('--model', opts.model)
   if (opts.resume) args.push('--resume', opts.resume)
   return args
 }

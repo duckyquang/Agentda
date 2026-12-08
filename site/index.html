@@ -8,357 +8,342 @@
 <meta property="og:title" content="Agentda: AI teammates that ask first">
 <meta property="og:description" content="Bots that do real work in your tools, on your machine. Anything that sends, pays or deletes waits for your tap.">
 <meta property="og:image" content="og.png">
-<meta name="theme-color" content="#2340c8">
+<meta name="theme-color" content="#ffffff">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,100..900&family=Instrument+Sans:wght@400..700&family=Spline+Sans+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap" rel="stylesheet">
 <style>
 :root {
-  --cobalt: #2340c8;
-  --cobalt-deep: #1a2f9c;
-  --ink: #121a33;
-  --paper: #edf0f6;
-  --sheet: #ffffff;
-  --slip: #f6c453;
-  --slip-pale: #fbe6ae;
-  --ok: #14744b;
-  --no: #bf3a2d;
-  --rule: #cdd3e0;
-  --dim: #56607a;
+  --white: #ffffff;
+  --mist: #f5f5f7;
+  --line: #d2d2d7;
+  --grey: #6e6e73;
+  --graphite: #424245;
+  --ink: #1d1d1f;
+  --night: #101012;
+  --blue: #1c3d7c;
+  --blue-hi: #27509d;
 
-  --display: "Anybody", "Arial Narrow", sans-serif;
-  --body: "Instrument Sans", system-ui, sans-serif;
-  --mono: "Spline Sans Mono", ui-monospace, Menlo, monospace;
-
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --wrap: 1180px;
+  --wrap: 1080px;
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; scroll-padding-top: 64px; }
 body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font: 400 17px/1.55 var(--body);
+  margin: 0; background: var(--white); color: var(--ink);
+  font: 400 17px/1.47 var(--sans); letter-spacing: -.011em;
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; }
-:focus-visible { outline: 3px solid var(--slip); outline-offset: 3px; border-radius: 4px; }
-.on-paper :focus-visible { outline-color: var(--cobalt); }
+:focus-visible { outline: 3px solid var(--blue-hi); outline-offset: 3px; border-radius: 6px; }
+.dark :focus-visible { outline-color: #fff; }
 
-.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 28px; }
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 24px; }
+.mono { font-family: var(--mono); font-size: .82em; letter-spacing: 0; }
 
-.display {
-  font-family: var(--display);
-  font-variation-settings: "wdth" 72;
-  font-weight: 800;
-  text-transform: uppercase;
-  line-height: .9;
-  letter-spacing: -.005em;
-  margin: 0;
+h1, h2, h3 { margin: 0; font-weight: 600; }
+h1 { font-size: clamp(2.9rem, 7.6vw, 5.6rem); line-height: 1.04; letter-spacing: -.035em; }
+h2 { font-size: clamp(2.1rem, 5vw, 3.5rem); line-height: 1.07; letter-spacing: -.03em; }
+h3 { font-size: 1.5rem; line-height: 1.17; letter-spacing: -.02em; }
+.lede { font-size: clamp(1.15rem, 2.1vw, 1.5rem); line-height: 1.38; letter-spacing: -.016em; color: var(--grey); margin: 20px auto 0; max-width: 30em; }
+.lede strong { color: var(--ink); font-weight: 500; }
+
+.pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  font: 500 1.0625rem/1 var(--sans); letter-spacing: -.011em;
+  padding: 13px 24px; border-radius: 999px; border: 0; cursor: pointer; text-decoration: none;
+  background: var(--blue); color: #fff;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease;
 }
-.mono { font-family: var(--mono); font-size: .78rem; letter-spacing: .01em; }
-
-/* buttons */
-.btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  font: 600 1rem/1 var(--body);
-  padding: 14px 20px;
-  border-radius: 10px;
-  border: 2px solid transparent;
-  text-decoration: none;
-  cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 160ms ease;
-}
-.btn:active { transform: scale(.97); }
-.btn-slip { background: var(--slip); color: var(--ink); }
-.btn-ghost { border-color: rgba(237, 240, 246, .45); color: var(--paper); }
-.btn-ink { background: var(--ink); color: var(--paper); }
-.btn-line { border-color: var(--ink); color: var(--ink); background: transparent; }
+.pill:active { transform: scale(.97); }
+.pill.quiet { background: rgba(255, 255, 255, .1); color: #fff; }
+.pill.small { font-size: .78rem; padding: 8px 14px; }
+.more { color: var(--blue); text-decoration: none; font-weight: 500; white-space: nowrap; }
+.more::after { content: " \203A"; }
+.dark .more { color: #fff; }
 @media (hover: hover) and (pointer: fine) {
-  .btn-slip:hover { background: #ffd56e; }
-  .btn-ghost:hover { background: rgba(237, 240, 246, .12); }
-  .btn-ink:hover { background: #1e2a52; }
-  .btn-line:hover { background: rgba(18, 26, 51, .08); }
+  .pill:hover { background: var(--blue-hi); }
+  .pill.quiet:hover { background: rgba(255, 255, 255, .18); }
+  .more:hover { text-decoration: underline; text-underline-offset: 4px; }
 }
 
-/* ---------- hero ---------- */
-.hero { background: var(--cobalt); color: var(--paper); overflow: hidden; }
-.nav { display: flex; align-items: center; gap: 28px; padding-top: 22px; padding-bottom: 22px; }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; margin-right: auto;
-  font-family: var(--display); font-variation-settings: "wdth" 92; font-weight: 800; font-size: 1.3rem; letter-spacing: .01em; }
-.brand img { width: 30px; height: 30px; border-radius: 8px; box-shadow: 0 0 0 1.5px rgba(237, 240, 246, .35); }
-.nav a.link { text-decoration: none; font-weight: 500; font-size: .95rem; opacity: .85; }
-.nav a.link:hover { opacity: 1; text-decoration: underline; text-underline-offset: 4px; }
+/* nav */
+.nav { position: sticky; top: 0; z-index: 10; background: rgba(255, 255, 255, .78);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid rgba(0, 0, 0, .08); }
+.nav .wrap { display: flex; align-items: center; gap: 30px; height: 52px; font-size: .8rem; }
+.brand { display: flex; align-items: center; gap: 8px; margin-right: auto; text-decoration: none; font-weight: 600; font-size: 1.05rem; letter-spacing: -.02em; }
+.brand img { width: 24px; height: 24px; }
+.nav a.link { text-decoration: none; color: var(--graphite); }
+.nav a.link:hover { color: #000; }
 
-.hero-grid {
-  display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
-  gap: 56px; align-items: start;
-  padding-top: 56px; padding-bottom: 96px;
+/* hero */
+.hero { text-align: center; padding: 92px 0 0; background: linear-gradient(var(--white) 62%, var(--mist)); }
+.hero .eyebrow { font-weight: 600; font-size: 1.15rem; letter-spacing: -.015em; color: var(--blue); margin: 0 0 14px; }
+.hero h1 span { color: var(--grey); }
+.cta { display: flex; flex-wrap: wrap; gap: 14px 28px; justify-content: center; align-items: center; margin-top: 32px; }
+.fine { color: var(--grey); font-size: .82rem; margin: 22px 0 0; }
+
+/* product window */
+.window {
+  margin: 64px auto 0; max-width: 940px; text-align: left;
+  background: var(--ink); color: #f5f5f7; border-radius: 18px 18px 0 0; overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 40px 80px -30px rgba(0, 0, 0, .45);
 }
-.hero h1 { font-size: clamp(3.3rem, 7.4vw, 6.5rem); }
-.hero h1 em { font-style: normal; color: var(--slip); display: block; }
-.hero .lede { font-size: 1.2rem; line-height: 1.5; max-width: 33em; margin: 30px 0 0; color: #dfe5fb; }
-.hero .lede strong { color: #fff; font-weight: 600; }
-.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
-.hero .foot { margin-top: 26px; color: #b9c4f3; }
+.chrome { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 13px 16px; border-bottom: 1px solid #333336; font-size: .78rem; color: #a1a1a6; }
+.dots { display: flex; gap: 7px; }
+.dots i { width: 11px; height: 11px; border-radius: 50%; background: #48484c; }
+.chrome span:last-child { text-align: right; }
+.app { display: grid; grid-template-columns: 250px 1fr; }
+.roster { border-right: 1px solid #333336; padding: 16px 10px; }
+.roster h4, .pane h4 { margin: 0 0 10px; padding: 0 10px; font-size: .68rem; font-weight: 500; text-transform: uppercase; letter-spacing: .07em; color: #86868b; }
+.bot { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; font-size: .88rem; transition: background-color 200ms ease; }
+.bot[aria-current="true"] { background: #2c2c2f; }
+.bot .av { width: 26px; height: 26px; border-radius: 50%; background: #3a3a3d; display: grid; place-items: center; font-size: .72rem; font-weight: 600; flex: none; }
+.bot .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bot .md { font-size: .66rem; color: #86868b; text-transform: uppercase; letter-spacing: .06em; }
+.bot .wait { width: 7px; height: 7px; border-radius: 50%; background: #5b8be0; opacity: 0; transition: opacity 200ms ease; }
+.bot.pending .wait { opacity: 1; }
 
-/* ---------- approval queue demo ---------- */
-.queue { position: relative; padding-top: 8px; }
-.queue-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; color: #c9d2f7; }
-.queue-head b { color: var(--paper); font-weight: 500; }
-
-.stack { position: relative; }
-.stack::before, .stack::after {
-  content: ""; position: absolute; left: 0; right: 0; height: 40px; border-radius: 16px;
-  background: var(--slip); transition: opacity 200ms ease, transform 240ms var(--ease-out);
-}
-.stack::before { bottom: -10px; transform: scaleX(.95); opacity: .55; }
-.stack::after { bottom: -20px; transform: scaleX(.9); opacity: .28; }
-.stack[data-left="1"]::before, .stack[data-left="0"]::before { opacity: 0; }
-.stack[data-left="2"]::after, .stack[data-left="1"]::after, .stack[data-left="0"]::after { opacity: 0; }
-
-.slip {
-  position: relative; z-index: 1;
-  background: var(--slip); color: var(--ink);
-  border-radius: 16px; padding: 22px 22px 20px;
-  box-shadow: 0 18px 40px -18px rgba(8, 14, 60, .7);
-  transition: transform 260ms var(--ease-out), opacity 220ms ease;
-}
-.slip.enter { opacity: 0; transform: translateY(14px) scale(.98); }
-.slip.leave { opacity: 0; transform: translateY(-16px); transition-duration: 180ms; }
-.slip-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--slip);
-  display: grid; place-items: center; font: 600 .8rem var(--body); flex: none; }
-.who { font-weight: 600; }
-.tag { font-family: var(--mono); font-size: .68rem; letter-spacing: .06em; text-transform: uppercase;
-  padding: 3px 7px; border-radius: 5px; border: 1.5px solid currentColor; }
-.tag.risk { margin-left: auto; }
-.slip h2 { font: 700 1.45rem/1.2 var(--body); margin: 14px 0 4px; letter-spacing: -.01em; }
-.slip .tool { color: #5a4712; }
-.payload { background: var(--slip-pale); border-radius: 10px; padding: 12px 14px; margin: 14px 0 0;
-  font-family: var(--mono); font-size: .8rem; line-height: 1.6; display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; }
-.payload dt { color: #7a6220; }
+.pane { padding: 18px 22px 22px; min-width: 0; }
+.pane h4 { padding: 0; display: flex; justify-content: space-between; }
+#stack { min-height: 290px; }
+.card { background: #28282b; border: 1px solid #3a3a3d; border-radius: 14px; padding: 18px 20px;
+  transition: opacity 240ms ease, transform 280ms var(--ease-out); }
+.card.enter { opacity: 0; transform: translateY(10px); }
+.card.leave { opacity: 0; transform: scale(.985); transition-duration: 170ms; }
+.card-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .8rem; color: #a1a1a6; }
+.card-top b { color: #f5f5f7; font-weight: 500; }
+.chip { font-size: .66rem; text-transform: uppercase; letter-spacing: .07em; padding: 2px 7px; border-radius: 999px; border: 1px solid #56565b; color: #c7c7cc; }
+.chip.risk { margin-left: auto; }
+.card h3 { font-size: 1.3rem; margin: 12px 0 2px; }
+.card .tool { color: #86868b; font-family: var(--mono); font-size: .74rem; }
+.payload { margin: 14px 0 0; padding: 12px 14px; background: #1d1d1f; border-radius: 10px;
+  font-family: var(--mono); font-size: .76rem; line-height: 1.65; letter-spacing: 0;
+  display: grid; grid-template-columns: auto 1fr; gap: 1px 16px; }
+.payload dt { color: #86868b; }
 .payload dd { margin: 0; overflow-wrap: anywhere; }
-.payload .new { background: #fff; border-radius: 4px; padding: 0 4px; margin-left: -4px; }
-.note { font-size: .88rem; margin: 12px 0 0; color: #4a3a0c; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.actions .btn { padding: 12px 18px; }
-.actions .amend { font: 500 .82rem/1 var(--mono); border: 1.5px dashed var(--ink); background: transparent; color: var(--ink); }
-@media (hover: hover) and (pointer: fine) { .actions .amend:hover { background: rgba(18, 26, 51, .08); } }
-
-.stamp {
-  position: absolute; left: 22px; bottom: 12px; z-index: 2; pointer-events: none;
-  font-family: var(--display); font-variation-settings: "wdth" 120; font-weight: 900; font-size: 1.9rem;
-  text-transform: uppercase; letter-spacing: .04em; line-height: 1;
-  padding: 8px 14px 6px; border: 4px solid currentColor; border-radius: 8px;
-  transform: rotate(-5deg) scale(1.25); transform-origin: left center; opacity: 0;
-  transition: transform 170ms var(--ease-out), opacity 120ms ease;
+.payload .new { background: rgba(91, 139, 224, .28); border-radius: 4px; padding: 1px 4px; margin-left: -4px; }
+.note { font-size: .82rem; color: #a1a1a6; margin: 12px 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; min-height: 40px; align-items: center; }
+.actions .pill { font-size: .9rem; padding: 11px 20px; }
+.actions .pill.go { background: #2f5fb8; }
+.actions .amend { font-family: var(--mono); font-size: .74rem; background: transparent; box-shadow: inset 0 0 0 1px #56565b; color: #c7c7cc; }
+@media (hover: hover) and (pointer: fine) {
+  .actions .pill.go:hover { background: #3a6dcb; }
+  .actions .amend:hover { background: rgba(255, 255, 255, .06); }
 }
-.stamp.ok { color: var(--ok); }
-.stamp.no { color: var(--no); }
-.slip.stamped .stamp { transform: rotate(-5deg) scale(1); opacity: 1; }
-.slip.stamped .actions { visibility: hidden; }
+.verdict { display: flex; align-items: center; gap: 8px; font-size: .92rem; font-weight: 500; }
+.verdict svg { width: 20px; height: 20px; flex: none; }
+.verdict small { font-weight: 400; color: #a1a1a6; font-size: .86rem; }
+.done { border: 1px dashed #48484c; border-radius: 14px; padding: 28px 22px; color: #c7c7cc; }
+.done p { margin: 0 0 16px; }
 
-.done { border: 2px dashed rgba(237, 240, 246, .5); border-radius: 16px; padding: 30px 24px; }
-.done p { margin: 0 0 16px; font-size: 1.15rem; line-height: 1.4; }
-
-.log { margin-top: 40px; }
-.log-title { color: #c9d2f7; display: flex; justify-content: space-between; border-bottom: 1px solid rgba(237, 240, 246, .3); padding-bottom: 8px; }
-.log ol { list-style: none; margin: 0; padding: 0; min-height: 96px; }
-.log li { display: grid; grid-template-columns: 5.2em 4.6em 1fr auto; gap: 12px; padding: 7px 0;
-  border-bottom: 1px solid rgba(237, 240, 246, .16); font-family: var(--mono); font-size: .76rem; color: #dfe5fb;
-  transition: opacity 240ms ease, transform 240ms var(--ease-out); }
-.log li.enter { opacity: 0; transform: translateY(-6px); }
-.log li .t { color: #aab6ee; }
+.log { margin-top: 20px; }
+.log ol { list-style: none; margin: 0; padding: 0; min-height: 84px; border-top: 1px solid #333336; }
+.log li { display: grid; grid-template-columns: 5em 4em 1fr auto; gap: 12px; padding: 7px 0; border-bottom: 1px solid #2c2c2f;
+  font-family: var(--mono); font-size: .72rem; letter-spacing: 0; color: #c7c7cc;
+  transition: opacity 260ms ease, transform 260ms var(--ease-out); }
+.log li.enter { opacity: 0; transform: translateY(-5px); }
+.log li .t, .log li.none { color: #86868b; }
+.log li.none { display: block; border: 0; }
 .log li .tl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.log li .d-allow { color: #8ff0c0; }
-.log li .d-deny { color: #ffb3a8; }
-.log .empty { display: block; color: #aab6ee; padding: 7px 0; font-family: var(--mono); font-size: .76rem; }
+.log li .deny { color: #86868b; }
 
-/* ---------- paper sections ---------- */
-.band { padding: 104px 0; }
-.band + .band { padding-top: 0; }
-.band h2.display { font-size: clamp(2.5rem, 5.6vw, 4.6rem); max-width: 14em; }
-.kicker { max-width: 38em; font-size: 1.15rem; margin: 22px 0 0; color: #2b3554; }
+/* sections */
+.band { padding: 120px 0; text-align: center; }
+.band.mist { background: var(--mist); }
+.band.dark { background: var(--night); color: #f5f5f7; }
+.band.dark .lede { color: #a1a1a6; }
 
-.rules { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 52px; }
-.rule { background: var(--sheet); border-radius: 18px; padding: 34px 32px 36px; }
-.rule h3 { font: 700 1.6rem/1.15 var(--body); letter-spacing: -.015em; margin: 0 0 14px; }
-.rule p { margin: 0; color: #2b3554; }
-.rule p + p { margin-top: 12px; }
+.tiles { display: grid; gap: 20px; margin-top: 56px; text-align: left; }
+.tile { background: var(--white); border-radius: 28px; padding: 40px; }
+.tile p { margin: 12px 0 0; color: var(--grey); }
+.tile p + p { margin-top: 10px; }
+.two { grid-template-columns: 1fr 1fr; }
+.rule h3 { font-size: clamp(1.7rem, 3vw, 2.25rem); letter-spacing: -.028em; line-height: 1.1; }
+.rule h3 span { color: var(--grey); }
 
-/* gate table */
-.gate { margin-top: 52px; width: 100%; border-collapse: separate; border-spacing: 0 8px; }
-.gate caption { text-align: left; color: var(--dim); padding-bottom: 6px; }
-.gate th { text-align: left; font: 500 .78rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--dim); padding: 0 20px 4px; }
-.gate td { background: var(--sheet); padding: 18px 20px; vertical-align: top; }
-.gate td:first-child { border-radius: 14px 0 0 14px; width: 34%; }
-.gate td:last-child { border-radius: 0 14px 14px 0; }
-.gate .cls { font: 700 1.15rem var(--body); display: block; }
-.gate .eg { color: var(--dim); font-size: .92rem; }
-.verdict { display: inline-block; font-family: var(--display); font-variation-settings: "wdth" 110; font-weight: 800;
-  text-transform: uppercase; letter-spacing: .05em; font-size: .86rem; padding: 5px 9px 3px; border: 2.5px solid currentColor; border-radius: 6px; }
-.verdict.runs { color: var(--ok); }
-.verdict.asks { color: #8a5a00; background: #fdf0c9; }
-.gate small { display: block; color: var(--dim); font-size: .86rem; margin-top: 6px; }
+/* gate */
+.gate { margin: 60px auto 0; max-width: 860px; width: 100%; border-collapse: collapse; text-align: left; }
+.gate th { font-size: .72rem; font-weight: 500; text-transform: uppercase; letter-spacing: .07em; color: #86868b; padding: 0 0 14px; }
+.gate td { padding: 22px 0; border-top: 1px solid #333336; vertical-align: top; }
+.gate td:first-child { width: 44%; padding-right: 24px; }
+.gate td:nth-child(2) { width: 22%; }
+.gate .cls { display: block; font-size: 1.25rem; font-weight: 600; letter-spacing: -.02em; }
+.gate .eg { color: #86868b; font-size: .92rem; }
+.gate small { display: block; color: #86868b; font-size: .82rem; margin-top: 7px; max-width: 22em; }
+.state { display: inline-block; font-size: .86rem; font-weight: 500; padding: 5px 13px; border-radius: 999px; }
+.state.runs { color: #a1a1a6; box-shadow: inset 0 0 0 1px #48484c; }
+.state.asks { background: #2f5fb8; color: #fff; }
 
-/* capabilities */
-.caps { margin-top: 48px; border-top: 2px solid var(--ink); }
-.cap { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px; padding: 30px 0; border-bottom: 1px solid var(--rule); }
-.cap h3 { font-family: var(--display); font-variation-settings: "wdth" 80; font-weight: 800; text-transform: uppercase;
-  font-size: 1.9rem; line-height: 1; margin: 0; }
-.cap p { margin: 0; color: #2b3554; }
-.cap a { color: var(--cobalt); font-weight: 600; text-underline-offset: 3px; white-space: nowrap; }
+/* bento */
+.bento { grid-template-columns: repeat(6, 1fr); }
+.bento .tile { grid-column: span 2; display: flex; flex-direction: column; }
+.bento .tile.wide { grid-column: span 4; }
+.bento .tile.half { grid-column: span 3; }
+.bento .tile .more { margin-top: auto; padding-top: 22px; }
+.big { font-size: clamp(3.2rem, 7vw, 5rem); font-weight: 600; letter-spacing: -.045em; line-height: 1; color: var(--blue); }
+.big + h3 { margin-top: 10px; }
+.surfaces { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin: 28px 0 0; }
+.surfaces div { border-top: 1px solid var(--line); padding-top: 14px; }
+.surfaces dt { font-weight: 600; }
+.surfaces dd { margin: 4px 0 0; color: var(--grey); font-size: .94rem; }
 
-/* folder */
-.folder { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px; margin-top: 52px; align-items: start; }
-.panel { background: var(--ink); color: #dfe5fb; border-radius: 18px; padding: 26px 28px; overflow-x: auto; }
-.panel pre { margin: 0; font-family: var(--mono); font-size: .82rem; line-height: 1.75; }
-.panel .c { color: #8591c4; }
-.panel .k { color: var(--slip); }
-.panel .path { color: #fff; }
-.panel-label { color: #8591c4; margin-bottom: 14px; display: block; }
+/* code */
+.codes { grid-template-columns: 5fr 7fr; align-items: start; }
+.code { position: relative; background: var(--ink); color: #f5f5f7; border-radius: 22px; padding: 26px 28px; overflow-x: auto; text-align: left; }
+.code .lbl { display: block; color: #86868b; font-family: var(--mono); font-size: .74rem; margin-bottom: 14px; }
+.code pre { margin: 0; font-family: var(--mono); font-size: .8rem; line-height: 1.8; letter-spacing: 0; }
+.code .c { color: #86868b; }
+.code .k { color: #9dbbf2; }
 
-/* room transcript */
-.room { margin-top: 52px; display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px; align-items: start; }
-.transcript { background: var(--sheet); border-radius: 18px; padding: 10px 30px; }
-.turn { padding: 20px 0; border-bottom: 1px solid var(--rule); display: grid; grid-template-columns: 5.5em 1fr; gap: 16px; }
+/* room */
+.room { grid-template-columns: 1fr; max-width: 760px; margin-left: auto; margin-right: auto; }
+.transcript { padding: 14px 36px; }
+.turn { display: grid; grid-template-columns: 5em 1fr; gap: 16px; padding: 20px 0; border-bottom: 1px solid #e8e8ed; }
 .turn:last-child { border-bottom: 0; }
-.turn .sp { font-family: var(--mono); font-size: .78rem; padding-top: 4px; color: var(--cobalt); }
-.turn.human .sp { color: var(--dim); }
-.turn p { margin: 0; }
-.turn .pin { margin-top: 10px; font-family: var(--mono); font-size: .78rem; background: #fdf0c9; border-radius: 8px; padding: 8px 12px; color: #5a4712; }
-.room aside h3 { font: 700 1.05rem var(--body); margin: 0 0 4px; }
-.room aside p { margin: 0 0 22px; color: #2b3554; font-size: .98rem; }
-.room aside .src { color: var(--dim); border-top: 1px solid var(--rule); padding-top: 16px; }
-.room aside .src a { color: var(--cobalt); }
-
-/* ledger */
-.ledger { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-top: 52px; align-items: start; }
-.ledger section { background: var(--sheet); border-radius: 18px; padding: 30px 30px 14px; }
-.ledger h3 { margin: 0 0 6px; }
-.ledger ul { list-style: none; margin: 14px 0 0; padding: 0; }
-.ledger li { padding: 14px 0; border-top: 1px solid var(--rule); }
-.ledger li b { font-weight: 600; }
-.ledger li span { display: block; color: var(--dim); font-size: .92rem; }
-.ledger time { font-family: var(--mono); font-size: .74rem; color: var(--ok); display: block; margin-bottom: 2px; }
+.turn .sp { font-size: .8rem; font-weight: 600; padding-top: 3px; }
+.turn.human .sp { color: var(--grey); font-weight: 500; }
+.turn p { margin: 0; color: var(--ink); }
+.turn .pin { margin-top: 10px; background: var(--mist); border-left: 3px solid var(--blue); border-radius: 6px; padding: 9px 12px; font-family: var(--mono); font-size: .76rem; letter-spacing: 0; color: var(--graphite); }
+.three { grid-template-columns: repeat(3, 1fr); gap: 36px; margin-top: 44px; max-width: 860px; margin-left: auto; margin-right: auto; }
+.three h3 { font-size: 1.1rem; }
+.three p { margin: 6px 0 0; color: var(--grey); font-size: .95rem; }
+.src { color: var(--grey); font-size: .82rem; margin: 40px 0 0; }
 
 /* providers */
-.prov { margin-top: 44px; border-top: 2px solid var(--ink); }
-.prov div { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 4fr) 9.5em; gap: 20px; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--rule); }
-.prov b { font-weight: 600; font-size: 1.08rem; }
-.prov span { color: #2b3554; font-size: .95rem; }
-.prov .verdict { justify-self: end; }
+.rows { max-width: 860px; margin: 56px auto 0; text-align: left; }
+.rows div { display: grid; grid-template-columns: 4fr 6fr 7.5em; gap: 20px; align-items: baseline; padding: 20px 0; border-top: 1px solid var(--line); }
+.rows div:last-child { border-bottom: 1px solid var(--line); }
+.rows b { font-weight: 600; font-size: 1.12rem; letter-spacing: -.018em; }
+.rows span { color: var(--grey); }
+.rows .status { font-size: .86rem; font-weight: 500; text-align: right; color: var(--ink); white-space: nowrap; }
+.status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); margin-right: 8px; vertical-align: 1px; }
+.rows .status.pending { color: var(--grey); }
+.status.pending::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--grey); }
 
-/* quickstart */
-.start { background: var(--cobalt); color: var(--paper); padding: 104px 0; }
-.start h2.display { font-size: clamp(2.5rem, 5.6vw, 4.6rem); }
-.start .kicker { color: #dfe5fb; }
-.start-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px; margin-top: 44px; align-items: start; }
-.code { position: relative; background: #0f1740; border-radius: 18px; padding: 26px 28px; overflow-x: auto; }
-.code pre { margin: 0; font-family: var(--mono); font-size: .84rem; line-height: 1.85; color: #eef1f7; }
-.code .c { color: #8e9ad6; }
-.copy { position: absolute; top: 14px; right: 14px; font: 500 .74rem var(--mono); color: var(--paper);
-  background: rgba(237, 240, 246, .12); border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 160ms ease; }
-.copy:active { transform: scale(.96); }
-.copy:hover { background: rgba(237, 240, 246, .22); }
-.needs { margin: 0; padding: 0; list-style: none; }
-.needs li { padding: 14px 0; border-bottom: 1px solid rgba(237, 240, 246, .22); color: #dfe5fb; }
-.needs li:first-child { padding-top: 0; }
-.needs b { color: #fff; font-weight: 600; display: block; }
+/* ledger */
+.ledger h3 { font-size: 1.3rem; }
+.ledger ul { list-style: none; margin: 18px 0 0; padding: 0; }
+.ledger li { padding: 16px 0; border-top: 1px solid #e8e8ed; }
+.ledger li b { font-weight: 600; display: block; }
+.ledger li span { color: var(--grey); font-size: .94rem; }
+.ledger time { display: block; font-size: .76rem; font-weight: 500; color: var(--blue); margin-bottom: 3px; }
 
-footer { background: var(--ink); color: #aab3d0; padding: 44px 0; font-size: .93rem; }
-footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 32px; align-items: center; }
-footer .brand { color: var(--paper); font-size: 1.1rem; }
-footer a { text-underline-offset: 3px; }
+/* start */
+.start .code { max-width: 720px; margin: 52px auto 0; background: #1d1d1f; }
+.copy { position: absolute; top: 14px; right: 14px; }
+.needs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 36px; max-width: 860px; margin: 48px auto 0; text-align: left; }
+.needs b { display: block; font-weight: 600; }
+.needs span { color: #a1a1a6; font-size: .95rem; }
 
-/* ---------- responsive ---------- */
-@media (max-width: 940px) {
-  .hero-grid { grid-template-columns: 1fr; gap: 52px; padding-top: 32px; padding-bottom: 72px; }
-  .rules, .ledger, .folder, .room, .start-grid { grid-template-columns: 1fr; }
-  .cap { grid-template-columns: 1fr; gap: 10px; }
-  .band, .start { padding: 76px 0; }
+footer { background: var(--mist); color: var(--grey); font-size: .78rem; padding: 26px 0 34px; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 26px; }
+footer a { text-decoration: none; color: var(--graphite); }
+footer a:hover { text-decoration: underline; }
+
+/* reveal */
+.js .reveal { opacity: 0; transform: translateY(18px); transition: opacity 700ms ease, transform 800ms var(--ease-out); }
+.js .reveal.in { opacity: 1; transform: none; }
+
+@media (max-width: 860px) {
+  .band { padding: 84px 0; }
+  .hero { padding-top: 64px; }
+  .two, .codes, .three, .needs { grid-template-columns: 1fr; }
+  .three, .needs { gap: 22px; }
+  .bento .tile, .bento .tile.wide, .bento .tile.half { grid-column: span 6; }
+  .tile { padding: 30px 26px; border-radius: 24px; }
+  .app { grid-template-columns: 1fr; }
+  .roster { display: none; }
+  .window { margin-top: 48px; }
 }
-@media (max-width: 640px) {
-  body { font-size: 16px; }
-  .wrap { padding: 0 20px; }
-  .nav { gap: 18px; }
-  .nav .link.wide { display: none; }
-  .gate, .gate tbody, .gate tr, .gate td { display: block; }
+@media (max-width: 600px) {
+  .nav .wide { display: none; }
+  .nav .wrap { gap: 18px; }
   .gate thead { display: none; }
-  .gate tr { background: var(--sheet); border-radius: 14px; margin-bottom: 10px; padding: 16px 18px; }
-  .gate td { padding: 0; background: none; width: auto !important; }
-  .gate td + td { margin-top: 12px; }
-  .gate td[data-mode]::before { content: attr(data-mode); display: block; font: 500 .7rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin-bottom: 5px; }
-  .prov div { grid-template-columns: 1fr; gap: 4px; }
-  .prov .verdict { justify-self: start; margin-top: 6px; }
+  .gate, .gate tbody, .gate tr, .gate td { display: block; }
+  .gate td:first-child, .gate td:nth-child(2) { width: auto; }
+  .gate tr { border-top: 1px solid #333336; padding: 20px 0; }
+  .gate td { border: 0; padding: 0; }
+  .gate td[data-mode] { display: grid; grid-template-columns: 3.4em auto 1fr; gap: 4px 10px; align-items: center; margin-top: 12px; }
+  .gate td[data-mode]::before { content: attr(data-mode); font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: #86868b; }
+  .gate td[data-mode] small { grid-column: 2 / -1; margin: 0; }
+  .rows div { grid-template-columns: 1fr; gap: 4px; }
+  .rows .status { text-align: left; margin-top: 4px; }
   .turn { grid-template-columns: 1fr; gap: 4px; }
-  .transcript { padding: 6px 20px; }
-  .log li { grid-template-columns: 4.6em 3.6em 1fr auto; gap: 8px; }
-  .stamp { font-size: 1.5rem; }
-  .rule { padding: 26px 22px; }
+  .transcript { padding: 8px 24px; }
+  .pane { padding: 16px; }
+  .chrome { grid-template-columns: auto 1fr; }
+  .chrome span:nth-child(2) { display: none; }
+  .surfaces { grid-template-columns: 1fr; gap: 16px; }
+  .log li { grid-template-columns: 4.6em 3.4em 1fr auto; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .slip, .stamp, .log li, .btn, .copy { transition-property: opacity; }
-  .slip.enter, .slip.leave { transform: none; }
-  .stamp, .slip.stamped .stamp { transform: rotate(-5deg); }
+  .js .reveal, .card.enter, .card.leave, .log li.enter { transform: none; }
+  .js .reveal { transition-duration: 200ms; }
 }
 </style>
 </head>
 <body>
 
-<header class="hero">
-  <nav class="wrap nav" aria-label="Main">
+<nav class="nav" aria-label="Main">
+  <div class="wrap">
     <a class="brand" href="#top"><img src="logo.svg" alt="">Agentda</a>
     <a class="link wide" href="#gate">The gate</a>
+    <a class="link wide" href="#hands">What bots can do</a>
     <a class="link wide" href="#run">What's been run</a>
-    <a class="link wide" href="https://github.com/duckyquang/Agentda/tree/main/docs">Docs</a>
     <a class="link" href="https://github.com/duckyquang/Agentda">GitHub</a>
-  </nav>
+    <a class="pill small" href="#start">Get started</a>
+  </div>
+</nav>
 
-  <div class="wrap hero-grid" id="top">
-    <div>
-      <h1 class="display">AI teammates that <em>ask first.</em></h1>
-      <p class="lede">Agentda runs a roster of bots on your own machine. They read your mail, work in your repos and browse in the background. <strong>Anything that sends, pays or deletes waits in a queue until you approve it.</strong></p>
-      <div class="cta">
-        <a class="btn btn-slip" href="#start">Get it running</a>
-        <a class="btn btn-ghost" href="https://github.com/duckyquang/Agentda">Read the source</a>
-      </div>
-      <p class="mono foot">Open source, MIT. Runs on your Claude or ChatGPT plan, an API key, or Ollama.</p>
+<header class="hero" id="top">
+  <div class="wrap">
+    <p class="eyebrow">Agentda</p>
+    <h1>AI teammates<br><span>that ask first.</span></h1>
+    <p class="lede">Bots that work in your mail, your repos and a browser of their own, on your machine. <strong>Anything that sends, pays or deletes waits for you.</strong></p>
+    <div class="cta">
+      <a class="pill" href="#start">Get started</a>
+      <a class="more" href="https://github.com/duckyquang/Agentda">View the source on GitHub</a>
     </div>
+    <p class="fine">Open source, MIT. Runs on your Claude or ChatGPT plan, an API key, or Ollama.</p>
 
-    <div class="queue" aria-label="Approval queue demo">
-      <div class="queue-head mono">
-        <b>Approval queue</b>
-        <span>Demo. Nothing here is sent.</span>
-      </div>
-      <div class="stack" id="stack" data-left="3"></div>
-      <div class="log">
-        <div class="log-title mono"><span>Audit log</span><span>decision · source</span></div>
-        <ol id="log" aria-live="polite"><li class="empty-row" style="display:block;border:0;padding:0"><span class="empty">No decisions yet. Try the card.</span></li></ol>
+    <div class="window dark" aria-label="Approval queue demo">
+      <div class="chrome"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Agentda</span><span>Demo. Nothing here is sent.</span></div>
+      <div class="app">
+        <div class="roster" id="roster" aria-hidden="true"><h4>Bots</h4></div>
+        <div class="pane">
+          <h4><span>Approvals</span><span id="count"></span></h4>
+          <div id="stack"></div>
+          <div class="log">
+            <h4><span>Audit log</span><span>decision · source</span></h4>
+            <ol id="log" aria-live="polite"><li class="none">No decisions yet. Answer the card.</li></ol>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 </header>
 
-<main class="on-paper">
+<main>
 
-  <section class="band" style="padding-top:104px">
+  <section class="band mist">
     <div class="wrap">
-      <h2 class="display">Two rules, and everything else follows.</h2>
-      <div class="rules">
-        <div class="rule">
-          <h3>Bots prepare. You decide.</h3>
+      <h2 class="reveal">Two rules.<br>Everything else follows.</h2>
+      <div class="tiles two">
+        <div class="tile rule reveal">
+          <h3>Bots prepare. <span>You decide.</span></h3>
           <p>A bot can draft the reply, find the bug and fill in the expense report. The send, the merge and the submit stop at a card that shows the exact payload, and they run only after you approve.</p>
           <p>You loosen that per bot and per tool, on purpose. It never loosens itself.</p>
         </div>
-        <div class="rule">
-          <h3>Your model, your bill.</h3>
+        <div class="tile rule reveal">
+          <h3>Your model. <span>Your bill.</span></h3>
           <p>Agentda doesn't resell AI. It drives the official <span class="mono">claude</span> and <span class="mono">codex</span> CLIs you're already logged into, so bot work comes out of the plan you already pay for.</p>
           <p>There's no Agentda subscription and no markup. Swap in an API key or a local model whenever you like.</p>
         </div>
@@ -366,61 +351,71 @@ footer a { text-underline-offset: 3px; }
     </div>
   </section>
 
-  <section class="band" id="gate">
+  <section class="band dark" id="gate">
     <div class="wrap">
-      <h2 class="display">What runs, and what asks.</h2>
-      <p class="kicker">Every tool is classed by what it can do to the world. Each bot runs in Ask or Auto. This is the whole policy.</p>
-      <table class="gate">
+      <h2 class="reveal">What runs. And what asks.</h2>
+      <p class="lede reveal">Every tool is classed by what it can do to the world. Each bot runs in Ask or Auto. This is the whole policy.</p>
+      <table class="gate reveal">
         <thead><tr><th>Tool class</th><th>Bot in Ask</th><th>Bot in Auto</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="cls">Read</span><span class="eg">search mail, list issues, open a page</span></td>
-            <td data-mode="Ask"><span class="verdict runs">Runs</span><small>No side effects, so no card.</small></td>
-            <td data-mode="Auto"><span class="verdict runs">Runs</span></td>
+            <td><span class="cls">Read</span><span class="eg">Search mail, list issues, open a page</span></td>
+            <td data-mode="Ask"><span class="state runs">Runs</span></td>
+            <td data-mode="Auto"><span class="state runs">Runs</span><small>No side effects, so no card.</small></td>
           </tr>
           <tr>
-            <td><span class="cls">Write</span><span class="eg">edit a file, update a row, save a draft</span></td>
-            <td data-mode="Ask"><span class="verdict asks">Asks</span></td>
-            <td data-mode="Auto"><span class="verdict runs">Runs</span><small>Logged, inside the bot's budget and allowlists.</small></td>
+            <td><span class="cls">Write</span><span class="eg">Edit a file, update a row, save a draft</span></td>
+            <td data-mode="Ask"><span class="state asks">Asks</span></td>
+            <td data-mode="Auto"><span class="state runs">Runs</span><small>Logged, inside the bot's budget and allowlists.</small></td>
           </tr>
           <tr>
-            <td><span class="cls">Outbound</span><span class="eg">send an email, post a message</span></td>
-            <td data-mode="Ask"><span class="verdict asks">Asks</span></td>
-            <td data-mode="Auto"><span class="verdict asks">Still asks</span></td>
+            <td><span class="cls">Outbound</span><span class="eg">Send an email, post a message</span></td>
+            <td data-mode="Ask"><span class="state asks">Asks</span></td>
+            <td data-mode="Auto"><span class="state asks">Still asks</span></td>
           </tr>
           <tr>
-            <td><span class="cls">Destructive</span><span class="eg">refund a payment, merge a PR, delete</span></td>
-            <td data-mode="Ask"><span class="verdict asks">Asks</span></td>
-            <td data-mode="Auto"><span class="verdict asks">Still asks</span><small>A card nobody answers times out to deny.</small></td>
+            <td><span class="cls">Destructive</span><span class="eg">Refund a payment, merge a PR, delete</span></td>
+            <td data-mode="Ask"><span class="state asks">Asks</span></td>
+            <td data-mode="Auto"><span class="state asks">Still asks</span><small>A card nobody answers times out to deny.</small></td>
           </tr>
         </tbody>
       </table>
     </div>
   </section>
 
-  <section class="band">
+  <section class="band mist" id="hands">
     <div class="wrap">
-      <h2 class="display">Hands, not just a chat window.</h2>
-      <div class="caps">
-        <div class="cap">
-          <h3>A browser of its own</h3>
-          <p>Each bot drives its own headless browser. Nothing opens on your screen and it never takes your mouse. Watch a live preview when you're curious, and take over the page when it gets stuck. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/adr/0002-browser-surfaces.md">How it's isolated</a></p>
+      <h2 class="reveal">Hands, not just<br>a chat window.</h2>
+      <div class="tiles bento">
+        <div class="tile wide reveal">
+          <h3>A browser of its own.</h3>
+          <p>Each bot drives its own headless browser. Nothing opens on your screen and it never takes your mouse. Watch a live preview when you're curious, and take over the page when it gets stuck.</p>
+          <dl class="surfaces">
+            <div><dt>Shadow</dt><dd>The default. Headless, with nothing on your screen and no stolen focus.</dd></div>
+            <div><dt>On-screen</dt><dd>The same automation in a visible window, for when you want to watch.</dd></div>
+          </dl>
+          <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/adr/0002-browser-surfaces.md">How it's isolated</a>
         </div>
-        <div class="cap">
-          <h3>Your tools</h3>
-          <p>50 services and 282 tools across Google Workspace, Microsoft 365, GitHub, Linear, Slack, Notion, Stripe and the rest, each one classed so the gate knows what to do with it. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/connectors.md">Connector list</a></p>
+        <div class="tile reveal">
+          <div class="big">282</div>
+          <h3>tools across 50 services.</h3>
+          <p>Google Workspace, Microsoft 365, GitHub, Slack, Notion, Stripe and more, each one classed so the gate knows what to do with it.</p>
+          <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/connectors.md">Connector list</a>
         </div>
-        <div class="cap">
-          <h3>Code</h3>
-          <p>Read, edit, grep, bash and git on any provider. An edit is refused unless the bot read the file first, and every write is checkpointed so one <span class="mono">undo</span> puts it back. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/coding.md">Coding hands</a></p>
+        <div class="tile reveal">
+          <h3>Code, with undo.</h3>
+          <p>Read, edit, grep, bash and git on any provider. An edit is refused unless the bot read the file first, and every write is checkpointed.</p>
+          <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/coding.md">Coding hands</a>
         </div>
-        <div class="cap">
-          <h3>A schedule</h3>
-          <p>The 7:30 brief, the hourly inbox sweep, a webhook from GitHub. Routines respect quiet hours and a daily turn cap, and scheduling never raises a bot's permissions. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/triggers.md">Triggers</a></p>
+        <div class="tile reveal">
+          <h3>On a schedule.</h3>
+          <p>The 7:30 brief, the hourly inbox sweep, a webhook from GitHub. Routines respect quiet hours, and scheduling never raises a bot's permissions.</p>
+          <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/triggers.md">Triggers</a>
         </div>
-        <div class="cap">
-          <h3>Your example</h3>
-          <p>Do a task once while Agentda records. The bot writes it down as a script you read before it ever runs, then replays it and stops at each step that matters. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/watch-and-learn.md">Watch and learn</a></p>
+        <div class="tile reveal">
+          <h3>Taught by example.</h3>
+          <p>Do a task once while Agentda records. The bot writes it down as a script you read before it ever runs, then stops at each step that matters.</p>
+          <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/watch-and-learn.md">Watch and learn</a>
         </div>
       </div>
     </div>
@@ -428,21 +423,21 @@ footer a { text-underline-offset: 3px; }
 
   <section class="band">
     <div class="wrap">
-      <h2 class="display">A bot is a folder.</h2>
-      <p class="kicker">No builder UI to learn and nothing to deploy. Write a folder to make a bot. Copy the folder to share it. Open the memory file to see what it knows.</p>
-      <div class="folder">
-        <div class="panel">
-          <span class="mono panel-label">~/.agentda/bots/chief</span>
-<pre><span class="path">bot.toml</span>         <span class="c">gates, budgets, routines</span>
-<span class="path">prompt.md</span>        <span class="c">who it is, how it works</span>
-<span class="path">memory/</span>
-  <span class="path">notes.md</span>       <span class="c">what it has learned</span>
-<span class="path">skills/</span>
-  <span class="path">weekly-brief/</span>
-    <span class="path">SKILL.md</span>     <span class="c">loaded only when needed</span></pre>
+      <h2 class="reveal">A bot is a folder.</h2>
+      <p class="lede reveal">Write a folder to make a bot. Copy it to share one. Open the memory file to see what it knows.</p>
+      <div class="tiles codes">
+        <div class="code reveal">
+          <span class="lbl">~/.agentda/bots/chief</span>
+<pre>bot.toml         <span class="c">gates, budgets, routines</span>
+prompt.md        <span class="c">who it is, how it works</span>
+memory/
+  notes.md       <span class="c">what it has learned</span>
+skills/
+  weekly-brief/
+    SKILL.md     <span class="c">loaded only when needed</span></pre>
         </div>
-        <div class="panel">
-          <span class="mono panel-label">bot.toml</span>
+        <div class="code reveal">
+          <span class="lbl">bot.toml</span>
 <pre><span class="k">name</span>     = "Chief of Staff"
 <span class="k">provider</span> = "claude"
 <span class="k">mode</span>     = "ask"
@@ -463,80 +458,74 @@ footer a { text-underline-offset: 3px; }
     </div>
   </section>
 
-  <section class="band">
+  <section class="band mist">
     <div class="wrap">
-      <h2 class="display">Put them in a room.</h2>
-      <p class="kicker">Post once. The members work it out in one shared transcript, each in a role, and pin what they decide.</p>
-      <div class="room">
-        <div class="transcript">
-          <div class="turn human"><span class="sp">you</span><p>We are opening a small coffee shop on Elm Street that also sells used books. Pick ONE name for it. Get a researcher idea and a critic check before deciding.</p></div>
-          <div class="turn"><span class="sp">chief</span><p>Plan: I'll get a naming angle from @scout and a stress test from @critic, then pick one name and pin it to the board.</p></div>
-          <div class="turn"><span class="sp">scout</span><p>… Shortlist: Chapter &amp; Crema and Page &amp; Pour are short, easy to say, and clearly signal both coffee and books.</p></div>
-          <div class="turn"><span class="sp">critic</span><p>Weakest: Dog-Eared Mug is too narrow and says nothing about coffee, Brewed Pages reads as beer and is easy to misspell, and Page &amp; Pour suggests a bar if the menu grows. I recommend Chapter &amp; Crema …</p></div>
-          <div class="turn"><span class="sp">chief</span><div><p>… Nobody has searched for conflicts yet, so this name is unverified.</p><p class="pin">NOTE: Chosen shop name is "Chapter &amp; Crema," pending trademark and business-name clearance.</p></div></div>
+      <h2 class="reveal">Put them in a room.</h2>
+      <p class="lede reveal">Post once. The members work it out in one shared transcript, each in a role, and pin what they decide.</p>
+      <div class="tiles room">
+        <div class="tile transcript reveal">
+          <div class="turn human"><span class="sp">You</span><p>We are opening a small coffee shop on Elm Street that also sells used books. Pick ONE name for it. Get a researcher idea and a critic check before deciding.</p></div>
+          <div class="turn"><span class="sp">Chief</span><p>Plan: I'll get a naming angle from @scout and a stress test from @critic, then pick one name and pin it to the board.</p></div>
+          <div class="turn"><span class="sp">Scout</span><p>… Shortlist: Chapter &amp; Crema and Page &amp; Pour are short, easy to say, and clearly signal both coffee and books.</p></div>
+          <div class="turn"><span class="sp">Critic</span><p>Weakest: Dog-Eared Mug is too narrow and says nothing about coffee, Brewed Pages reads as beer and is easy to misspell, and Page &amp; Pour suggests a bar if the menu grows. I recommend Chapter &amp; Crema …</p></div>
+          <div class="turn"><span class="sp">Chief</span><div><p>… Nobody has searched for conflicts yet, so this name is unverified.</p><p class="pin">NOTE: Chosen shop name is "Chapter &amp; Crema," pending trademark and business-name clearance.</p></div></div>
         </div>
-        <aside>
-          <h3>Moderated</h3>
-          <p>A lead plans, calls on members, reviews and concludes. That's the run on the left.</p>
-          <h3>Round-robin</h3>
-          <p>Everyone speaks each round until a whole round passes with nothing to add.</p>
-          <h3>Parallel</h3>
-          <p>Everyone answers at once and the lead pulls it together.</p>
-          <p class="mono src">Excerpts from a live run on 2026-12-08, Claude Haiku. <a href="https://github.com/duckyquang/Agentda/blob/main/docs/evidence/room-live-transcript.md">Read the full transcript</a></p>
-        </aside>
       </div>
+      <div class="tiles three">
+        <div class="reveal"><h3>Moderated</h3><p>A lead plans, calls on members, reviews and concludes. That's the run above.</p></div>
+        <div class="reveal"><h3>Round-robin</h3><p>Everyone speaks each round until a whole round passes with nothing to add.</p></div>
+        <div class="reveal"><h3>Parallel</h3><p>Everyone answers at once and the lead pulls it together.</p></div>
+      </div>
+      <p class="src">Excerpts from a live run on 2026-12-08, Claude Haiku. <a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/evidence/room-live-transcript.md">Read the full transcript</a></p>
     </div>
   </section>
 
   <section class="band" id="providers">
     <div class="wrap">
-      <h2 class="display">Seven ways to power a bot.</h2>
-      <p class="kicker">Pick a provider per bot. When one hits a limit, the bot fails over to the next.</p>
-      <div class="prov">
-        <div><b>Claude Code</b><span>Your Pro or Max login. Nothing beyond your plan.</span><span class="verdict runs">Working</span></div>
-        <div><b>Codex</b><span>Your ChatGPT login. Read-only for now: it can talk and read, not act.</span><span class="verdict runs">Working</span></div>
-        <div><b>Ollama</b><span>A local model. Costs you electricity.</span><span class="verdict runs">Working</span></div>
-        <div><b>Anthropic, OpenAI, xAI, Gemini APIs</b><span>Your key, billed per token.</span><span class="verdict asks">Not yet run</span></div>
+      <h2 class="reveal">Seven ways<br>to power a bot.</h2>
+      <p class="lede reveal">Pick a provider per bot. When one hits a limit, the bot fails over to the next.</p>
+      <div class="rows reveal">
+        <div><b>Claude Code</b><span>Your Pro or Max login. Nothing beyond your plan.</span><span class="status">Working</span></div>
+        <div><b>Codex</b><span>Your ChatGPT login. Read-only for now: it can talk and read, not act.</span><span class="status">Working</span></div>
+        <div><b>Ollama</b><span>A local model. Costs you electricity.</span><span class="status">Working</span></div>
+        <div><b>Anthropic, OpenAI, xAI and Gemini APIs</b><span>Your key, billed per token.</span><span class="status pending">Not yet run</span></div>
       </div>
     </div>
   </section>
 
-  <section class="band" id="run">
+  <section class="band mist" id="run">
     <div class="wrap">
-      <h2 class="display">What has actually been run.</h2>
-      <p class="kicker">Agentda is alpha. Nothing here is called verified unless it ran against the real thing, and the date goes next to it.</p>
-      <div class="ledger">
-        <section>
-          <h3><span class="verdict runs">Ran for real</span></h3>
+      <h2 class="reveal">What has actually<br>been run.</h2>
+      <p class="lede reveal">Agentda is alpha. Nothing is called verified unless it ran against the real thing, and the date goes next to it.</p>
+      <div class="tiles two ledger">
+        <div class="tile reveal">
+          <h3>Ran for real</h3>
           <ul>
             <li><time datetime="2026-08-13">2026-08-13 · claude CLI</time><b>The gate holds.</b><span>Gated actions block until approved, denials stop them, and unanswered cards time out to deny.</span></li>
             <li><time datetime="2026-08-13">2026-08-13 · claude CLI</time><b>Background browsing.</b><span>A bot browsed a real page with zero windows on screen.</span></li>
-            <li><time datetime="2026-08-18">2026-08-18 · Ollama + Chromium</time><b>The desktop app.</b><span>Cards stream in with their payload, amendments come back revised, take-over refuses the bot the page.</span></li>
+            <li><time datetime="2026-08-18">2026-08-18 · Ollama and Chromium</time><b>The desktop app.</b><span>Cards stream in with their payload, amendments come back revised, take-over refuses the bot the page.</span></li>
             <li><time datetime="2026-12-08">2026-12-08 · Claude Haiku</time><b>Rooms, coding hands, triggers.</b><span>Plus the GitHub connector's read tools against the real API.</span></li>
           </ul>
-        </section>
-        <section>
-          <h3><span class="verdict asks">Built, not yet run</span></h3>
+        </div>
+        <div class="tile reveal">
+          <h3>Built, not yet run</h3>
           <ul>
             <li><b>Telegram, Slack and Discord.</b><span>The bridges are written and unit-tested. None has met a real workspace.</span></li>
             <li><b>Hosted API providers.</b><span>Written to each vendor's documented request shape. No real key yet.</span></li>
             <li><b>49 of the 50 connectors.</b><span>Contract-tested against mocks of the vendor APIs, not real accounts.</span></li>
             <li><b>Your real desktop.</b><span>Not built, on purpose. OS-level work runs in a container instead.</span></li>
           </ul>
-        </section>
+        </div>
       </div>
     </div>
   </section>
 
-</main>
-
-<section class="start" id="start">
-  <div class="wrap">
-    <h2 class="display">Running in about ten minutes.</h2>
-    <p class="kicker">Most of that is downloads. No account to create and no token needed for the first run.</p>
-    <div class="start-grid">
-      <div class="code">
-        <button class="copy" type="button" id="copy">Copy</button>
+  <section class="band dark start" id="start">
+    <div class="wrap">
+      <h2 class="reveal">Running in about<br>ten minutes.</h2>
+      <p class="lede reveal">Most of that is downloads. No account to create and no token needed for the first run.</p>
+      <div class="code reveal">
+        <button class="pill quiet small copy" type="button" id="copy">Copy</button>
 <pre id="cmd">git clone https://github.com/duckyquang/Agentda
 cd Agentda &amp;&amp; pnpm install
 pnpm canary        <span class="c"># one cheap turn to check your login</span>
@@ -547,27 +536,30 @@ cp -r examples/rooms ~/.agentda/rooms
 
 pnpm daemon        <span class="c"># prints a URL for the desktop app</span></pre>
       </div>
-      <ul class="needs">
-        <li><b>Node 20+ and pnpm</b></li>
-        <li><b>One provider</b>The <span class="mono">claude</span> CLI logged in, <span class="mono">codex login</span>, Ollama, or an API key.</li>
-        <li><b>A machine that stays awake</b>Bots run only while it's on. There's a cloud image for a box that doesn't sleep.</li>
-        <li><a href="https://github.com/duckyquang/Agentda/blob/main/docs/quickstart.md">Full quickstart</a></li>
-      </ul>
+      <div class="needs">
+        <div class="reveal"><b>Node 20+ and pnpm</b><span>Nothing else to install first.</span></div>
+        <div class="reveal"><b>One provider</b><span>The <span class="mono">claude</span> CLI logged in, <span class="mono">codex login</span>, Ollama, or an API key.</span></div>
+        <div class="reveal"><b>A machine that stays awake</b><span>Bots run only while it's on. There's a cloud image for a box that doesn't sleep.</span></div>
+      </div>
+      <div class="cta" style="margin-top:48px"><a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/quickstart.md">Read the full quickstart</a></div>
     </div>
-  </div>
-</section>
+  </section>
+
+</main>
 
 <footer>
   <div class="wrap">
-    <a class="brand" href="#top">Agentda</a>
-    <span>MIT licensed. Built to run on your machine.</span>
-    <a href="https://github.com/duckyquang/Agentda" style="margin-left:auto">GitHub</a>
+    <span style="margin-right:auto">Agentda is MIT licensed and built to run on your machine.</span>
+    <a href="https://github.com/duckyquang/Agentda">GitHub</a>
+    <a href="https://github.com/duckyquang/Agentda/tree/main/docs">Docs</a>
     <a href="https://github.com/duckyquang/Agentda/blob/main/PRD.md">PRD</a>
     <a href="https://github.com/duckyquang/Agentda/blob/main/PLAN.md">Plan</a>
   </div>
 </footer>
 
 <script>
+document.documentElement.classList.add('js');
+
 const cards = [
   {
     bot: 'chief', name: 'Chief of Staff', mode: 'ask', risk: 'outbound',
@@ -591,56 +583,62 @@ const cards = [
 
 const stack = document.getElementById('stack');
 const log = document.getElementById('log');
+const roster = document.getElementById('roster');
+const count = document.getElementById('count');
 let i = 0;
 let busy = false;
 
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const icon = ok => ok
+  ? '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="#2f5fb8"/><path d="M5.8 10.4l2.8 2.8 5.6-6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  : '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9.25" fill="none" stroke="#86868b" stroke-width="1.5"/><path d="M7 7l6 6M13 7l-6 6" stroke="#86868b" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
-function slipHTML(c, revised) {
+roster.insertAdjacentHTML('beforeend', cards.map(c =>
+  `<div class="bot" data-bot="${c.bot}"><span class="av">${c.name[0]}</span><span class="nm">${c.name}</span><span class="md">${c.mode}</span><span class="wait"></span></div>`).join(''));
+
+function cardHTML(c, revised) {
   const rows = c.payload.slice();
   if (revised) rows.splice(c.amend.after + 1, 0, [...c.amend.add, true]);
   return `
-    <div class="slip-top">
-      <span class="avatar" aria-hidden="true">${c.name[0]}</span>
-      <span class="who">${c.name}</span>
-      <span class="tag">${c.mode}</span>
-      ${revised ? '<span class="tag">revised</span>' : ''}
-      <span class="tag risk">${c.risk}</span>
-    </div>
-    <h2>${c.title}</h2>
-    <div class="mono tool">${c.tool}</div>
+    <div class="card-top"><b>${c.name}</b><span class="chip">${c.mode}</span>
+      ${revised ? '<span class="chip">revised</span>' : ''}<span class="chip risk">${c.risk}</span></div>
+    <h3>${c.title}</h3>
+    <div class="tool">${c.tool}</div>
     <dl class="payload">${rows.map(([k, v, isNew]) =>
       `<dt>${k}</dt><dd>${isNew ? `<span class="new">${esc(v)}</span>` : esc(v)}</dd>`).join('')}</dl>
     ${revised ? '<p class="note">Revised card. Nothing has run yet.</p>' : c.note ? `<p class="note">${c.note}</p>` : ''}
     <div class="actions">
-      <button class="btn btn-ink" data-act="allow" type="button">Approve</button>
-      <button class="btn btn-line" data-act="deny" type="button">Deny</button>
-      ${c.amend && !revised ? `<button class="btn amend" data-act="amend" type="button">${c.amend.label}</button>` : ''}
-    </div>
-    <span class="stamp" aria-hidden="true"></span>`;
+      <button class="pill go" data-act="allow" type="button">Approve</button>
+      <button class="pill quiet" data-act="deny" type="button">Deny</button>
+      ${c.amend && !revised ? `<button class="pill amend" data-act="amend" type="button">${c.amend.label}</button>` : ''}
+    </div>`;
 }
 
 function show(revised) {
-  stack.dataset.left = cards.length - i;
-  if (i >= cards.length) {
+  const left = cards.length - i;
+  count.textContent = left ? `${left} waiting` : 'All clear';
+  roster.querySelectorAll('.bot').forEach((b, n) => {
+    b.classList.toggle('pending', n >= i);
+    b.setAttribute('aria-current', n === i);
+  });
+  if (!left) {
     stack.innerHTML = `<div class="done"><p>The queue is empty. Three actions came up, and none of them ran before you saw it.</p>
-      <button class="btn btn-ghost" data-act="reset" type="button">Run the demo again</button></div>`;
+      <button class="pill quiet" data-act="reset" type="button">Run the demo again</button></div>`;
     return;
   }
   const el = document.createElement('div');
-  el.className = 'slip enter';
-  el.innerHTML = slipHTML(cards[i], revised);
+  el.className = 'card enter';
+  el.innerHTML = cardHTML(cards[i], revised);
   stack.replaceChildren(el);
   requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('enter')));
 }
 
 function record(c, decision) {
-  log.querySelector('.empty-row')?.remove();
+  log.querySelector('.none')?.remove();
   const li = document.createElement('li');
   li.className = 'enter';
-  const t = new Date().toLocaleTimeString('en-GB');
-  li.innerHTML = `<span class="t">${t}</span><span>${c.bot}</span><span class="tl">${c.tool}</span>
-    <span><span class="d-${decision}">${decision}</span> · human-tap</span>`;
+  li.innerHTML = `<span class="t">${new Date().toLocaleTimeString('en-GB')}</span><span>${c.bot}</span>
+    <span class="tl">${c.tool}</span><span><span class="${decision}">${decision}</span> · human-tap</span>`;
   log.prepend(li);
   requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove('enter')));
 }
@@ -648,18 +646,21 @@ function record(c, decision) {
 stack.addEventListener('click', e => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act || busy) return;
-  if (act === 'reset') { i = 0; log.replaceChildren(); return show(); }
+  if (act === 'reset') {
+    i = 0;
+    log.innerHTML = '<li class="none">No decisions yet. Answer the card.</li>';
+    return show();
+  }
   if (act === 'amend') return show(true);
 
   busy = true;
-  const slip = stack.querySelector('.slip');
-  const stamp = slip.querySelector('.stamp');
-  stamp.textContent = act === 'allow' ? 'Approved' : 'Denied';
-  stamp.classList.add(act === 'allow' ? 'ok' : 'no');
-  slip.classList.add('stamped');
+  const card = stack.querySelector('.card');
+  const ok = act === 'allow';
+  card.querySelector('.actions').innerHTML =
+    `<span class="verdict">${icon(ok)}${ok ? 'Approved' : 'Denied'} <small>${ok ? 'It runs now.' : 'Nothing ran.'}</small></span>`;
   record(cards[i], act);
-  setTimeout(() => slip.classList.add('leave'), 720);
-  setTimeout(() => { i++; busy = false; show(); }, 900);
+  setTimeout(() => card.classList.add('leave'), 850);
+  setTimeout(() => { i++; busy = false; show(); }, 1020);
 });
 
 show();
@@ -670,6 +671,11 @@ document.getElementById('copy').addEventListener('click', async e => {
   catch { e.target.textContent = 'Select and copy'; }
   setTimeout(() => { e.target.textContent = 'Copy'; }, 1600);
 });
+
+const io = new IntersectionObserver(entries => {
+  for (const en of entries) if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }
+}, { rootMargin: '0px 0px -8% 0px' });
+document.querySelectorAll('.reveal').forEach(el => io.observe(el));
 </script>
 </body>
 </html>

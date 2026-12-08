@@ -10,9 +10,9 @@ Bots that do real work in your tools, on your machine, on the AI plan you alread
 Anything that sends, pays or deletes waits for your tap.
 
 [![CI](https://github.com/duckyquang/Agentda/actions/workflows/ci.yml/badge.svg)](https://github.com/duckyquang/Agentda/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2340c8.svg)](LICENSE)
-![Node 20+](https://img.shields.io/badge/node-20%2B-2340c8.svg)
-![Status: alpha](https://img.shields.io/badge/status-alpha-f2b33d.svg)
+[![License: MIT](https://img.shields.io/badge/license-MIT-1c3d7c.svg)](LICENSE)
+![Node 20+](https://img.shields.io/badge/node-20%2B-1c3d7c.svg)
+![Status: alpha](https://img.shields.io/badge/status-alpha-6e6e73.svg)
 
 [Quickstart](#quickstart) · [What a bot can do](#what-a-bot-can-do) · [Providers](#providers) · [What has actually been run](#what-has-actually-been-run) · [Docs](docs/)
 

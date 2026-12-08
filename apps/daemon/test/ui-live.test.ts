@@ -65,6 +65,12 @@ let recordedSource = [
 ].join('\n')
 const sent: { bot: string; text: string }[] = []
 const patched: { bot: string; patch: PersonaPatch }[] = []
+const roomPosts: { id: string; text: string }[] = []
+const roomStops: string[] = []
+const roomMsgs = [
+  { room: 'war-room', discussion: 'd1', seq: 1, speaker: 'human', role: 'human', text: 'should we ship?', ts: '' },
+  { room: 'war-room', discussion: 'd1', seq: 2, speaker: 'chief', role: 'lead', text: 'Scout, check the numbers.', ts: '' },
+]
 
 beforeAll(async () => {
   if (!live) return
@@ -103,13 +109,23 @@ beforeAll(async () => {
     reviewRoutine: (_bot, _routine, reviewed) => {
       recordedSource = recordedSource.replace(/^reviewed = (true|false)$/m, `reviewed = ${reviewed}`)
     },
+    rooms: {
+      list: () => [{ id: 'war-room', name: 'War room', protocol: 'moderated', lead: 'chief', members: [{ bot: 'chief', role: 'lead' }, { bot: 'scout', role: 'researcher' }], running: true, turns: 2 }],
+      messages: () => roomMsgs,
+      board: () => '- decided: ship on Friday',
+      post: (id, text) => (roomPosts.push({ id, text }), 'd2'),
+      stop: (id) => (roomStops.push(id), true),
+      create: () => {
+        throw new Error('not in this test')
+      },
+    },
     packs: () => [
       { id: 'files', name: 'Files', description: 'read and edit scoped files', verified: '2026-08-18: launched it', missing: [], outbound: [] },
       { id: 'mailer', name: 'Mailer', description: 'sends mail', missing: ['MAILER_TOKEN'], outbound: ['mcp__mailer__send'] },
     ],
   })
   await api.listen(0)
-  browser = await chromium.launch({ channel: 'chromium' })
+  browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.AGENTDA_CHROMIUM })
   page = await browser.newPage()
   page.on('pageerror', (err) => {
     throw new Error(`the page threw: ${err.message}`)
@@ -184,6 +200,25 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     const res = await pending
     expect(res.decision).toBe('deny')
     expect(res.reason).toContain('cc anna@example.com')
+  })
+
+  it('opens a room: transcript with speakers, live messages, posting, board and stop', async () => {
+    await page.locator('.room', { hasText: 'War room' }).click()
+    await page.waitForSelector('.msg .speaker')
+    expect(await page.locator('.msg .speaker').first().textContent()).toContain('chief · lead')
+    // A member's reply arrives on the event stream while the room discusses.
+    api.emit('room', { room: 'war-room', discussion: 'd1', seq: 3, speaker: 'scout', role: 'researcher', text: 'Numbers look fine.', ts: '' })
+    await expect.poll(() => page.locator('.msg', { hasText: 'Numbers look fine' }).count(), { timeout: 10_000 }).toBe(1)
+    await page.fill('#text', 'what about the risk?')
+    await page.click('#composer button.primary')
+    await expect.poll(() => roomPosts.at(-1), { timeout: 10_000 }).toEqual({ id: 'war-room', text: 'what about the risk?' })
+    expect(sent.some((s) => s.text === 'what about the risk?')).toBe(false) // went to the room, not a bot
+    await page.click('#room-tab')
+    await page.waitForSelector('.board')
+    expect(await page.locator('.board').textContent()).toContain('ship on Friday')
+    await page.click('#room-stop')
+    await expect.poll(() => roomStops.at(-1), { timeout: 10_000 }).toBe('war-room')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
   })
 
   it('shows the audit log, and its filters actually filter', async () => {

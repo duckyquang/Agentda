@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ApprovalQueue } from './approvals'
+import type { ApprovalQueue, Taint } from './approvals'
 import { checkBudget, type Guardrails, recordTurn } from './budget'
 import { failoverNotice, nextProvider, shouldFailover } from './failover'
 import type { Db } from './db'
+import { OUTSIDE } from './gate'
 import type { HookServer } from './hook-server'
 import type { AgentEvent, ProviderAdapter } from './index'
 import { type Persona, readMemory } from './persona'
@@ -21,7 +22,7 @@ export interface TurnResult {
   provider?: string
   skipped?: string // set when a guardrail refused the turn
   error?: { kind: string; message: string; hint?: string }
-  // Set when the run both read untrusted content and wrote memory (FR-26).
+  // Set when outside content reached the run and the run wrote memory (FR-26).
   // Memory is how a prompt injection survives past the session that carried it,
   // so those writes are surfaced to the human instead of happening quietly.
   memoryNotice?: string
@@ -46,7 +47,8 @@ interface RunOptions {
 }
 
 // Tools whose output is attacker-controllable: anything the bot reads from the
-// outside world. A run that touches one of these is "tainted" for FR-26.
+// outside world. A run the gate lets one of these through for is "tainted" for
+// FR-26, and from then on its writes ask in Auto too.
 const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|feed/i
 
 // Runs one bot turn: budget check, context assembly, provider call through the
@@ -99,11 +101,15 @@ export class TurnRunner {
         onEvent?.(e)
       },
     }
-    if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts)
+    // What has reached this run from outside, kept across every provider it
+    // tries: the next one answers the same input, on memory the last one may
+    // have written, and the person sees one run.
+    const taint: Taint = opts.untrustedInput ? { cause: OUTSIDE.input } : {}
+    if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts, taint)
     let provider = persona.provider
     const notices: string[] = []
     for (;;) {
-      const res = await this.runOn(provider, persona, chat, input, opts)
+      const res = await this.runOn(provider, persona, chat, input, opts, taint)
       if (!res.error || !shouldFailover(res.error.kind as any)) {
         return notices.length ? { ...res, notices: [...(res.notices ?? []), ...notices] } : res
       }
@@ -116,12 +122,13 @@ export class TurnRunner {
       }
       notices.push(failoverNotice(provider, step.choice.provider, res.error.kind as any))
       provider = step.choice.provider
-      // Fresh session on the new provider: sessions are not portable, so the
-      // next attempt is seeded from memory, not resumed (FR-6).
+      // The next attempt resumes the session this chat last had on that
+      // provider, if it had one. Sessions are not portable, so nothing said on
+      // the provider that failed comes along; memory does (FR-6).
     }
   }
 
-  private async runOn(providerName: string, persona: Persona, chat: string, input: string, opts: RunOptions = {}): Promise<TurnResult> {
+  private async runOn(providerName: string, persona: Persona, chat: string, input: string, opts: RunOptions, taint: Taint): Promise<TurnResult> {
     const guard = { ...this.deps.guardrails, ...personalGuardrails(persona) }
     // Interactive turns bypass quiet hours: the human is right there asking.
     const effective = opts.scheduled ? guard : { ...guard, quietHours: undefined }
@@ -136,7 +143,13 @@ export class TurnRunner {
     // This attempt, as the gate knows it on both paths: in the hook URL a CLI
     // calls, and on the gate call our own loop makes.
     const run = randomUUID()
-    this.deps.queue.startRun(run)
+    // A replayed routine has no model in it: its steps are the ones the owner
+    // recorded and read, so a page it opens cannot choose what it does next,
+    // and taints nothing. A step a page could change, an element found another
+    // way, asks already.
+    const extra = new Set(this.deps.untrustedTools ?? [])
+    const untrusted = adapter.capabilities.scripted ? () => false : (t: string) => UNTRUSTED_READ.test(t) || extra.has(t)
+    this.deps.queue.startRun(run, taint, untrusted)
     try {
       // The gate's settings are written per turn so the hook URL names the bot
       // whose turn this is. A session id cannot identify the bot on its first
@@ -217,8 +230,6 @@ export class TurnRunner {
         return { text: text.join(''), toolCalls, provider: providerName, error: { kind: e.kind ?? 'other', message: e.message, hint: e.hint } }
       }
 
-      const extra = new Set(this.deps.untrustedTools ?? [])
-      const tainted = !!opts.untrustedInput || toolCalls.some((t) => UNTRUSTED_READ.test(t) || extra.has(t))
       const memoryWrites = toolCalls.filter((t) => /memory_write/.test(t))
       return {
         text: text.join(''),
@@ -226,8 +237,8 @@ export class TurnRunner {
         sessionId,
         provider: providerName,
         memoryNotice:
-          tainted && memoryWrites.length
-            ? `⚠︎ ${persona.id} updated its memory during a run that read outside content. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
+          taint.cause && memoryWrites.length
+            ? `⚠︎ ${persona.id} updated its memory in a run that outside content had reached. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
             : undefined,
       }
     } finally {

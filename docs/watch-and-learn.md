@@ -60,6 +60,12 @@ Every step goes through the same approval gate a bot's own browsing goes through
 same tool names, into the same audit log. So a click is gated exactly as a click always was,
 `/pause` stops a routine mid-way, and `/audit` shows every step.
 
+One difference, in Auto: when a bot's own browsing opens a page, everything it does after
+that asks, because the page is outside content and could steer it. A replay's pages do not
+make its later steps ask. No model reads them to choose a step: the steps are the ones you
+recorded and read. A step you marked sensitive still asks, and so does one whose element
+had to be found another way than you recorded it.
+
 It stops — and hands you the browser where it stopped — when:
 
 - a step you marked sensitive is denied, or any step is denied at all: **the whole routine

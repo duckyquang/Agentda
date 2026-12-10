@@ -42,7 +42,9 @@ trust.
 
 The body reaches the bot **fenced as untrusted data** inside `<event>…</event>`, with any
 closing tag in it escaped, and truncated to `max_bytes`. The turn is marked untrusted, so
-memory writes after it are flagged the same way as after reading web pages or email.
+memory writes after it are flagged the same way as after reading web pages or email, and
+in Auto every write it makes asks first. A triggered bot in Auto waits on a card for each
+one, and one nobody answers is denied at the approval timeout.
 
 ## Watches
 

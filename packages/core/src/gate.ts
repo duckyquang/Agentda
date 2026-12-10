@@ -60,11 +60,26 @@ const anyMatch = (patterns: string[], name: string) => patterns.some((p) => matc
 // tools we already decided to attach — no side effects, nothing to approve.
 const DISCOVERY_TOOLS = ['ToolSearch']
 
+// Why a call asks in Auto once outside content has reached its run, by how it
+// got there. The card and the audit row both carry it: an Auto bot that
+// suddenly asks needs a reason the owner can read. Each one says "outside
+// content", which is what the chat page looks for.
+export const OUTSIDE = {
+  read: 'this run read outside content, so its writes ask in Auto too',
+  input: 'this run started from outside content, such as a webhook or a watched file, so its writes ask in Auto too',
+}
+
 // forceAsk drops this one call back to Ask whatever the bot's stored mode says.
 // Two things use it: the global /pause switch, and a replayed step the human
 // marked sensitive when they reviewed the recording — same meaning, so it needs
 // no second mechanism and the audit row honestly reads mode = ask.
-export function decide(tool: string, policy: BotPolicy, forceAsk = false): GateOutcome {
+//
+// outside is one of the reasons above, given once something a stranger wrote
+// has reached the run this call belongs to: mail, an issue, a web page, a
+// webhook body. From then on Auto runs nothing it would have run unasked,
+// because a line in that text can aim a write at a folder or calendar someone
+// else shared. Reads still run: autoApprove is checked before the mode.
+export function decide(tool: string, policy: BotPolicy, forceAsk = false, outside?: string): GateOutcome {
   if (DISCOVERY_TOOLS.includes(tool)) {
     return { kind: 'allow', source: 'auto-class', reason: 'tool discovery, no side effects' }
   }
@@ -77,7 +92,7 @@ export function decide(tool: string, policy: BotPolicy, forceAsk = false): GateO
   const effectiveMode: Mode = forceAsk ? 'ask' : policy.mode
   const mustAlwaysAsk = anyMatch(policy.alwaysAsk, tool)
   if (effectiveMode === 'auto' && !mustAlwaysAsk) {
-    return { kind: 'allow', source: 'auto-mode', reason: 'auto mode, not on always-ask list' }
+    return outside ? { kind: 'approve', reason: outside } : { kind: 'allow', source: 'auto-mode', reason: 'auto mode, not on always-ask list' }
   }
   return {
     kind: 'approve',

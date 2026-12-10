@@ -1242,13 +1242,18 @@ function describe(tool, reason) {
   const [server, name] = parts(tool)
   const known = own(ACTIONS, `${server}:${name}`)
   const service = serviceName(server, name)
-  if (known) return { title: known[0], service, why: known[1] }
+  // Whatever the tool: in Auto a card like this comes up only because of what
+  // came into the conversation first, and the person needs to know that.
+  const outside = /outside content/.test(reason ?? '')
+    ? ' It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode.'
+    : ''
+  if (known) return { title: known[0], service, why: known[1] + outside }
   const w = words(name).split(' ')
   const verb = own(VERBS, w.at(-1))
   return {
     title: verb && w.length > 1 ? `${verb} ${w.slice(0, -1).join(' ')}` : cap(w.join(' ')),
     service,
-    why: /always-ask/.test(reason ?? '') ? 'This kind of action always asks first, even in Auto mode.' : 'It can change something outside this chat.',
+    why: (/always-ask/.test(reason ?? '') ? 'This kind of action always asks first, even in Auto mode.' : 'It can change something outside this chat.') + outside,
   }
 }
 const cardTitle = (tool) => {

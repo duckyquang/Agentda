@@ -778,7 +778,7 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     setPersonaMode(p, mode)
     return reply(
       mode === 'auto'
-        ? `${p.id} is now in AUTO mode. It will run gated actions without asking, except: ${p.policy.alwaysAsk.join(', ')}. Everything is still audited, budgets still apply, and /pause drops it back to Ask.`
+        ? `${p.id} is now in AUTO mode. It will run gated actions without asking, except: ${p.policy.alwaysAsk.join(', ')}. Once a run has read outside content, such as mail or a web page, its writes ask too. Everything is still audited, budgets still apply, and /pause drops it back to Ask.`
         : `${p.id} is back in ASK mode.`,
     )
   }

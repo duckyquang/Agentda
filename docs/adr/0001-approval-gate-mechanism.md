@@ -95,3 +95,11 @@ deny / allow / timeout-to-deny end to end against the real binary.
   it printed the withdrawal's deny and exited 5.3 to 5.7 ms after the kill, over five
   runs. `packages/core/test/runner.test.ts` and `hook-server.test.ts` hold this, and
   `apps/daemon/test/thread-live.test.ts` holds it through the daemon.
+- **2026-12-10: the queue judges a call by what its run has let in.** The run id in the
+  hook URL also keys what the run has read: once the gate lets through a read of outside
+  content (mail, a web page, a connector's untrusted read), or when the run's input came
+  from a webhook or a watched file, every later call in that run that is not
+  auto-approved asks in Auto too, with a reason that says so. One record per `run()` is
+  shared by every failover attempt, and a replayed routine's pages mark nothing. Every
+  card's audit row now records why the card was raised and how it ended, as
+  `<gate reason>; <how it ended>`.

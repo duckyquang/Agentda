@@ -39,8 +39,9 @@ type Gate = (
 export class ReplayAdapter implements ProviderAdapter {
   name = 'replay'
   // Not streaming and not resumable: a routine is a script, and half a script
-  // is not a session to pick up again.
-  capabilities = { streaming: false, tools: true, midTurnGating: true }
+  // is not a session to pick up again. Scripted, so the pages it opens taint
+  // nothing: no model reads them to choose the next step.
+  capabilities = { streaming: false, tools: true, midTurnGating: true, scripted: true }
 
   async *startTurn(input: string, opts: Record<string, unknown> = {}): AsyncIterable<AgentEvent> {
     const replay = opts.replay as ReplayOptions | undefined

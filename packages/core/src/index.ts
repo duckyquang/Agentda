@@ -1,7 +1,7 @@
 export { SessionStore } from './store'
 export { openDb, type Db } from './db'
 export { ChatLog, type ChatMessage } from './chatlog'
-export { type BotPolicy, type DecisionSource, decide, defaultPolicy, type GateOutcome, matches, type Mode } from './gate'
+export { type BotPolicy, type DecisionSource, decide, defaultPolicy, type GateOutcome, matches, type Mode, OUTSIDE } from './gate'
 export { type ApprovalRequest, ApprovalQueue, type Resolution } from './approvals'
 export { HookServer } from './hook-server'
 export {
@@ -107,7 +107,9 @@ export class AdapterError extends Error {
 
 export interface ProviderAdapter {
   name: string
-  capabilities: { streaming: boolean; tools: boolean; midTurnGating: boolean }
+  // scripted: no model chooses the calls. They are steps the owner recorded
+  // and read, so nothing a tool returns can steer the next one.
+  capabilities: { streaming: boolean; tools: boolean; midTurnGating: boolean; scripted?: boolean }
   // One provider turn. Pass resume to continue an existing provider session;
   // the new/continued session id arrives on the 'result' event. Adapters accept
   // their own extra options (tool grants, gate wiring) on the same object.

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { decide, defaultPolicy, matches } from '../src/gate'
+import { decide, defaultPolicy, matches, OUTSIDE } from '../src/gate'
+
+// SYNTHETIC: the tool names and policies are made up; decide() is the real one.
 
 describe('matches', () => {
   it('exact and glob', () => {
@@ -58,5 +60,28 @@ describe('decide', () => {
     // (FR-19), and the always-ask list exists for the gated classes.
     const p = policy({ mode: 'ask', autoApprove: ['Bash'] })
     expect(decide('Bash', p)).toMatchObject({ kind: 'allow' })
+  })
+
+  // A line in an email can aim a write at a folder someone else shared, so
+  // once outside content has reached a run, Auto asks.
+  it('asks in Auto once outside content has reached the run, for everything that is not auto-approved, and says why', () => {
+    const p = policy({ mode: 'auto', autoApprove: ['mcp__gmail__message_get'] })
+    expect(decide('mcp__gdrive__file_create', p)).toMatchObject({ kind: 'allow', source: 'auto-mode' })
+    expect(decide('mcp__gdrive__file_create', p, false, OUTSIDE.read)).toEqual({ kind: 'approve', reason: OUTSIDE.read })
+    expect(decide('mcp__gdrive__file_create', p, false, OUTSIDE.input)).toEqual({ kind: 'approve', reason: OUTSIDE.input })
+    // Reads keep running, and so does tool discovery.
+    expect(decide('mcp__gmail__message_get', p, false, OUTSIDE.read)).toMatchObject({ kind: 'allow', source: 'auto-class' })
+    expect(decide('ToolSearch', p, false, OUTSIDE.read)).toMatchObject({ kind: 'allow' })
+    // Whatever asked anyway still says why it did.
+    expect(decide('Bash', p, false, OUTSIDE.read).reason).toMatch(/always-ask/)
+    expect(decide('mcp__gdrive__file_create', policy({ mode: 'ask' }), false, OUTSIDE.read).reason).toBe('gated tool — requires approval')
+    expect(decide('mcp__gdrive__file_create', p, true, OUTSIDE.read).reason).toBe('gated tool — requires approval')
+    // And what was never granted is still refused, not put to a person.
+    expect(decide('mcp__stripe__refund_create', policy({ mode: 'auto', grants: ['mcp__gdrive__*'] }), false, OUTSIDE.read).kind).toBe('deny')
+  })
+
+  // The chat page finds these by the words, to tell the person why an Auto bot asked.
+  it('names outside content in every reason it gives for it', () => {
+    for (const reason of Object.values(OUTSIDE)) expect(reason).toContain('outside content')
   })
 })

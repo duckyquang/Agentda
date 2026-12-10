@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { amendmentReason, ApprovalQueue, ChatLog, defaultPolicy, openDb, type Persona } from '@agentda/core'
+import { amendmentReason, ApprovalQueue, ChatLog, defaultPolicy, OUTSIDE, openDb, type Persona } from '@agentda/core'
 import { PROVIDERS } from '@agentda/provider-api'
 import { type Browser, chromium, type Locator, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -806,6 +806,24 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect(decided).resolves.toMatchObject({ decision: 'deny' })
       await card.waitFor({ state: 'detached' })
     }
+  })
+
+  // A bot in Auto that asks needs to say why.
+  it('says a card came up because outside content came into the conversation, even in Auto', async () => {
+    queue.startRun('read-mail', { cause: OUTSIDE.read })
+    const decided = queue.request(
+      { bot: BOT, chat: CHAT, tool: 'mcp__gdrive__file_create', input: { name: 'notes.txt', parentId: 'f1' }, run: 'read-mail' },
+      { ...defaultPolicy('auto'), grants: ['*'] },
+    )
+    const card = page.locator('article.card')
+    await card.waitFor()
+    expect(await card.locator('.why').textContent()).toBe(
+      'It creates a file in your Drive. It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode. Nothing happens until you approve.',
+    )
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+    await card.waitFor({ state: 'detached' })
+    queue.endRun('read-mail')
   })
 
   it('answers the newest card when yes is typed, naming that card so no other can take the answer', async () => {

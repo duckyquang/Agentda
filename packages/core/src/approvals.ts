@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Db } from './db'
-import { type BotPolicy, type DecisionSource, decide, type Mode } from './gate'
+import { type BotPolicy, type DecisionSource, decide, type Mode, OUTSIDE } from './gate'
 import { amendmentReason, parseApprovalReply } from './reply'
 
 export interface ApprovalRequest {
@@ -29,6 +29,12 @@ export interface Resolution {
 
 const GONE = 'the CLI that asked had stopped'
 
+// How outside content reached a run, once it has: one of the reasons in
+// OUTSIDE. Empty while nothing has.
+export interface Taint {
+  cause?: string
+}
+
 // The gate's runtime half: turns a decision into a resolved outcome, blocking on
 // a human when the gate says so, and writing the audit row in the SAME call —
 // the co-location NFR-3 depends on. Nothing here talks to a specific chat
@@ -36,11 +42,12 @@ const GONE = 'the CLI that asked had stopped'
 // wherever the human is.
 export class ApprovalQueue {
   private waiting = new Map<string, { req: ApprovalRequest; resolve: (r: Resolution) => void; timer: NodeJS.Timeout }>()
-  // Turns under way, by the run id their calls carry. A CLI killed while its
-  // hook waits on a card leaves the hook behind, and the card stayed open for
-  // the whole timeout: a yes given to it was logged as allowed for a call
-  // nothing would ever run.
-  private runs = new Set<string>()
+  // Turns under way, by the run id their calls carry, with what each has let
+  // in. Kept here because the queue is the one thing both gate paths reach.
+  // A CLI killed while its hook waits on a card leaves the hook behind, and
+  // the card stayed open for the whole timeout: a yes given to it was logged
+  // as allowed for a call nothing would ever run.
+  private runs = new Map<string, { taint: Taint; untrusted: (tool: string) => boolean }>()
 
   constructor(
     private db: Db,
@@ -68,8 +75,11 @@ export class ApprovalQueue {
       .run(req.bot, req.chat, req.tool, JSON.stringify(req.input ?? null), r.decision, r.source, mode, r.reason ?? null, r.by ?? null)
   }
 
-  startRun(run: string): void {
-    this.runs.add(run)
+  // taint is the caller's own object, shared by every attempt of one run, so a
+  // failover to the next provider does not wash it. untrusted names the tools
+  // whose output a stranger wrote (FR-26).
+  startRun(run: string, taint: Taint = {}, untrusted: (tool: string) => boolean = () => false): void {
+    this.runs.set(run, { taint, untrusted })
   }
 
   // The turn is over, so its cards are withdrawn. Forgotten before they are
@@ -89,20 +99,28 @@ export class ApprovalQueue {
   ): Promise<Resolution> {
     const chat = args.chat ?? null
     const mode: Mode = forceAsk ? 'ask' : policy.mode
+    const run = args.run === undefined ? undefined : this.runs.get(args.run)
 
     // From a turn that has ended, or one this process never started: a hook
     // left behind by a killed CLI, say. Nobody is asked, since nothing is left
     // to carry out a yes.
-    if (args.run !== undefined && !this.runs.has(args.run)) {
+    if (args.run !== undefined && !run) {
       const res: Resolution = { decision: 'deny', source: 'withdrawn', reason: GONE }
       this.log({ ...args, chat }, mode, res)
       return res
     }
 
-    const outcome = decide(args.tool, policy, forceAsk)
+    const outcome = decide(args.tool, policy, forceAsk, run?.taint.cause)
+    // Marked as the gate lets a read of outside content through, before its
+    // output exists, so whatever the model does after it is judged by it. A
+    // read that was refused brought nothing in, and marks nothing.
+    const letIn = () => {
+      if (run?.untrusted(args.tool)) run.taint.cause ??= OUTSIDE.read
+    }
     if (outcome.kind === 'allow') {
       const res: Resolution = { decision: 'allow', source: outcome.source, reason: outcome.reason }
       this.log({ ...args, chat }, mode, res)
+      letIn()
       return res
     }
 
@@ -140,7 +158,11 @@ export class ApprovalQueue {
       void this.opts.ask?.(req)
     })
 
-    this.log({ ...args, chat }, mode, resolution)
+    if (resolution.decision === 'allow') letIn()
+    // The row says why the call was put to a person as well as how that ended.
+    // In Auto a card is the exception, and whoever reads the log later needs
+    // to know which rule raised it.
+    this.log({ ...args, chat }, mode, { ...resolution, reason: resolution.reason ? `${req.reason}; ${resolution.reason}` : req.reason })
     await this.opts.onResolved?.(req, resolution)
     return resolution
   }

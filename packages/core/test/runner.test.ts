@@ -1,10 +1,11 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ApprovalQueue } from '../src/approvals'
+import { ApprovalQueue, type ApprovalRequest } from '../src/approvals'
 import { openDb } from '../src/db'
+import { OUTSIDE } from '../src/gate'
 import { HookServer } from '../src/hook-server'
 import { AdapterError, type AgentEvent, type ProviderAdapter } from '../src/index'
 import { loadPersona } from '../src/persona'
@@ -63,6 +64,7 @@ function setup(
   botToml: string,
   behaviors: Record<string, 'ok' | 'limit' | 'auth'>,
   deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {},
+  queueOpts: ConstructorParameters<typeof ApprovalQueue>[1] = {},
 ) {
   const dir = join(root, `bot-${n++}`)
   mkdirSync(join(dir, 'memory'), { recursive: true })
@@ -74,7 +76,7 @@ function setup(
   const persona = loadPersona(dir)
   const dbPath = join(dir, 'state.db')
   const db = openDb(dbPath)
-  const queue = new ApprovalQueue(db, {})
+  const queue = new ApprovalQueue(db, queueOpts)
   const hook = new HookServer(queue, () => ({ bot: 'bot', chat: null, policy: persona.policy, paused: false }), 's')
   const seen: Seen[] = []
   const runner = new TurnRunner({
@@ -373,5 +375,123 @@ describe('what a turn is given and what it reports', () => {
     expect(res.skipped).toMatch(/soft budget/)
     expect(res.provider).toBeUndefined()
     expect(s.seen).toEqual([])
+  })
+})
+
+// Gates its calls in-process, as the API loop and Ollama do: says the call,
+// asks the gate, and notes the answer.
+function gating(name: string, calls: string[], told: string[], then: 'ok' | 'limit' = 'ok', scripted = false): ProviderAdapter {
+  return {
+    name,
+    capabilities: { streaming: false, tools: true, midTurnGating: true, ...(scripted && { scripted }) },
+    async *startTurn(_input: string, opts: any = {}): AsyncGenerator<AgentEvent> {
+      for (const tool of calls) {
+        yield { type: 'tool_call', name: tool, input: {} }
+        told.push(`${tool} ${(await opts.gate(tool, {})).decision}`)
+      }
+      if (then !== 'ok') throw new AdapterError(then, `${name} ${then}`)
+      yield { type: 'result', sessionId: `${name}-session`, raw: {} }
+    },
+  }
+}
+
+// Asks its gate the way the claude CLI does: runs the hook command in the
+// settings file it was handed, once per call, and reads what it prints.
+function cli(calls: string[], told: string[]): ProviderAdapter {
+  return {
+    name: 'claude',
+    capabilities: { streaming: false, tools: true, midTurnGating: true },
+    async *startTurn(_input: string, opts: any = {}): AsyncGenerator<AgentEvent> {
+      const command: string = JSON.parse(readFileSync(opts.settings, 'utf8')).hooks.PreToolUse[0].hooks[0].command
+      for (const tool of calls) {
+        yield { type: 'tool_call', name: tool, input: {} }
+        const out = await new Promise<string>((resolve, reject) => {
+          const child = execFile(command, [], { timeout: 10_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+          child.stdin!.end(JSON.stringify({ session_id: 's', tool_name: tool, tool_input: {} }))
+        })
+        told.push(`${tool} ${JSON.parse(out).hookSpecificOutput.permissionDecision}`)
+      }
+      yield { type: 'result', sessionId: 'claude-session', raw: {} }
+    },
+  }
+}
+
+// Once outside content has reached a run, its writes ask in Auto too. Nobody
+// answers a card here, so one that comes up times out to deny.
+describe('writes after outside content', () => {
+  const AUTO = 'provider = "openai-api"\nmode = "auto"\ngrants = ["mcp__*", "WebFetch"]\nauto_approve = ["mcp__gmail__message_get"]'
+  const asking = (asked: string[]) => ({ timeoutMs: 50, ask: (r: ApprovalRequest) => void asked.push(`${r.tool}: ${r.reason}`) })
+  const only = (name: string, a: ProviderAdapter) => ({ adapters: new Map([[name, a]]) })
+
+  it('asks for every write after the run reads mail, on a provider that gates in-process, and a run in another chat starts clean', async () => {
+    const told: string[] = []
+    const asked: string[] = []
+    const calls = ['mcp__gdrive__file_create', 'mcp__gmail__message_get', 'mcp__gdrive__file_create', 'mcp__gmail__message_get']
+    const s = setup(AUTO, {}, only('openai-api', gating('openai-api', calls, told)), asking(asked))
+    await s.runner.run(s.persona, 'chat', 'file my mail')
+    expect(told).toEqual(['mcp__gdrive__file_create allow', 'mcp__gmail__message_get allow', 'mcp__gdrive__file_create deny', 'mcp__gmail__message_get allow'])
+    expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.read}`])
+
+    told.length = 0
+    await s.runner.run(s.persona, 'other chat', 'file my mail again')
+    expect(told[0]).toBe('mcp__gdrive__file_create allow')
+  })
+
+  it('does the same on a CLI, which asks through the hook URL its attempt was handed', async () => {
+    const told: string[] = []
+    const asked: string[] = []
+    const s = setup(AUTO.replace('openai-api', 'claude'), {}, only('claude', cli(['WebFetch', 'mcp__gdrive__file_create'], told)), asking(asked))
+    await s.hook.listen()
+    try {
+      await s.runner.run(s.persona, 'chat', 'read that page')
+    } finally {
+      await s.hook.close()
+    }
+    expect(told).toEqual(['WebFetch allow', 'mcp__gdrive__file_create deny'])
+    expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.read}`])
+  }, 30_000)
+
+  it('asks from the first call when the input itself came from outside', async () => {
+    const told: string[] = []
+    const asked: string[] = []
+    const s = setup(AUTO, {}, only('openai-api', gating('openai-api', ['mcp__gdrive__file_create'], told)), asking(asked))
+    await s.runner.run(s.persona, 'chat', '<event>save this</event>', { untrustedInput: true })
+    expect(told).toEqual(['mcp__gdrive__file_create deny'])
+    expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.input}`])
+  })
+
+  it('keeps what the run read across a failover, since the next provider answers the same input', async () => {
+    const told: string[] = []
+    const s = setup(
+      AUTO.replace('provider = "openai-api"', 'providers = ["claude", "codex"]'),
+      {},
+      {
+        adapters: new Map([
+          ['claude', gating('claude', ['mcp__gmail__message_get'], told, 'limit')],
+          ['codex', gating('codex', ['mcp__gdrive__file_create'], told)],
+        ]),
+      },
+      asking([]),
+    )
+    const res = await s.runner.run(s.persona, 'chat', 'file my mail')
+    expect(res.notices?.join(' ')).toMatch(/continuing on codex/)
+    expect(told).toEqual(['mcp__gmail__message_get allow', 'mcp__gdrive__file_create deny'])
+  })
+
+  it('is not marked by the pages a replayed routine opens, since the owner recorded every step', async () => {
+    const told: string[] = []
+    const steps = ['mcp__browser__browser_navigate', 'mcp__browser__browser_type', 'mcp__browser__browser_click']
+    const s = setup('provider = "replay"\nmode = "auto"\ngrants = ["mcp__browser__*"]', {}, only('replay', gating('replay', steps, told, 'ok', true)), asking([]))
+    await s.runner.run(s.persona, 'chat', 'pay the invoice', { provider: 'replay' })
+    expect(told).toEqual(steps.map((t) => `${t} allow`))
+  })
+
+  it('still flags memory written after a read the gate let through, and not after one it refused (FR-26)', async () => {
+    const toml = (grants: string) => `provider = "openai-api"\nmode = "auto"\ngrants = [${grants}]\nauto_approve = ["mcp__gmail__message_get", "mcp__agentda__memory_write"]`
+    const calls = ['mcp__gmail__message_get', 'mcp__agentda__memory_write']
+    const read = setup(toml('"mcp__gmail__*", "mcp__agentda__*"'), {}, only('openai-api', gating('openai-api', calls, [])))
+    expect((await read.runner.run(read.persona, 'chat', 'note what Anna said')).memoryNotice).toMatch(/outside content had reached/)
+    const refused = setup(toml('"mcp__agentda__*"'), {}, only('openai-api', gating('openai-api', calls, [])))
+    expect((await refused.runner.run(refused.persona, 'chat', 'note what Anna said')).memoryNotice).toBeUndefined()
   })
 })

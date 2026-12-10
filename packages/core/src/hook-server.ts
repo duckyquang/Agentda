@@ -40,8 +40,9 @@ export class HookServer {
       // name. The settings file each turn hands its CLI carries the bot's id,
       // so the gate always knows who is asking.
       //
-      // Then which turn: a CLI killed while its hook waits leaves the hook
-      // running, and only the turn's id lets the queue withdraw that card.
+      // Then which turn: the queue judges the call by what that turn has let
+      // in so far, and a CLI killed while its hook waits leaves the hook
+      // running, so only the turn's id lets the queue withdraw that card.
       const match = req.url?.match(new RegExp(`^/hook/${this.secret}/(claude|codex)(?:/([^/]+)(?:/([^/]+))?)?$`))
       if (!match || req.method !== 'POST') {
         res.writeHead(404).end()

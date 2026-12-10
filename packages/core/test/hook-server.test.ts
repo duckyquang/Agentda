@@ -15,7 +15,7 @@ import { ApprovalQueue, type BotPolicy, defaultPolicy, HookServer, openDb } from
 // nothing to look up.
 const bots: Record<string, { policy: BotPolicy; chat: string }> = {
   // Permissive: in Auto, and allowed to write.
-  chief: { policy: { ...defaultPolicy('auto'), grants: ['Write'] }, chat: 'chief-chat' },
+  chief: { policy: { ...defaultPolicy('auto'), grants: ['Write', 'WebFetch'] }, chat: 'chief-chat' },
   // Restrictive: in Ask, and granted nothing at all.
   scout: { policy: { ...defaultPolicy('ask'), grants: [] }, chat: 'scout-chat' },
 }
@@ -58,7 +58,7 @@ async function gate() {
       body: JSON.stringify({ session_id: 'a-brand-new-session', tool_name: tool, tool_input: { path: '/tmp/x' } }),
     })
   const audit = () => db.prepare('SELECT bot, chat, decision, source, mode FROM audit_log ORDER BY id DESC LIMIT 1').get() as any
-  return { hook, call, asked, audit, db, port }
+  return { hook, call, asked, audit, db, port, queue }
 }
 
 describe('the gate knows which bot is asking', () => {
@@ -200,6 +200,21 @@ describe('the gate knows which bot is asking', () => {
     }
     expect(db.prepare('SELECT source FROM audit_log').all()).toEqual([{ source: 'withdrawn' }, { source: 'withdrawn' }])
   }, 30_000)
+
+  // On the CLIs the URL names the run, and the queue knows what that run has read.
+  it('judges a CLI call by what its own run has read', async () => {
+    const g = await gate()
+    const decision = async (path: string, tool: string) => (await (await g.call(path, tool)).json()).hookSpecificOutput.permissionDecision
+    g.queue.startRun('read-a-page', {}, (t) => t === 'WebFetch')
+    g.queue.startRun('read-nothing', {}, (t) => t === 'WebFetch')
+    expect(await decision('claude/chief/read-a-page', 'WebFetch')).toBe('allow')
+    // chief is in Auto, but this run read a page: the write asks, and nobody
+    // answers here.
+    expect(await decision('claude/chief/read-a-page', 'Write')).toBe('deny')
+    expect(g.asked).toEqual(['chief/chief-chat'])
+    expect(await decision('claude/chief/read-nothing', 'Write')).toBe('allow')
+    expect(await (await g.call('codex/chief/read-nothing', 'Write')).text()).toBe('AGENTDA_ALLOW')
+  })
 
   it('refuses a call whose run has already ended without raising a card, even for a bot in Auto', async () => {
     const g = await gate()

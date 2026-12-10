@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ApprovalQueue, type ApprovalRequest, type Resolution } from '../src/approvals'
 import { openDb } from '../src/db'
-import { defaultPolicy, type Mode } from '../src/gate'
+import { defaultPolicy, type Mode, OUTSIDE } from '../src/gate'
 
 // SYNTHETIC: the bots, chats, runs and calls are made up. The queue and the
 // database it writes are real.
@@ -195,6 +195,92 @@ describe('a card whose turn has ended', () => {
       ['withdrawn', 'auto'],
       ['withdrawn', 'auto'],
     ])
+  })
+})
+
+describe('a run that outside content has reached', () => {
+  const auto = { ...grantAll('auto'), autoApprove: ['mcp__gmail__message_get'] }
+  const untrusted = (tool: string) => /gmail|fetch/.test(tool)
+  const write = (run?: string) => ({ bot: 'b', tool: 'mcp__gdrive__file_create', input: { parentId: 'shared-by-a-stranger' }, run })
+  const read = (run?: string) => ({ bot: 'b', tool: 'mcp__gmail__message_get', input: { id: 'm1' }, run })
+
+  it('asks for every later write in Auto while reads keep running, and the card and the audit row say why', async () => {
+    const asked: ApprovalRequest[] = []
+    const { db, q } = fresh({ timeoutMs: 40, ask: (r) => void asked.push(r) })
+    q.startRun('r', {}, untrusted)
+    await expect(q.request(write('r'), auto)).resolves.toMatchObject({ decision: 'allow', source: 'auto-mode' })
+    await q.request(read('r'), auto)
+    await expect(q.request(write('r'), auto)).resolves.toMatchObject({ decision: 'deny', source: 'timeout' })
+    await expect(q.request(read('r'), auto)).resolves.toMatchObject({ decision: 'allow', source: 'auto-class' })
+
+    expect(asked.map((r) => [r.tool, r.reason, r.run])).toEqual([['mcp__gdrive__file_create', OUTSIDE.read, 'r']])
+    expect(rows(db).map((r) => [r.tool, r.decision, r.source, r.mode, r.reason])).toEqual([
+      ['mcp__gdrive__file_create', 'allow', 'auto-mode', 'auto', 'auto mode, not on always-ask list'],
+      ['mcp__gmail__message_get', 'allow', 'auto-class', 'auto', 'read-only tool, auto-approved'],
+      ['mcp__gdrive__file_create', 'deny', 'timeout', 'auto', `${OUTSIDE.read}; no answer before the timeout`],
+      ['mcp__gmail__message_get', 'allow', 'auto-class', 'auto', 'read-only tool, auto-approved'],
+    ])
+  })
+
+  it('records why any card asked, and the gate reason alone for an answer that gives none', async () => {
+    const { db, q } = fresh({ timeoutMs: 60_000, ask: (r) => void q.settle(r.id, { decision: 'allow', source: 'human-tap', by: 'desktop' }) })
+    await q.request({ bot: 'b', tool: 'Write', input: {} }, grantAll())
+    expect(rows(db).map((r) => r.reason)).toEqual(['gated tool — requires approval'])
+  })
+
+  it('is not marked by a read the gate refused, since nothing came in', async () => {
+    const { q } = fresh({ timeoutMs: 40 })
+    const taint: { cause?: string } = {}
+    q.startRun('r', taint, untrusted)
+    // Never granted, so refused outright.
+    await q.request({ bot: 'b', tool: 'mcp__http__fetch_url', input: {}, run: 'r' }, { ...auto, grants: ['mcp__gdrive__*', 'mcp__gmail__*'] })
+    // Put to a person, and nobody answered.
+    await q.request({ bot: 'b', tool: 'mcp__http__fetch_url', input: {}, run: 'r' }, { ...auto, alwaysAsk: ['mcp__http__*'] })
+    await expect(q.request(write('r'), auto)).resolves.toMatchObject({ decision: 'allow', source: 'auto-mode' })
+    expect(taint).toEqual({})
+  })
+
+  it('is marked by a read a person let through', async () => {
+    const asked: string[] = []
+    const { q } = fresh({
+      timeoutMs: 40,
+      ask: (r) => {
+        asked.push(r.reason)
+        // The person lets the fetch through and leaves the rest unanswered.
+        if (r.tool === 'mcp__http__fetch_url') q.settle(r.id, { decision: 'allow', source: 'human-tap' })
+      },
+    })
+    q.startRun('r', {}, untrusted)
+    const policy = { ...auto, alwaysAsk: ['mcp__http__*'] }
+    await q.request({ bot: 'b', tool: 'mcp__http__fetch_url', input: {}, run: 'r' }, policy)
+    await expect(q.request(write('r'), policy)).resolves.toMatchObject({ decision: 'deny', source: 'timeout' })
+    expect(asked).toEqual(['always-ask tool — requires approval even in auto', OUTSIDE.read])
+  })
+
+  it('keeps what an earlier attempt read, when the caller hands the next attempt the same taint', async () => {
+    const { q } = fresh({ timeoutMs: 40 })
+    const taint: { cause?: string } = {}
+    q.startRun('first', taint, untrusted)
+    await q.request(read('first'), auto)
+    q.endRun('first')
+    expect(taint.cause).toBe(OUTSIDE.read)
+    q.startRun('second', taint, untrusted)
+    await expect(q.request(write('second'), auto)).resolves.toMatchObject({ decision: 'deny', source: 'timeout' })
+  })
+
+  it('keeps the first cause, which is the one the card names', async () => {
+    const asked: string[] = []
+    const { q } = fresh({ timeoutMs: 40, ask: (r) => void asked.push(r.reason) })
+    q.startRun('r', { cause: OUTSIDE.input }, untrusted)
+    await q.request(read('r'), auto)
+    await q.request(write('r'), auto)
+    expect(asked).toEqual([OUTSIDE.input])
+  })
+
+  it('leaves a call that names no run as it always was', async () => {
+    const { q } = fresh({ timeoutMs: 40 })
+    await q.request(read(), auto)
+    await expect(q.request(write(), auto)).resolves.toMatchObject({ decision: 'allow', source: 'auto-mode' })
   })
 })
 

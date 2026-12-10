@@ -63,7 +63,7 @@ export function createBridge(deps: TelegramDeps) {
   bot.on('message:text', async (ctx) => {
     const reply = replyTo(ctx)
     if (!(await bridge.authenticate(ctx.from?.id === undefined ? undefined : String(ctx.from.id), ctx.message.text, reply))) return
-    await bridge.inbound(ctx.message.text, String(ctx.chat.id), ctx.chat.type === 'private', reply)
+    await bridge.inbound(ctx.message.text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''))
   })
 
   // Voice notes (ADR 0004). The transcript is echoed before it does anything:

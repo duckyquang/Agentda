@@ -8,6 +8,10 @@ import { createBridge } from '../src/telegram'
 // The bridge's security rules, exercised through grammY's own update dispatch
 // with a fake token (no network: we never call bot.start()). What matters here
 // is who is allowed to talk and, above all, who is allowed to approve.
+//
+// SYNTHETIC: the people, updates and cards are made up, Telegram's answers
+// come from a stand-in on the bot's API, and a voice note's download and
+// transcript from a stubbed fetch.
 
 // Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
 let dir: string
@@ -110,6 +114,21 @@ describe('telegram bridge access control', () => {
     expect(h2.dropped.some((d) => d.includes('999'))).toBe(true)
     q.denyAll()
     await expect(pending).resolves.toMatchObject({ decision: 'deny' })
+  })
+
+  it('a member’s typed yes leaves the card open, since typing is no way around the button', async () => {
+    const h = harness({ paired: 111 })
+    h.owners.claim('telegram', h.owners.mintCode('telegram', 'member'), 222)
+    h.bridge.bot.api.config.use(async () => ({ ok: true as const, result: {} as any }))
+    void h.queue.request(
+      { bot: 'chief', chat: '42', tool: 'mcp__email__email_send', input: { to: 'a@b.c' } },
+      { mode: 'ask', grants: ['*'], autoApprove: [], alwaysAsk: [] },
+    )
+    await new Promise((r) => setImmediate(r))
+
+    await h.bridge.bot.handleUpdate(textUpdate(222, 'yes') as any)
+    expect(h.queue.pendingCount()).toBe(1)
+    h.queue.denyAll()
   })
 
   it('first contact with no owners can only pair, not chat', async () => {

@@ -700,10 +700,10 @@ On the CI live list, which runs one file at a time, every push would wait about 
 longer.
 
 > **Decided (2026-12-10): a job of its own.** CI runs it as `hook-server-live`, beside the
-> live list rather than on it, so the live list doesn't wait for it. It adds about 6
-> runner-minutes to each push and pull request (an estimate, not measured), and only its
-> first run on GitHub will show that it passes there; here it passed in 305.7 s. To
-> reverse: delete the `hook-server-live` job from `.github/workflows/ci.yml`.
+> live list rather than on it, so the live list doesn't wait for it. Its first run on
+> GitHub, on 2026-12-10, passed: the test took 305.1 s and the job 5 min 30 s, which is
+> what it adds to each push and pull request in runner minutes. Here it passed in 305.7 s.
+> To reverse: delete the `hook-server-live` job from `.github/workflows/ci.yml`.
 
 **`GIT_SSH_COMMAND` for `git_push`.** The code server's `git_push` hands git only the
 machine's settings and `SSH_AUTH_SOCK`, so a push that relies on `GIT_SSH_COMMAND` or

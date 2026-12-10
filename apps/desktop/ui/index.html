@@ -230,7 +230,7 @@ function renderChat() {
     }
     return `<div class="msg ${m.who === 'me' ? 'me' : m.who === 'sys' ? 'sys' : ''}">${esc(m.text)}</div>`
   }).join('')
-  const cards = state.pending.filter((p) => p.bot === current).map(approvalCard).join('')
+  const cards = state.pending.filter((p) => p.bot === current).map((p) => approvalCard(p)).join('')
   el('view').innerHTML = items + cards || '<div class="empty">No messages yet.</div>'
   el('view').scrollTop = el('view').scrollHeight
   wireCards()
@@ -802,6 +802,12 @@ el('pause').onclick = async () => {
   render()
 }
 
+// A yes typed or spoken here is for the newest card shown for this bot's own
+// thread, the one a typed answer can reach, and names it. With none shown the
+// words are for the model: the daemon would give a yes to its newest card
+// there, which may be one this panel has not drawn yet.
+const shownCard = (to) => state.pending.filter((p) => p.bot === to && p.chat === `desktop:${to}`).at(-1)?.id
+
 el('composer').onsubmit = async (e) => {
   e.preventDefault()
   const text = el('text').value.trim()
@@ -813,11 +819,7 @@ el('composer').onsubmit = async (e) => {
   }
   if (!text || !current) return
   const to = current
-  // A yes typed here is for the newest card shown for this bot's own thread,
-  // the one a typed answer can reach, and names it. With none shown the words
-  // are for the model: the daemon would give a yes to its newest card there,
-  // which may be one this panel has not drawn yet.
-  const card = state.pending.filter((p) => p.bot === to && p.chat === `desktop:${to}`).at(-1)?.id
+  const card = shownCard(to)
   el('text').value = ''
   push(to, 'me', text)
   render()
@@ -826,6 +828,9 @@ el('composer').onsubmit = async (e) => {
   const r = await api('/api/send', { method: 'POST', body: JSON.stringify({ bot: to, text, ...(card ? { card } : { literal: true }) }) })
   if (r.error) {
     push(to, 'sys', r.error)
+    // Refused, the words go back to be sent again, as the chat page keeps
+    // them: not over newer ones, and not into the box of another bot.
+    if (current === to && !el('text').value) el('text').value = text
     render()
   }
 }
@@ -836,11 +841,12 @@ let recorder
 el('mic').onclick = async () => {
   if (recorder && recorder.state === 'recording') return recorder.stop()
   if (!current) return
+  const to = current
   let stream
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true })
   } catch (err) {
-    push(current, 'sys', `no microphone: ${err.message}`)
+    push(to, 'sys', `no microphone: ${err.message}`)
     render()
     return
   }
@@ -850,14 +856,19 @@ el('mic').onclick = async () => {
   recorder.onstop = async () => {
     for (const track of stream.getTracks()) track.stop()
     el('mic').classList.remove('rec')
-    const r = await fetch(`/api/voice?bot=${encodeURIComponent(current)}`, {
+    // Spoken, a yes names its card as a typed one does, while this bot's
+    // thread is still the one open. The body is the recording, so the card
+    // goes in the address.
+    const card = current === to ? shownCard(to) : undefined
+    const r = await fetch(`/api/voice?${new URLSearchParams({ bot: to, ...(card ? { card } : { literal: '1' }) })}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
       body: new Blob(chunks),
     }).then(answered)
-    // What was heard is shown before it does anything — especially when what
-    // was heard is "yes" to an approval card.
-    push(current, r.error ? 'sys' : 'me', r.error || `🎤 ${r.text}`)
+    // What was heard is shown, especially when it was "yes" to an approval
+    // card, and then why it was not used, if it wasn't: a 409 has both.
+    if (r.text) push(to, 'me', `🎤 ${r.text}`)
+    if (r.error) push(to, 'sys', r.error)
     render()
   }
   recorder.start()

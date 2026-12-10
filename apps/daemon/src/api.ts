@@ -46,8 +46,8 @@ export interface ApiDeps {
     }
     clear: (botId: string) => number
   }
-  // A voice note from the desktop mic. Same destination as typed text once it
-  // has been transcribed — including answering an open approval card.
+  // What a voice note from the desktop mic says. It only transcribes: the
+  // route sends what was heard the way /api/send sends typed words.
   voiceNote: (botId: string, audio: Buffer) => Promise<string>
   setMode: (botId: string, mode: 'ask' | 'auto') => void
   pause: (on: boolean) => void
@@ -97,6 +97,8 @@ export interface ApiDeps {
 export type BrowserControl = 'take-over' | 'hand-back' | null
 
 const UI_DIR = fileURLToPath(new URL('../../desktop/ui', import.meta.url))
+
+const TOO_LATE = 'that card was answered or ran out of time before this reached it, so this answer was not used'
 
 const ALLOWED_HOSTS = [
   '127.0.0.1',
@@ -438,6 +440,9 @@ export class ControlApi {
 
       if (req.method === 'POST' && url.pathname === '/api/voice') {
         const bot = url.searchParams.get('bot') ?? ''
+        // Before a word is transcribed, which may mean sending the recording
+        // to a vendor. A body nobody read is drained by Node itself.
+        if (!this.deps.personas().some((p) => p.id === bot)) return void json(404, { error: `no bot called ${bot}` })
         const chunks: Buffer[] = []
         let size = 0
         // To the end, as a frame is.
@@ -446,11 +451,22 @@ export class ControlApi {
           if (size <= 25_000_000) chunks.push(c as Buffer)
         }
         if (size > 25_000_000) return void json(413, { error: 'that recording is too long' })
+        let text: string
         try {
-          return void json(200, { text: await this.deps.voiceNote(bot, Buffer.concat(chunks)) })
+          text = await this.deps.voiceNote(bot, Buffer.concat(chunks))
         } catch (err) {
           return void json(400, { error: (err as Error).message })
         }
+        if (!text.trim()) return void json(400, { error: 'nothing was heard in that recording' })
+        // The body is the recording, so what the panel shows goes in the
+        // address: the card a typed answer would name, or literal.
+        const literal = url.searchParams.get('literal') === '1'
+        const card = url.searchParams.get('card') || undefined
+        // With what was heard, which the panel shows before why it was not used.
+        if (this.tooLate(bot, text, { literal, card })) return void json(409, { error: TOO_LATE, text })
+        this.emit('message-in', { bot, text })
+        this.deps.send(bot, text, { ...(literal && { literal }), ...(card && { card }) })
+        return void json(200, { text })
       }
 
       const roomRoute = /^\/api\/rooms\/([\w-]+)\/(messages|board|post|stop)$/.exec(url.pathname)
@@ -525,12 +541,7 @@ export class ControlApi {
           const clientId = typeof body.clientId === 'string' && body.clientId ? body.clientId.slice(0, 200) : undefined
           const literal = body.literal === true
           const card = typeof body.card === 'string' && body.card ? body.card : undefined
-          // An answer to a card that has closed since the person read it is
-          // for nothing: a newer card they have not seen must not take it,
-          // and the model must not hear it as words.
-          if (card && !literal && parseApprovalReply(text) && !this.deps.queue.open({ chat: `desktop:${bot}` }).some((r) => r.id === card)) {
-            return void json(409, { error: 'that card was answered or ran out of time before this reached it, so this answer was not used' })
-          }
+          if (this.tooLate(bot, text, { literal, card })) return void json(409, { error: TOO_LATE })
           this.deps.send(bot, text, { ...(literal && { literal }), ...(clientId && { clientId }), ...(card && { card }) })
           return void json(202, { accepted: true })
         }
@@ -604,6 +615,13 @@ export class ControlApi {
         'cache-control': 'no-store',
       })
       .end(html.replace(/<(script|style)(?=[\s>])/gi, `<$1 nonce="${nonce}"`))
+  }
+
+  // An answer to a card that has closed since the person read it is for
+  // nothing: a newer card they have not seen must not take it, and the model
+  // must not hear it as words. The same for typed words and spoken ones.
+  private tooLate(bot: string, text: string, opts: { literal?: boolean; card?: string }): boolean {
+    return !!opts.card && !opts.literal && !!parseApprovalReply(text) && !this.deps.queue.open({ chat: `desktop:${bot}` }).some((r) => r.id === opts.card)
   }
 
   // The one way a card is built, for the event that raises it and for both

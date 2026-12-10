@@ -14,8 +14,10 @@ import { ControlApi } from '../src/api'
 // that pressing Approve settles the same queue a Telegram tap would. A page
 // that renders nothing answers every server-side test perfectly.
 //
-// SYNTHETIC: the bots, cards, messages and events are written here. No daemon,
-// model or vendor runs behind the API.
+// SYNTHETIC: the bots, cards, messages and events are written here, and so is
+// what a recording says: the microphone is Chromium's fake one, playing
+// silence, and no transcriber listens. No daemon, model or vendor runs behind
+// the API.
 //
 // Opt-in via AGENTDA_LIVE=1: it launches Chromium.
 const live = process.env.AGENTDA_LIVE === '1'
@@ -71,6 +73,9 @@ let recordedSource = [
   'expect = "text:Paid"',
 ].join('\n')
 const sent: { bot: string; text: string; card?: string; literal?: boolean }[] = []
+// What the stub transcriber hears in a recording, once a test lets it finish.
+let heard = ''
+let hearing = Promise.resolve()
 const patched: { bot: string; patch: PersonaPatch }[] = []
 const roomPosts: { id: string; text: string }[] = []
 const roomStops: string[] = []
@@ -101,7 +106,10 @@ beforeAll(async () => {
       sent.push({ bot, text, ...opts })
       if (!opts?.literal) queue.answerByText(text, { chat: `desktop:${bot}`, card: opts?.card }, 'desktop')
     },
-    voiceNote: async () => 'transcribed',
+    voiceNote: async () => {
+      await hearing
+      return heard
+    },
     setMode: () => {},
     pause: () => {},
     isPaused: () => false,
@@ -139,7 +147,29 @@ beforeAll(async () => {
     ],
   })
   await api.listen(0)
-  browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.AGENTDA_CHROMIUM })
+  // Chromium's fake microphone plays this file to the panel's mic. Without
+  // one, on macOS, the stream it makes up itself never opened. A 16-bit mono
+  // PCM header at 16 kHz, then half a second of silence.
+  const silence = join(dir, 'silence.wav')
+  const wav = Buffer.alloc(44 + 16_000)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(36 + 16_000, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(16_000, 24)
+  wav.writeUInt32LE(32_000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(16_000, 40)
+  writeFileSync(silence, wav)
+  browser = await chromium.launch({
+    channel: 'chromium',
+    executablePath: process.env.AGENTDA_CHROMIUM,
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${silence}`],
+  })
   page = await browser.newPage()
   await page.route('**/api/state', async (route) => {
     await stateHeld
@@ -179,6 +209,21 @@ function holdState() {
   let open!: () => void
   stateHeld = new Promise<void>((r) => (open = r))
   onTestFinished(() => open())
+}
+
+// Says words into the panel's mic: a real recording from the fake
+// microphone, which the stub hears as these words. meanwhile runs while it
+// records. Returns what the panel put in the address.
+async function speak(words: string, meanwhile = async () => {}) {
+  heard = words
+  const asked = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/voice')
+  await page.click('#mic')
+  await page.waitForSelector('#mic.rec')
+  await meanwhile()
+  await page.click('#mic')
+  const req = await asked
+  expect(req.postDataBuffer()?.length).toBeGreaterThan(0)
+  return Object.fromEntries(new URL(req.url()).searchParams)
 }
 
 afterAll(async () => {
@@ -283,7 +328,7 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await page.waitForSelector('.card', { state: 'detached' })
   })
 
-  it('says in the thread why a typed answer was not used, in the daemon’s words, when its card closed on the way', async () => {
+  it('says in the thread why a typed answer was not used, in the daemon’s words, when its card closed on the way, and keeps the words', async () => {
     const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
     api.emit('approval', api.card(req))
     await page.waitForSelector(`[data-approve="${req.id}"]`)
@@ -306,7 +351,113 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     release()
     await page.locator('.msg.sys', { hasText: 'that card was answered or ran out of time before this reached it' }).waitFor({ timeout: 10_000 })
     expect(sent.length).toBe(asked)
+    // Back in the box, to send again or change.
+    expect(await page.inputValue('#text')).toBe('yes')
+    await page.fill('#text', '')
     await page.unroute('**/api/send')
+  })
+
+  it('leaves the box as it is when words come back refused after new ones were typed, or once another bot is open', async () => {
+    const answers: (() => void)[] = []
+    const words = ['not this time', 'not that either']
+    await page.route('**/api/send', async (route) => {
+      await new Promise<void>((r) => answers.push(r))
+      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: words.shift() }) })
+    })
+    await page.fill('#text', 'first thoughts')
+    await page.click('#composer button.primary')
+    await expect.poll(() => answers.length).toBe(1)
+    await page.fill('#text', 'second thoughts')
+    answers[0]()
+    await page.locator('.msg.sys', { hasText: 'not this time' }).waitFor()
+    expect(await page.inputValue('#text')).toBe('second thoughts')
+
+    // Sent to chief, refused while scout is open: in scout's box they would
+    // go to scout, to the card scout's thread shows.
+    await page.fill('#text', 'yes')
+    await page.click('#composer button.primary')
+    await expect.poll(() => answers.length).toBe(2)
+    await page.locator('.bot', { hasText: 'scout' }).click()
+    answers[1]()
+    await page.locator('.bot[data-id="chief"] .last', { hasText: 'not that either' }).waitFor()
+    expect(await page.inputValue('#text')).toBe('')
+    await page.unroute('**/api/send')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+  })
+
+  // map() hands approvalCard each card's index as well, which it took as
+  // withBot from the second card on.
+  it('heads every card in a bot’s own thread the same way, the second and later ones too', async () => {
+    const cards = [await raise('desktop:chief', { to: 'anna@example.com' }), await raise('desktop:chief', { to: 'ben@example.com' })]
+    for (const { req } of cards) api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${cards[1].req.id}"]`)
+    expect(await page.locator('.card h4').allTextContents()).toEqual(['Wants to run mcp__email__email_send', 'Wants to run mcp__email__email_send'])
+    for (const { req } of cards) queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+    await page.waitForSelector('.card', { state: 'detached' })
+  })
+
+  it('names the card a spoken yes is for, the newest this bot’s thread shows, so one the panel has not drawn can’t take it', async () => {
+    holdState()
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    const unseen = await raise('desktop:chief', { to: 'everyone@example.com' })
+    const asked = sent.length
+    expect(await speak('yes')).toEqual({ bot: 'chief', card: req.id })
+    await expect(settled).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    expect(sent.slice(asked)).toEqual([{ bot: 'chief', text: 'yes', card: req.id }])
+    expect(queue.open().map((r) => r.id)).toEqual([unseen.req.id])
+    await page.locator('.msg.me', { hasText: '🎤 yes' }).waitFor()
+    queue.settle(unseen.req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+    await page.waitForSelector('.card', { state: 'detached' })
+  })
+
+  it('gives spoken words to the model when this bot’s thread shows no card, and leaves open the cards it has not drawn', async () => {
+    holdState()
+    const there = await raise('telegram:1', { to: 'anna@example.com' })
+    api.emit('approval', api.card(there.req))
+    await page.waitForSelector(`[data-approve="${there.req.id}"]`)
+    const unseen = await raise('desktop:chief', { to: 'everyone@example.com' })
+    const asked = sent.length
+    expect(await speak('yes')).toEqual({ bot: 'chief', literal: '1' })
+    await expect.poll(() => sent.slice(asked)).toEqual([{ bot: 'chief', text: 'yes', literal: true }])
+    expect(queue.open().map((r) => r.id)).toEqual([unseen.req.id, there.req.id])
+    for (const { req } of [there, unseen]) queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+    await page.waitForSelector('.card', { state: 'detached' })
+  })
+
+  // Stopped from scout's thread, chief's card is not the one in view.
+  it('gives spoken words to the model when another bot was opened before the recording stopped', async () => {
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    const asked = sent.length
+    expect(await speak('yes', () => page.locator('.bot', { hasText: 'scout' }).click())).toEqual({ bot: 'chief', literal: '1' })
+    await expect.poll(() => sent.slice(asked)).toEqual([{ bot: 'chief', text: 'yes', literal: true }])
+    expect(queue.open().map((r) => r.id)).toEqual([req.id])
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click(`[data-deny="${req.id}"]`)
+    await expect(settled).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  it('shows what was heard and then why it was not used, in the daemon’s words, when a spoken yes’s card closed on the way', async () => {
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    let release!: () => void
+    hearing = new Promise<void>((r) => (release = r))
+    const asked = sent.length
+    expect(await speak('yes')).toEqual({ bot: 'chief', card: req.id })
+    // Its time runs out while the words are made out.
+    queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
+    await settled
+    release()
+    const last = () => page.locator('#view .msg').evaluateAll((els) => els.slice(-2).map((m) => [m.className, m.textContent]))
+    await expect.poll(last).toEqual([
+      ['msg me', '🎤 yes'],
+      ['msg sys', 'that card was answered or ran out of time before this reached it, so this answer was not used'],
+    ])
+    expect(sent.length).toBe(asked)
   })
 
   // Approving a note replaces the whole file, so what the file held goes.

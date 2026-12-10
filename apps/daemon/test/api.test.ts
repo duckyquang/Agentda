@@ -1,4 +1,5 @@
-import { Agent, request } from 'node:http'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
+import { Agent, request, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -219,18 +220,26 @@ describe('control API', () => {
     }
   })
 
-  it('goes on quietly when an event comes after close() ended the streams but before they closed, rather than crash on the way out', async () => {
+  it('goes on quietly when an event comes after close() ended the streams but before they closed, rather than write after the end, which crashes the daemon on its way out', async () => {
     const s = await serve()
-    const res = await fetch(s.url('/api/events'), { headers: s.auth })
-    const reader = res.body!.getReader()
-    await reader.read()
-    const closed = s.api.close()
-    // A turn still streaming at shutdown does exactly this.
-    s.api.emit('activity', { kind: 'text', text: 'late' })
-    await closed
-    // A write after the end is reported a tick later, as an error nothing
-    // handles.
-    await new Promise((r) => setTimeout(r, 50))
+    // The daemon handles no error on a stream. Watched here, a write after
+    // the end fails this test, not the whole run a tick later.
+    const errors: string[] = []
+    const watch = (m: unknown) => void (m as { response: ServerResponse }).response.on('error', (e: NodeJS.ErrnoException) => errors.push(e.code ?? e.message))
+    subscribe('http.server.request.start', watch)
+    try {
+      const res = await fetch(s.url('/api/events'), { headers: s.auth })
+      const reader = res.body!.getReader()
+      await reader.read()
+      const closed = s.api.close()
+      // A turn still streaming at shutdown does exactly this.
+      s.api.emit('activity', { kind: 'text', text: 'late' })
+      await closed
+      await new Promise((r) => setTimeout(r, 50))
+      expect(errors).toEqual([])
+    } finally {
+      unsubscribe('http.server.request.start', watch)
+    }
   })
 })
 
@@ -340,7 +349,7 @@ describe('amendments and preview frames', () => {
   // The page and the browser server keep their connection for the next
   // request. Left half read, a body over the cap held it: the next request
   // waited out the 5 s keep-alive timeout and was then reset.
-  it('reads a frame or a recording over the cap to its end, so the next request on that connection is answered', async () => {
+  it('reads a frame or a recording over the cap to its end, so the next request on that connection is answered, and one for a bot that is not there too', async () => {
     const s = await serve()
     const port = Number(new URL(s.url('/')).port)
     const send = (agent: Agent, path: string, body?: string | Buffer) =>
@@ -353,12 +362,14 @@ describe('amendments and preview frames', () => {
         req.on('error', (err) => resolve(err.message))
         req.end(body)
       })
-    for (const [path, body] of [
-      ['/api/preview/chief', 'A'.repeat(4_200_000)],
-      ['/api/voice?bot=chief', Buffer.alloc(26_000_000)],
+    for (const [path, body, status] of [
+      ['/api/preview/chief', 'A'.repeat(4_200_000), 413],
+      ['/api/voice?bot=chief', Buffer.alloc(26_000_000), 413],
+      // Refused before a byte is read, which leaves the reading to Node.
+      ['/api/voice?bot=nobody', Buffer.alloc(26_000_000), 404],
     ] as const) {
       const agent = new Agent({ keepAlive: true, maxSockets: 1 })
-      expect(await send(agent, path, body), path).toBe(413)
+      expect(await send(agent, path, body), path).toBe(status)
       expect(await send(agent, '/api/state'), path).toBe(200)
       agent.destroy()
     }
@@ -680,6 +691,91 @@ describe('sending from the chat page', () => {
   })
 })
 
+// The panel's mic. A spoken yes is held to the rule a typed one is: it names
+// the card the panel shows in that thread, or says the words are for the
+// model when the panel shows none, so it never answers a card nobody read.
+describe('speaking from the panel', () => {
+  const speak = (s: Awaited<ReturnType<typeof serve>>, query: string) =>
+    fetch(s.url(`/api/voice?${query}`), { method: 'POST', headers: { authorization: `Bearer ${s.api.token}` }, body: 'a recording' })
+  // Two cards open in the bot's own thread, and the older of them.
+  const cards = async (s: Awaited<ReturnType<typeof serve>>) => {
+    const grants = { ...defaultPolicy(), grants: ['*'] }
+    const asked = [1, 2].map(() => s.queue.request({ bot: 'chief', chat: 'desktop:chief', tool: 'mcp__x__send', input: {} }, grants))
+    await new Promise((r) => setImmediate(r))
+    const done = async () => {
+      s.queue.denyAll()
+      await Promise.all(asked)
+      await s.api.close()
+    }
+    return { older: s.queue.open()[1], done }
+  }
+
+  it('turns away a spoken yes for a card that has closed since, says what was heard, and neither logs it nor hands it to the model', async () => {
+    const s = await serve({ voiceNote: async () => 'Yes.' })
+    const { older, done } = await cards(s)
+    s.queue.settle(older.id, { decision: 'deny', source: 'human-tap', by: 'desktop' })
+    const emit = vi.spyOn(s.api, 'emit')
+    const res = await speak(s, `bot=chief&card=${older.id}`)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({
+      error: 'that card was answered or ran out of time before this reached it, so this answer was not used',
+      text: 'Yes.',
+    })
+    expect(s.sent).toEqual([])
+    expect(emit).not.toHaveBeenCalled()
+    await done()
+  })
+
+  it('passes a spoken yes on with the open card it names, so it answers that card and not the newer one', async () => {
+    const s = await serve({ voiceNote: async () => 'yes' })
+    const { older, done } = await cards(s)
+    const emit = vi.spyOn(s.api, 'emit')
+    const res = await speak(s, `bot=chief&card=${older.id}`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ text: 'yes' })
+    expect(s.sent).toEqual([{ bot: 'chief', text: 'yes', card: older.id }])
+    expect(emit.mock.calls).toEqual([['message-in', { bot: 'chief', text: 'yes' }]])
+    await done()
+  })
+
+  it('hands what was heard to the model when the panel says it is for the model, though a card is open', async () => {
+    const s = await serve({ voiceNote: async () => 'yes' })
+    const { done } = await cards(s)
+    expect((await speak(s, 'bot=chief&literal=1')).status).toBe(200)
+    expect(s.sent).toEqual([{ bot: 'chief', text: 'yes', literal: true }])
+    await done()
+  })
+
+  it('refuses a bot that is not there before a word is transcribed', async () => {
+    const heard: string[] = []
+    const s = await serve({ voiceNote: async (bot) => (heard.push(bot), 'yes') })
+    const res = await speak(s, 'bot=nobody&literal=1')
+    expect(res.status).toBe(404)
+    expect(await res.json()).toEqual({ error: 'no bot called nobody' })
+    expect(heard).toEqual([])
+    expect(s.sent).toEqual([])
+    await s.api.close()
+  })
+
+  it('says in words why a recording was not used when nothing was heard in it, or it could not be heard, and sends nothing', async () => {
+    let transcribe = async () => ' \n'
+    const s = await serve({ voiceNote: () => transcribe() })
+    const emit = vi.spyOn(s.api, 'emit')
+    const blank = await speak(s, 'bot=chief&literal=1')
+    expect(blank.status).toBe(400)
+    expect(await blank.json()).toEqual({ error: 'nothing was heard in that recording' })
+    transcribe = async () => {
+      throw new Error('whisper-cli is not installed')
+    }
+    const failed = await speak(s, 'bot=chief&literal=1')
+    expect(failed.status).toBe(400)
+    expect(await failed.json()).toEqual({ error: 'whisper-cli is not installed' })
+    expect(s.sent).toEqual([])
+    expect(emit).not.toHaveBeenCalled()
+    await s.api.close()
+  })
+})
+
 describe('the chat routes', () => {
   const message = { id: 1, bot: 'chief', chat: 'desktop:chief', role: 'user' as const, text: 'hi', ts: 1, meta: { clientId: 'c-1' } }
 
@@ -703,7 +799,7 @@ describe('the chat routes', () => {
       chat: {
         read: () => ({ messages: [], busy }),
         clear: () => {
-          if (busy) throw new Error('chief is in the middle of a reply: start a new conversation when it has finished')
+          if (busy) throw new Error('a reply is still in progress: start a new conversation when it has finished')
           return 3
         },
       },
@@ -713,7 +809,7 @@ describe('the chat routes', () => {
     busy = true
     const refused = await del()
     expect(refused.status).toBe(409)
-    expect((await refused.json()).error).toMatch(/middle of a reply/)
+    expect((await refused.json()).error).toBe('a reply is still in progress: start a new conversation when it has finished')
     await s.api.close()
   })
 })

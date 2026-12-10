@@ -422,7 +422,7 @@ const api = new ControlApi({
     clear: (botId) => {
       // The reply under way would land in the new conversation, and its
       // session would be saved over the one cleared here.
-      if (turns.isBusy(botId)) throw new Error(`${botId} is in the middle of a reply: start a new conversation when it has finished`)
+      if (turns.isBusy(botId)) throw new Error('a reply is still in progress: start a new conversation when it has finished')
       const chat = `desktop:${botId}`
       for (const a of adapters.values()) sessions.clear(botId, chat, a.name)
       const cleared = chatLog.clear(botId, chat)
@@ -530,13 +530,8 @@ const api = new ControlApi({
     return personas.length
   },
   // The desktop mic goes through the same transcriber as a Telegram voice note
-  // (ADR 0004), then down the same path as typing it.
-  voiceNote: async (botId, audio) => {
-    const text = await transcribe(audio, voiceConfigFromEnv(env()))
-    api.emit('message-in', { bot: botId, text })
-    sendToBot(botId, text)
-    return text
-  },
+  // (ADR 0004). The route then sends what was heard the way typed words go.
+  voiceNote: (_, audio) => transcribe(audio, voiceConfigFromEnv(env())),
   send: sendToBot,
   webhook: async (botId, triggerId, { headers, body }) => {
     const p = personas.find((x) => x.id === botId)

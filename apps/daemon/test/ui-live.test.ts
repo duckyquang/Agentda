@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, openDb, type Persona, type PersonaPatch } from '@agentda/core'
-import { type Browser, chromium, devices, type Dialog, type Page } from 'playwright'
+import { type Browser, chromium, devices, type Dialog, type Page, type Route } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ControlApi } from '../src/api'
 
@@ -17,8 +17,9 @@ import { ControlApi } from '../src/api'
 //
 // SYNTHETIC: the bots, cards, messages and events are written here, and so is
 // what a recording says: the microphone is Chromium's fake one, playing
-// silence, and no transcriber listens. No daemon, model or vendor runs behind
-// the API.
+// silence, and no transcriber listens. A daemon out of reach is Playwright
+// failing the page's request as a refused connection. No daemon, model or
+// vendor runs behind the API.
 //
 // Opt-in via AGENTDA_LIVE=1: it launches Chromium.
 const live = process.env.AGENTDA_LIVE === '1'
@@ -260,6 +261,28 @@ async function drawn() {
 
 const approve = (id: string) => page.click(`[data-approve="${id}"]`)
 const deny = (id: string) => page.click(`[data-deny="${id}"]`)
+
+// What the panel says when the daemon can't be reached: the chat page's words.
+const OFFLINE = 'Agentda is not answering. Check that it is still running, then try again.'
+
+// Requests matching the pattern fail in the page as they do when nothing
+// listens on the daemon's port, until the test ends or back() is called.
+async function cut(pattern: string) {
+  const lost = (route: Route) => route.abort('connectionrefused')
+  await page.route(pattern, lost)
+  const back = () => page.unroute(pattern, lost)
+  onTestFinished(back)
+  return back
+}
+
+// Every alert and confirm the page shows until the test ends, each accepted.
+function dialogs() {
+  const said: string[] = []
+  const seen = (d: Dialog) => void (said.push(d.message()), d.accept())
+  page.on('dialog', seen)
+  onTestFinished(() => void page.off('dialog', seen))
+  return said
+}
 
 // Asks chief for something here, then sends the turn that answers it, its
 // events in the daemon's order (apps/daemon/src/index.ts, runTurn): 'start';
@@ -719,6 +742,94 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect((await shown()).slice(from)).toEqual(['🎤 yes', 'Approved — mcp__email__email_send.'])
   })
 
+  it('says in the thread that Agentda is not answering when a typed message can’t reach it, and puts the words back', async () => {
+    await cut('**/api/send')
+    const asked = sent.length
+    const shown = () => page.locator('#view .msg').allTextContents()
+    const from = (await shown()).length
+    await page.fill('#text', 'what is on today?')
+    await page.click('#composer button.primary')
+    await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual(['what is on today?', OFFLINE])
+    expect(await page.inputValue('#text')).toBe('what is on today?')
+    expect(sent.length).toBe(asked)
+    await page.fill('#text', '')
+  })
+
+  it('says in the thread that Agentda is not answering when a recording can’t reach it', async () => {
+    await cut('**/api/voice*')
+    const asked = sent.length
+    const shown = () => page.locator('#view .msg').allTextContents()
+    const from = (await shown()).length
+    expect(await speak('what is on today')).toEqual({ bot: 'chief', literal: '1' })
+    await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual([OFFLINE])
+    expect(sent.length).toBe(asked)
+  })
+
+  it('says Agentda is not answering when Approve can’t reach it, and leaves the card to answer again', async () => {
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    onTestFinished(() => void queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' }))
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    const back = await cut('**/api/approve')
+    const said = dialogs()
+    await approve(req.id)
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual([OFFLINE])
+    expect(queue.open().map((r) => r.id)).toContain(req.id)
+    expect(await page.locator(`[data-approve="${req.id}"]`).count()).toBe(1)
+    await back()
+    await approve(req.id)
+    await expect(settled).resolves.toMatchObject({ decision: 'allow', source: 'human-tap' })
+    await page.waitForSelector(`[data-approve="${req.id}"]`, { state: 'detached' })
+    await drawn()
+  })
+
+  it('says Agentda is not answering when the switch to Auto can’t reach it', async () => {
+    await cut('**/api/mode')
+    const said = dialogs()
+    await page.click('#mode-toggle')
+    await expect.poll(() => said.length, { timeout: 10_000 }).toBe(2)
+    expect(said[0]).toMatch(/^Put Chief in AUTO\?/)
+    expect(said[1]).toBe(OFFLINE)
+  })
+
+  // The panel reads both every 15 s and whenever the daemon says they changed.
+  it('keeps the roster, the rooms and the thread as they are, and says nothing, when a read of the state or the rooms can’t reach the daemon', async () => {
+    await cut('**/api/state')
+    await cut('**/api/rooms')
+    const said = dialogs()
+    await drawn()
+    const before = await page.locator('#view .msg').allTextContents()
+    const failed = (path: string) => page.waitForEvent('requestfailed', (r) => new URL(r.url()).pathname === path)
+    const reads = [failed('/api/state'), failed('/api/rooms')]
+    api.emit('bots', { changed: null })
+    api.emit('rooms', { changed: 'war-room' })
+    await Promise.all(reads)
+    await drawn()
+    expect(await page.locator('.bot').count()).toBe(2)
+    expect(await page.locator('.room').count()).toBe(1)
+    expect(await page.locator('#view .msg').allTextContents()).toEqual(before)
+    expect(said).toEqual([])
+  })
+
+  it('says in the view that Agentda is not answering when the audit log can’t be read', async () => {
+    await cut('**/api/audit*')
+    onTestFinished(() => page.click('[data-view="chat"]'))
+    await page.click('[data-view="audit"]')
+    await page.locator('#view .empty', { hasText: OFFLINE }).waitFor({ timeout: 10_000 })
+  })
+
+  // Drawn without the packs, the editor would list none, and Save would take
+  // every one off the bot.
+  it('says in the view that Agentda is not answering when the settings can’t be read, rather than show them without the packs', async () => {
+    const back = await cut('**/api/packs')
+    onTestFinished(() => page.click('[data-view="chat"]'))
+    await page.click('[data-view="settings"]')
+    await page.locator('#view .empty', { hasText: OFFLINE }).waitFor({ timeout: 10_000 })
+    await back()
+    await page.click('[data-view="settings"]')
+    await page.waitForSelector('[data-pack="files"]')
+  })
+
   // Approving a note replaces the whole file, so what the file held goes.
   it('shows on a memory card what the note would be written over, as text, here and on a panel opened later', async () => {
     mkdirSync(join(dir, 'chief', 'memory'), { recursive: true })
@@ -850,6 +961,21 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     api.emit('rooms', { changed: 'war-room', running: true })
     await expect.poll(() => page.locator('#room-stop').count(), { timeout: 10_000 }).toBe(1)
     await page.locator('.bot', { hasText: 'Chief' }).click()
+  })
+
+  it('says Agentda is not answering when a post to a room can’t reach it, and puts the words back', async () => {
+    onTestFinished(() => page.locator('.bot', { hasText: 'Chief' }).click())
+    await page.locator('.room', { hasText: 'War room' }).click()
+    await page.waitForSelector('#room-tab')
+    await cut('**/api/rooms/war-room/post')
+    const said = dialogs()
+    const posted = roomPosts.length
+    await page.fill('#text', 'and the budget?')
+    await page.click('#composer button.primary')
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual([OFFLINE])
+    expect(await page.inputValue('#text')).toBe('and the budget?')
+    expect(roomPosts.length).toBe(posted)
+    await page.fill('#text', '')
   })
 
   it('shows the audit log, and its filters actually filter', async () => {

@@ -173,9 +173,14 @@ function answered(r) {
   location.replace('/')
   return new Promise(() => {})
 }
+// A request the daemon never got, or whose answer never came whole, comes back
+// as a refusal in the chat page's words, so whatever asked says so where it
+// says any refusal. Every caller looks for error before it uses an answer.
+const OFFLINE = 'Agentda is not answering. Check that it is still running, then try again.'
 const api = (path, opts = {}) =>
   fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...(opts.headers || {}) } })
     .then(answered)
+    .catch(() => ({ error: OFFLINE }))
 
 let state = { bots: [], pending: [], paused: false }
 let rooms = []             // from /api/rooms
@@ -268,6 +273,8 @@ async function decide(id, decision) {
   // card came from rather than whichever bot happens to be selected.
   const owner = (state.pending.find((p) => p.id === id) || {}).bot || current
   const r = await api('/api/approve', { method: 'POST', body: JSON.stringify({ id, decision }) })
+  // Not reached, the card is still open, and stays to be answered again.
+  if (r.error) return alert(r.error)
   state.pending = state.pending.filter((p) => p.id !== id)
   // A request that already timed out or was withdrawn cannot be approved after
   // the fact; saying otherwise would tell the user the opposite of what happened.
@@ -282,6 +289,7 @@ async function decide(id, decision) {
 async function amend(id, instruction) {
   const owner = (state.pending.find((p) => p.id === id) || {}).bot || current
   const r = await api('/api/approve', { method: 'POST', body: JSON.stringify({ id, decision: 'amend', instruction }) })
+  if (r.error) return alert(r.error)
   state.pending = state.pending.filter((p) => p.id !== id)
   push(owner, 'sys', r.settled ? `sent back: ${instruction}` : 'too late — that request had already expired or been withdrawn (denied)')
   render()
@@ -346,7 +354,8 @@ let auditFilter = { decision: '', tool: '', scope: 'bot' }
 async function renderAudit() {
   const params = new URLSearchParams({ limit: '300' })
   if (auditFilter.scope === 'bot' && current) params.set('bot', current)
-  const { rows } = await api(`/api/audit?${params}`)
+  const { rows, error } = await api(`/api/audit?${params}`)
+  if (error) return void (el('view').innerHTML = `<div class="empty">${esc(error)}</div>`)
   const shown = rows.filter((r) =>
     (!auditFilter.decision || r.decision === auditFilter.decision) &&
     (!auditFilter.tool || r.tool.toLowerCase().includes(auditFilter.tool.toLowerCase())))
@@ -379,7 +388,9 @@ async function renderAudit() {
 
 async function renderRoutines() {
   if (reviewing) return renderReview()
-  const { rows } = await api(`/api/routines${current ? `?bot=${encodeURIComponent(current)}` : ''}`)
+  const { rows, error } = await api(`/api/routines${current ? `?bot=${encodeURIComponent(current)}` : ''}`)
+  // The bot's own routines come from its settings, which may not have been read either.
+  if (error || detail?.error) return void (el('view').innerHTML = `<div class="empty">${esc(error || detail.error)}</div>`)
   const defined = (detail && detail.routines) || []
   el('view').innerHTML =
     (defined.length
@@ -425,11 +436,13 @@ function renderReview() {
   </div>`
   el('r-back').onclick = () => { reviewing = null; render() }
   const setReviewed = async (value) => {
-    await api(`/api/routines/${encodeURIComponent(current)}/${encodeURIComponent(reviewing.routine)}`, {
+    const done = await api(`/api/routines/${encodeURIComponent(current)}/${encodeURIComponent(reviewing.routine)}`, {
       method: 'POST',
       body: JSON.stringify({ reviewed: value }),
     })
+    if (done.error) return alert(done.error)
     const r = await api(`/api/routines/${encodeURIComponent(current)}/${encodeURIComponent(reviewing.routine)}`)
+    if (r.error) return alert(r.error)
     reviewing = { ...reviewing, source: r.source }
     render()
   }
@@ -480,7 +493,8 @@ function renderRecord() {
     render()
   }
   if (el('rec-discard')) el('rec-discard').onclick = async () => {
-    await api(`/api/record/${encodeURIComponent(current)}`, { method: 'DELETE' })
+    const r = await api(`/api/record/${encodeURIComponent(current)}`, { method: 'DELETE' })
+    if (r.error) return alert(r.error)
     recording = null
     render()
   }
@@ -507,7 +521,8 @@ function renderScreen() {
 }
 
 async function browserControl(control) {
-  await api(`/api/preview/${encodeURIComponent(current)}/control`, { method: 'POST', body: JSON.stringify({ control }) })
+  const r = await api(`/api/preview/${encodeURIComponent(current)}/control`, { method: 'POST', body: JSON.stringify({ control }) })
+  if (r.error) return alert(r.error)
   if (control === 'take-over') handedOver.add(current)
   else handedOver.delete(current)
   renderScreen()
@@ -518,15 +533,21 @@ async function browserControl(control) {
 const PROVIDERS = ['claude', 'codex', 'anthropic-api', 'openai-api', 'xai-api', 'gemini-api', 'ollama']
 let packs = []
 
+// A read that fails leaves its error in detail, for the view to show.
 async function loadDetail() {
   detail = current ? await api(`/api/bots/${encodeURIComponent(current)}`) : null
-  if (!packs.length) packs = (await api('/api/packs')).packs || []
+  if (packs.length) return
+  const r = await api('/api/packs')
+  // Shown without the packs, the editor would list none, and Save would take
+  // every one off the bot.
+  if (r.error && detail) detail = r
+  packs = r.packs || []
 }
 
 function renderSettings() {
   if (editingNew) return renderNewBot()
-  if (!detail) {
-    el('view').innerHTML = '<div class="empty">Pick a bot.</div>'
+  if (!detail || detail.error) {
+    el('view').innerHTML = `<div class="empty">${esc(detail?.error || 'Pick a bot.')}</div>`
     return
   }
   const d = detail
@@ -645,7 +666,8 @@ function renderSettings() {
     await refresh(); await loadDetail(); render()
   }
   if (el('e-untoken')) el('e-untoken').onclick = async () => {
-    await api(`/api/bots/${encodeURIComponent(current)}/token`, { method: 'DELETE' })
+    const r = await api(`/api/bots/${encodeURIComponent(current)}/token`, { method: 'DELETE' })
+    if (r.error) return alert(r.error)
     await refresh(); await loadDetail(); render()
   }
 }
@@ -690,14 +712,15 @@ function renderRooms() {
         <div class="last">${esc(r.members.map((m) => `${m.bot} (${m.role})`).join(', '))}</div>
       </div></div>`).join('') || '<div class="empty">No rooms. Copy examples/rooms to ~/.agentda/rooms.</div>'
   for (const node of document.querySelectorAll('[data-room]')) {
-    node.onclick = async () => { currentRoom = node.dataset.room; current = null; roomTab = 'chat'; await loadRoom(); render() }
+    node.onclick = async () => {
+      const id = node.dataset.room
+      const r = await api(`/api/rooms/${encodeURIComponent(id)}/messages?limit=200`)
+      // A room opens on its transcript, so one that can't be read stays closed.
+      if (r.error) return alert(r.error)
+      roomThreads.set(id, r.messages || [])
+      currentRoom = id; current = null; roomTab = 'chat'; render()
+    }
   }
-}
-
-async function loadRoom() {
-  if (!currentRoom) return
-  const r = await api(`/api/rooms/${encodeURIComponent(currentRoom)}/messages?limit=200`)
-  roomThreads.set(currentRoom, r.messages || [])
 }
 
 function renderRoom() {
@@ -720,12 +743,21 @@ function renderRoom() {
   el('view').scrollTop = el('view').scrollHeight
   el('room-tab').onclick = async (e) => {
     e.preventDefault()
+    if (roomTab === 'chat') {
+      const res = await api(`/api/rooms/${encodeURIComponent(currentRoom)}/board`)
+      if (res.error) return alert(res.error)
+      roomBoard = res.board || ''
+    }
     roomTab = roomTab === 'chat' ? 'board' : 'chat'
-    if (roomTab === 'board') roomBoard = (await api(`/api/rooms/${encodeURIComponent(currentRoom)}/board`)).board || ''
     render()
   }
   const stop = el('room-stop')
-  if (stop) stop.onclick = async (e) => { e.preventDefault(); await api(`/api/rooms/${encodeURIComponent(currentRoom)}/stop`, { method: 'POST', body: '{}' }); await refreshRooms() }
+  if (stop) stop.onclick = async (e) => {
+    e.preventDefault()
+    const res = await api(`/api/rooms/${encodeURIComponent(currentRoom)}/stop`, { method: 'POST', body: '{}' })
+    if (res.error) return alert(res.error)
+    await refreshRooms()
+  }
   const fresh = el('room-new')
   if (fresh) fresh.onclick = async (e) => {
     e.preventDefault()
@@ -742,7 +774,9 @@ function renderRoom() {
 }
 
 async function refreshRooms() {
-  const r = await api('/api/rooms').catch(() => ({}))
+  const r = await api('/api/rooms')
+  // As with the state: out of reach, the rooms shown stay.
+  if (r.error) return
   rooms = r.rooms || []
   for (const x of rooms) if (x.running) freshRooms.delete(x.id)
   render()
@@ -783,7 +817,11 @@ function render() {
 }
 
 async function refresh() {
-  state = await api('/api/state')
+  const r = await api('/api/state')
+  // Out of reach, the panel keeps what it shows: what the person sends says
+  // so, and the next read catches up.
+  if (r.error) return
+  state = r
   el('pause').textContent = state.paused ? 'Resume' : 'Pause'
   render()
 }
@@ -802,7 +840,8 @@ el('new-bot').onclick = () => { editingNew = true; view = 'settings'; render() }
 // The bot files are the truth and people edit them by hand; this is the app's
 // version of /reload.
 el('reload').onclick = async () => {
-  await api('/api/reload', { method: 'POST', body: '{}' })
+  const r = await api('/api/reload', { method: 'POST', body: '{}' })
+  if (r.error) return alert(r.error)
   if (view === 'settings' || view === 'routines') await loadDetail()
   await refresh()
 }
@@ -814,12 +853,14 @@ el('mode-toggle').onclick = async () => {
   if (next === 'auto' && !confirm(
     `Put ${b.name} in AUTO?\n\nIt will run gated actions without asking — except the always-ask list, which keeps asking. Once a conversation has read outside content, such as an email or a web page, its writes there ask too, until a new conversation starts. Everything is still audited, budgets still apply, and Pause drops it straight back to Ask.`,
   )) return
-  await api('/api/mode', { method: 'POST', body: JSON.stringify({ bot: b.id, mode: next }) })
+  const r = await api('/api/mode', { method: 'POST', body: JSON.stringify({ bot: b.id, mode: next }) })
+  if (r.error) return alert(r.error)
   await refresh()
 }
 
 el('pause').onclick = async () => {
   const r = await api('/api/pause', { method: 'POST', body: JSON.stringify({ on: !state.paused }) })
+  if (r.error) return alert(r.error)
   state.paused = r.paused
   el('pause').textContent = state.paused ? 'Resume' : 'Pause'
   render()
@@ -835,9 +876,15 @@ el('composer').onsubmit = async (e) => {
   e.preventDefault()
   const text = el('text').value.trim()
   if (text && currentRoom) {
+    const room = currentRoom
     el('text').value = ''
     // The room's own transcript echoes the post back on the event stream.
-    await api(`/api/rooms/${encodeURIComponent(currentRoom)}/post`, { method: 'POST', body: JSON.stringify({ text }) })
+    const r = await api(`/api/rooms/${encodeURIComponent(room)}/post`, { method: 'POST', body: JSON.stringify({ text }) })
+    if (r.error) {
+      // Back in the box, as a bot's refused words are, and then why.
+      if (currentRoom === room && !el('text').value) el('text').value = text
+      alert(r.error)
+    }
     return
   }
   if (!text || !current) return
@@ -883,11 +930,11 @@ el('mic').onclick = async () => {
     // thread is still the one open. The body is the recording, so the card
     // goes in the address.
     const card = current === to ? shownCard(to) : undefined
-    const r = await fetch(`/api/voice?${new URLSearchParams({ bot: to, ...(card ? { card } : { literal: '1' }) })}`, {
+    const r = await api(`/api/voice?${new URLSearchParams({ bot: to, ...(card ? { card } : { literal: '1' }) })}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
+      headers: { 'content-type': 'application/octet-stream' },
       body: new Blob(chunks),
-    }).then(answered)
+    })
     // Taken, what was heard is in the thread already, where message-in put
     // it. Not taken, it is shown here, and then why: a 409 has both.
     if (r.error) {

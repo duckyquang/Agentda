@@ -82,6 +82,13 @@ Any member can write a line starting `NOTE:` to pin a fact to `board.md`. The bo
 shown to every member on every turn, so decisions survive even when the transcript is
 trimmed. Read it with `/room board war-room` or the Board link in the control panel.
 
+A note pinned once outside content has reached the discussion (a member read mail or a
+web page, or spoke after one that did, or was already marked when it spoke) starts with
+`(outside content)`. While a note marked that way is on the board, every member turn in
+the room starts as if it had read it, so its writes ask in Auto too, in every later
+discussion and from every chat. Read the note, and if it is fine, delete the mark from
+`board.md` by hand: that is how you say you have checked it.
+
 ## Safety is not relaxed in a room
 
 Every room turn is an ordinary bot turn through the same runner, gate, budgets and audit
@@ -90,6 +97,14 @@ the room's chat, and a denial is reported in the transcript rather than routed a
 (`apps/daemon/test/rooms.test.ts`). The transcript of other bots reaches each member fenced
 as data, not as instructions. Hard caps on turns and rounds end a discussion with a visible
 notice, and `/room stop` ends it after the current turn.
+
+Fencing is not the whole answer, because the members speaking after a reader still act on
+what it said. So every turn of a discussion is one task: once any member's turn has read
+outside content, the writes of every member who speaks after it ask, even in Auto, with
+the reason on the card. A member whose turn was marked, this way or by the board, stays
+marked in the room's chat too, until it starts over: `/new` in a bridge chat, or the "new
+conversation" link on the room in the control panel, which is there while the room is not
+discussing.
 
 ## Using a room
 
@@ -111,13 +126,16 @@ to that bot alone.
 
 In the control panel (`/advanced` on the address the daemon prints), rooms are listed under
 the bots. Opening one shows the transcript with
-who said what in which role, a composer that posts to the room, the board, and a stop link
-while it is running. Approval cards from members show up inline.
+who said what in which role, a composer that posts to the room, the board, a stop link
+while it is running, and a "new conversation" link while it is not. Approval cards from
+members show up inline.
 
 REST API (control token required): `GET /api/rooms`, `POST /api/rooms` (create),
 `GET /api/rooms/<id>/messages`, `GET /api/rooms/<id>/board`, `POST /api/rooms/<id>/post`,
-`POST /api/rooms/<id>/stop`. The event stream sends `room` (each new message) and `rooms`
-(a room started, finished or changed).
+`POST /api/rooms/<id>/stop`, `POST /api/rooms/<id>/new` (start the panel's conversation
+with the room over: its members forget that chat, and what was read in it stops making
+their writes ask; refused with a 400 while the room is talking). The event stream sends
+`room` (each new message) and `rooms` (a room started, finished or changed).
 
 ## Evidence
 

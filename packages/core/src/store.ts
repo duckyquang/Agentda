@@ -19,6 +19,16 @@ export class SessionStore {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (bot, chat, provider)
     )`)
+    // Conversations outside content has reached, whose writes ask in Auto
+    // until they start over. Per bot and chat, not per provider: an API
+    // provider is sent the thread whoever wrote it, and a failover resumes
+    // the other provider's session in the same chat.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS tainted_chats (
+      bot TEXT NOT NULL,
+      chat TEXT NOT NULL,
+      since TEXT NOT NULL,
+      PRIMARY KEY (bot, chat)
+    )`)
   }
 
   get(bot: string, chat: string, provider: string): string | undefined {
@@ -39,8 +49,27 @@ export class SessionStore {
       .run(bot, chat, provider, sessionId)
   }
 
+  // Drops one stale session and keeps the mark: the thread, and the other
+  // provider's session, still hold what was read.
   clear(bot: string, chat: string, provider: string): void {
     this.db.prepare('DELETE FROM sessions WHERE bot = ? AND chat = ? AND provider = ?').run(bot, chat, provider)
+  }
+
+  tainted(bot: string, chat: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM tainted_chats WHERE bot = ? AND chat = ?').get(bot, chat)
+  }
+
+  taint(bot: string, chat: string): void {
+    this.db.prepare(`INSERT OR IGNORE INTO tainted_chats (bot, chat, since) VALUES (?, ?, datetime('now'))`).run(bot, chat)
+  }
+
+  // A new conversation: every bot that spoke in the chat starts over, one
+  // handed work there too, and nothing read in the old one makes writes ask.
+  forget(chat: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM sessions WHERE chat = ?').run(chat)
+      this.db.prepare('DELETE FROM tainted_chats WHERE chat = ?').run(chat)
+    })()
   }
 
   close(): void {

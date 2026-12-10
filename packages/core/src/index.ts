@@ -125,6 +125,7 @@ export {
   type DiscussionResult,
   loadRoom,
   loadRooms,
+  OUTSIDE_MARK,
   parseDirectives,
   type Phase,
   type Protocol,

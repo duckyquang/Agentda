@@ -83,6 +83,9 @@ export interface ApiDeps {
     post: (id: string, text: string) => string // returns the discussion id
     stop: (id: string) => boolean
     create: (spec: RoomSpec) => Room
+    // Starts the panel's conversation with the room over. Throws, with words
+    // for the person, while the room is still talking.
+    reset: (id: string) => void
   }
   // Event triggers: fires a bot's webhook trigger. Returns an HTTP status and
   // message; the route itself authenticates with the trigger's secret, not the
@@ -469,7 +472,7 @@ export class ControlApi {
         return void json(200, { text })
       }
 
-      const roomRoute = /^\/api\/rooms\/([\w-]+)\/(messages|board|post|stop)$/.exec(url.pathname)
+      const roomRoute = /^\/api\/rooms\/([\w-]+)\/(messages|board|post|stop|new)$/.exec(url.pathname)
       if (this.deps.rooms && (url.pathname === '/api/rooms' || roomRoute)) {
         const rooms = this.deps.rooms
         try {
@@ -487,6 +490,10 @@ export class ControlApi {
             return void json(200, { discussion: rooms.post(roomRoute[1], text) })
           }
           if (roomRoute && req.method === 'POST' && roomRoute[2] === 'stop') return void json(200, { stopped: rooms.stop(roomRoute[1]) })
+          if (roomRoute && req.method === 'POST' && roomRoute[2] === 'new') {
+            rooms.reset(roomRoute[1])
+            return void json(200, { ok: true })
+          }
         } catch (err) {
           return void json((err as { status?: number }).status === 413 ? 413 : 400, { error: (err as Error).message })
         }

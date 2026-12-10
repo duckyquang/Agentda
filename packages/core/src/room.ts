@@ -224,10 +224,16 @@ export function readBoard(room: Room): string {
   return existsSync(p) ? readFileSync(p, 'utf8') : ''
 }
 
-export function appendBoard(room: Room, by: string, notes: string[]): void {
+// Put in front of a note pinned once outside content had reached the
+// discussion. The board is shown to every member of every later discussion,
+// so while a marked note is on it their writes ask in Auto too. Taking the
+// mark off the line is how a person says they have checked the note.
+export const OUTSIDE_MARK = '(outside content)'
+
+export function appendBoard(room: Room, by: string, notes: string[], outside = false): void {
   if (!notes.length) return
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
-  appendFileSync(boardPath(room), notes.map((n) => `- ${n} — ${by}, ${stamp}\n`).join(''))
+  appendFileSync(boardPath(room), notes.map((n) => `- ${outside ? `${OUTSIDE_MARK} ` : ''}${n} — ${by}, ${stamp}\n`).join(''))
 }
 
 // What a member's message asks the room to do. Parsed from the message itself
@@ -392,6 +398,9 @@ export interface RoomHooks {
   speak: (member: RoomMember, prompt: string, phase: Phase) => Promise<string>
   // Called for every message added to the transcript, bots and system alike.
   post?: (m: RoomMessage) => void | Promise<void>
+  // Whether outside content has reached this discussion by the end of the
+  // turn that just spoke, so the notes it pins are marked.
+  tainted?: () => boolean
 }
 
 export type StopReason = 'done' | 'answered' | 'quiet' | 'rounds' | 'turn-cap' | 'stopped'
@@ -461,7 +470,7 @@ export class RoomOrchestrator {
     )
     const said = (await this.hooks.speak(member, prompt, phase).catch(() => '')) || ''
     const d = parseDirectives(said)
-    appendBoard(this.room, member.bot, d.notes)
+    appendBoard(this.room, member.bot, d.notes, this.hooks.tainted?.() ?? false)
     await this.add(member.bot, member.role, said.trim() || '(no reply)')
     return d
   }

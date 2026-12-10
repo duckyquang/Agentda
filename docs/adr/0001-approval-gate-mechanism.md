@@ -103,3 +103,17 @@ deny / allow / timeout-to-deny end to end against the real binary.
   shared by every failover attempt, and a replayed routine's pages mark nothing. Every
   card's audit row now records why the card was raised and how it ended, as
   `<gate reason>; <how it ended>`.
+- **2026-12-10: and by what reached the turns before it.** A run that ends marked
+  (succeeded or not) marks its conversation, per bot and chat, in `tainted_chats` in
+  `agentda.db`, and its task, in memory. A later run starts marked when its
+  conversation is, when its task is (a handoff, a coordinator's last turn, a room
+  discussion), or when its room's board holds a note pinned as `(outside content)`. The
+  reason on the card names which, and how to clear it: a new conversation (Start new
+  chat, `/new`, or the room's "new conversation" link) or taking the mark off the note.
+  With the per-run mark alone, the next turn wrote unasked, though a CLI resumes the
+  session that holds what was read word for word. Run before this change with the real
+  runner, store and queue and a stand-in provider (`packages/core/test/runner.test.ts`),
+  and through the daemon with a stand-in Ollama model
+  (`apps/daemon/test/thread-live.test.ts`): a turn that read nothing ran a write in Auto
+  with no card, after an earlier turn in its chat had read mail, or a webhook turn had
+  run there. A replayed routine neither takes a mark nor leaves one.

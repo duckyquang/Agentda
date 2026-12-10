@@ -2766,7 +2766,7 @@ $('confirm-go').addEventListener('click', async () => {
 $('new-chat').addEventListener('click', () =>
   confirmThen({
     title: 'Start a new chat?',
-    text: `This clears the conversation here, and ${botName()} forgets it too. Notes it saved to its memory stay.`,
+    text: `This clears the conversation here, and ${botName()} forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay.`,
     action: 'Start new chat',
     run: async () => {
       await call('DELETE', `/api/chat/${encodeURIComponent(bot)}`)

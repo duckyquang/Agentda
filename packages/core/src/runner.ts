@@ -22,9 +22,10 @@ export interface TurnResult {
   provider?: string
   skipped?: string // set when a guardrail refused the turn
   error?: { kind: string; message: string; hint?: string }
-  // Set when outside content reached the run and the run wrote memory (FR-26).
-  // Memory is how a prompt injection survives past the session that carried it,
-  // so those writes are surfaced to the human instead of happening quietly.
+  // Set when the run wrote memory after outside content had reached it, in
+  // this run or one it carries on from (FR-26). Memory is how a prompt
+  // injection survives past the session that carried it, so those writes are
+  // surfaced to the human instead of happening quietly.
   memoryNotice?: string
   // Things the human should see about the run itself, e.g. a provider switch.
   notices?: string[]
@@ -41,6 +42,13 @@ interface RunOptions {
   // The input itself came from outside (a webhook body, a watched file): the
   // run is tainted from the first token, whatever tools it calls.
   untrustedInput?: boolean
+  // Outside content the caller knows this turn starts with, as the reason its
+  // writes ask: a room passes OUTSIDE.board while its board holds a marked note.
+  outside?: string
+  // Which request this turn works on. A handoff, a coordinator's last turn and
+  // every turn of a room discussion share one with the turns before them, and
+  // each is handed what those turns said.
+  task?: string
   // What was said in this chat before, for a provider that keeps no session
   // of its own. The CLI adapters resume theirs and ignore it.
   history?: { role: 'user' | 'assistant'; content: string }[]
@@ -48,7 +56,8 @@ interface RunOptions {
 
 // Tools whose output is attacker-controllable: anything the bot reads from the
 // outside world. A run the gate lets one of these through for is "tainted" for
-// FR-26, and from then on its writes ask in Auto too.
+// FR-26: from then on its writes ask in Auto too, and so do those of the turns
+// after it in that conversation and on that task.
 const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|feed/i
 
 // Runs one bot turn: budget check, context assembly, provider call through the
@@ -57,6 +66,9 @@ const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|fe
 export class TurnRunner {
   // The run folder of every attempt under way, with the adapter running it.
   private live = new Map<string, ProviderAdapter>()
+  // Tasks a tainted turn worked on, newest last. A task is over within
+  // minutes, so the oldest go once there are more than 500.
+  private tasks = new Set<string>()
 
   constructor(
     private deps: {
@@ -104,7 +116,7 @@ export class TurnRunner {
     // What has reached this run from outside, kept across every provider it
     // tries: the next one answers the same input, on memory the last one may
     // have written, and the person sees one run.
-    const taint: Taint = opts.untrustedInput ? { cause: OUTSIDE.input } : {}
+    const taint: Taint = { cause: this.causeAtStart(persona, chat, opts) }
     if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts, taint)
     let provider = persona.provider
     const notices: string[] = []
@@ -128,6 +140,24 @@ export class TurnRunner {
     }
   }
 
+  // Outside content this turn starts with, if any, as the reason its writes
+  // will ask. What an earlier turn read is still in front of this one: word
+  // for word in a session a CLI resumes, in the thread an API provider is
+  // sent, in the note or transcript a task hands on. Only the first cause that
+  // applies is named, and the card says how to clear that one.
+  private causeAtStart(persona: Persona, chat: string, opts: RunOptions): string | undefined {
+    if (opts.untrustedInput) return OUTSIDE.input
+    if (opts.outside) return opts.outside
+    if (this.deps.sessions.tainted(persona.id, chat)) return OUTSIDE.chat
+    if (opts.task && this.tasks.has(opts.task)) return OUTSIDE.task
+  }
+
+  // Whether a tainted turn has worked on this task. A room asks it of each
+  // member turn, to mark the notes that turn pins.
+  taskTainted(task: string): boolean {
+    return this.tasks.has(task)
+  }
+
   private async runOn(providerName: string, persona: Persona, chat: string, input: string, opts: RunOptions, taint: Taint): Promise<TurnResult> {
     const guard = { ...this.deps.guardrails, ...personalGuardrails(persona) }
     // Interactive turns bypass quiet hours: the human is right there asking.
@@ -145,11 +175,14 @@ export class TurnRunner {
     const run = randomUUID()
     // A replayed routine has no model in it: its steps are the ones the owner
     // recorded and read, so a page it opens cannot choose what it does next,
-    // and taints nothing. A step a page could change, an element found another
-    // way, asks already.
+    // and taints nothing. Nor does what the conversation read before steer
+    // it, so it starts clean. A step a page could change, an element found
+    // another way, asks already.
+    const scripted = !!adapter.capabilities.scripted
+    const own: Taint = scripted ? {} : taint
     const extra = new Set(this.deps.untrustedTools ?? [])
-    const untrusted = adapter.capabilities.scripted ? () => false : (t: string) => UNTRUSTED_READ.test(t) || extra.has(t)
-    this.deps.queue.startRun(run, taint, untrusted)
+    const untrusted = scripted ? () => false : (t: string) => UNTRUSTED_READ.test(t) || extra.has(t)
+    this.deps.queue.startRun(run, own, untrusted)
     try {
       // The gate's settings are written per turn so the hook URL names the bot
       // whose turn this is. A session id cannot identify the bot on its first
@@ -237,7 +270,7 @@ export class TurnRunner {
         sessionId,
         provider: providerName,
         memoryNotice:
-          taint.cause && memoryWrites.length
+          own.cause && memoryWrites.length
             ? `⚠︎ ${persona.id} updated its memory in a run that outside content had reached. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
             : undefined,
       }
@@ -248,13 +281,26 @@ export class TurnRunner {
       // is still working runs the gate hook.
       this.live.delete(runDir)
       rmSync(runDir, { recursive: true, force: true })
+      // What reached this run stays in front of the turns after it, so they
+      // start where it ended. A run that failed counts too: a CLI that read
+      // and then failed has already put the read in the session it resumed.
+      if (own.cause) {
+        this.deps.sessions.taint(persona.id, chat)
+        if (opts.task) this.remember(opts.task)
+      }
       // However the turn ended (its CLI exited or was killed, or it threw), a
       // card still open from it asks about a call that will never run. A CLI
       // adapter ends only once its child has exited, so this is the moment.
       // Last, so a database error while settling cannot leave the folder,
-      // credentials and all, behind.
+      // credentials and all, behind, or the conversation unmarked.
       this.deps.queue.endRun(run)
     }
+  }
+
+  private remember(task: string): void {
+    this.tasks.delete(task)
+    this.tasks.add(task)
+    if (this.tasks.size > 500) this.tasks.delete(this.tasks.values().next().value!)
   }
 
   // For a daemon on its way out. A turn it does not wait for never reaches

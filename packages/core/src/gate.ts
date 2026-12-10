@@ -62,11 +62,15 @@ const DISCOVERY_TOOLS = ['ToolSearch']
 
 // Why a call asks in Auto once outside content has reached its run, by how it
 // got there. The card and the audit row both carry it: an Auto bot that
-// suddenly asks needs a reason the owner can read. Each one says "outside
+// suddenly asks needs a reason the owner can read, and the two that outlast a
+// task (chat, board) say how to get Auto back. Each one says "outside
 // content", which is what the chat page looks for.
 export const OUTSIDE = {
   read: 'this run read outside content, so its writes ask in Auto too',
   input: 'this run started from outside content, such as a webhook or a watched file, so its writes ask in Auto too',
+  chat: 'an earlier turn in this conversation read outside content, so writes ask in Auto too until a new conversation starts',
+  task: 'this work came from a turn that read outside content, so its writes ask in Auto too',
+  board: "the room's board holds a note marked (outside content), so writes ask in Auto too until a person removes the mark",
 }
 
 // forceAsk drops this one call back to Ask whatever the bot's stored mode says.

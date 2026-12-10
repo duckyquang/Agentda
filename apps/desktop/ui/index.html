@@ -182,6 +182,7 @@ let rooms = []             // from /api/rooms
 let currentRoom = null     // a room id when a room, not a bot, is open
 let roomTab = 'chat'       // 'chat' | 'board'
 const roomThreads = new Map() // roomId -> RoomMessage[]
+const freshRooms = new Set()  // rooms started over here that have not discussed since
 let roomBoard = ''
 let current = null
 let view = 'chat'
@@ -703,7 +704,7 @@ function renderRoom() {
   const r = rooms.find((x) => x.id === currentRoom)
   if (!r) { el('view').innerHTML = '<div class="empty">That room is gone.</div>'; return }
   const bar = `<div class="msg sys">${esc(r.protocol)} · lead ${esc(r.lead)} · ${r.running ? `discussing (${r.turns} turns)` : 'idle'}
-    · <a href="#" id="room-tab">${roomTab === 'chat' ? 'board' : 'transcript'}</a>${r.running ? ' · <a href="#" id="room-stop">stop</a>' : ''}</div>`
+    · <a href="#" id="room-tab">${roomTab === 'chat' ? 'board' : 'transcript'}</a>${r.running ? ' · <a href="#" id="room-stop">stop</a>' : freshRooms.has(r.id) ? ' · new conversation started' : ' · <a href="#" id="room-new">new conversation</a>'}</div>`
   if (roomTab === 'board') {
     el('view').innerHTML = bar + `<div class="board">${esc(roomBoard || 'The board is empty. Members add lines to it with NOTE:.')}</div>`
   } else {
@@ -725,11 +726,25 @@ function renderRoom() {
   }
   const stop = el('room-stop')
   if (stop) stop.onclick = async (e) => { e.preventDefault(); await api(`/api/rooms/${encodeURIComponent(currentRoom)}/stop`, { method: 'POST', body: '{}' }); await refreshRooms() }
+  const fresh = el('room-new')
+  if (fresh) fresh.onclick = async (e) => {
+    e.preventDefault()
+    const id = currentRoom
+    if (!confirm(`Start a new conversation in ${r.name}?\n\nIts members forget what was said in this room’s chat, and outside content read there no longer makes their writes ask. The transcript, the board and their memory stay, and a note on the board marked (outside content) keeps their writes asking until you take the mark off.`)) return
+    const res = await api(`/api/rooms/${encodeURIComponent(id)}/new`, { method: 'POST', body: '{}' })
+    if (res.error) {
+      alert(res.error)
+      return refreshRooms()
+    }
+    freshRooms.add(id)
+    render()
+  }
 }
 
 async function refreshRooms() {
   const r = await api('/api/rooms').catch(() => ({}))
   rooms = r.rooms || []
+  for (const x of rooms) if (x.running) freshRooms.delete(x.id)
   render()
 }
 
@@ -797,7 +812,7 @@ el('mode-toggle').onclick = async () => {
   if (!b) return
   const next = b.mode === 'auto' ? 'ask' : 'auto'
   if (next === 'auto' && !confirm(
-    `Put ${b.name} in AUTO?\n\nIt will run gated actions without asking — except the always-ask list, which keeps asking. Once a run has read outside content, such as an email or a web page, its writes ask too. Everything is still audited, budgets still apply, and Pause drops it straight back to Ask.`,
+    `Put ${b.name} in AUTO?\n\nIt will run gated actions without asking — except the always-ask list, which keeps asking. Once a conversation has read outside content, such as an email or a web page, its writes there ask too, until a new conversation starts. Everything is still audited, budgets still apply, and Pause drops it straight back to Ask.`,
   )) return
   await api('/api/mode', { method: 'POST', body: JSON.stringify({ bot: b.id, mode: next }) })
   await refresh()
@@ -913,6 +928,10 @@ es.addEventListener('activity', (e) => { onActivity(JSON.parse(e.data)); render(
 es.addEventListener('bots', () => refresh())
 es.addEventListener('room', (e) => {
   const m = JSON.parse(e.data)
+  // A room can only be started over between discussions, so anything said
+  // in it means the one started here is under way or done. A short one can
+  // come and go between two reads of the list.
+  freshRooms.delete(m.room)
   const t = roomThreads.get(m.room)
   if (t && !t.some((x) => x.discussion === m.discussion && x.seq === m.seq)) t.push(m)
   if (currentRoom === m.room) render()

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,6 +8,7 @@ import {
   HookServer,
   loadPersonas,
   openDb,
+  OUTSIDE,
   type Persona,
   type ProviderAdapter,
   SessionStore,
@@ -19,11 +20,12 @@ import { RoomHub } from '../src/rooms'
 // Rooms run every member turn through the real TurnRunner, gate and approval
 // queue (SPEC R9). The provider is a stand-in: the lead plans, the operator
 // tries to send an email — a gated tool — and the test plays the human.
+// SYNTHETIC: the bots, what they say and the mail they read are made up.
 
-function botDir(root: string, id: string) {
+function botDir(root: string, id: string, policy: string) {
   const dir = join(root, 'bots', id)
   mkdirSync(join(dir, 'memory'), { recursive: true })
-  writeFileSync(join(dir, 'bot.toml'), `id = "${id}"\nprovider = "fake"\nagentda_tools = false\nemail = true\n`)
+  writeFileSync(join(dir, 'bot.toml'), `id = "${id}"\nprovider = "fake"\nagentda_tools = false\n${policy}\n`)
   writeFileSync(join(dir, 'prompt.md'), `You are ${id}.`)
 }
 
@@ -48,13 +50,41 @@ const fake: ProviderAdapter = {
   },
 }
 
+// The same room with both bots in Auto, and ops saving to Drive, a write that
+// is not mail. chief reads mail when the person's message asks it to, and pins
+// where briefs go when told to pin it.
+const AUTO = 'mode = "auto"\ngrants = ["mcp__*"]\nauto_approve = ["mcp__gmail__message_get"]'
+const drive: ProviderAdapter = {
+  name: 'fake',
+  capabilities: { streaming: false, tools: true, midTurnGating: true },
+  async *startTurn(input: string, opts: any): AsyncGenerator<AgentEvent> {
+    const me = /You are @(\w+)/.exec(input)?.[1]
+    const asked = /\[human\] (.*)/.exec(input)?.[1] ?? ''
+    let text = ''
+    if (me === 'chief' && /Your turn\nYou speak first/.test(input)) {
+      if (/mail/.test(asked)) {
+        yield { type: 'tool_call', name: 'mcp__gmail__message_get', input: {} }
+        await opts.gate('mcp__gmail__message_get', {})
+      }
+      text = `${/pin/.test(asked) ? 'NOTE: briefs go in folder 1AbC\n' : ''}Plan: ops saves the brief.\n@ops: save the brief`
+    } else if (me === 'chief') {
+      text = `Summary: ${/\[@ops\] (.*)/.exec(input)?.[1] ?? '?'}\nDONE`
+    } else if (me === 'ops') {
+      yield { type: 'tool_call', name: 'mcp__gdrive__file_create', input: { name: 'brief' } }
+      text = (await opts.gate('mcp__gdrive__file_create', { name: 'brief' })).decision === 'allow' ? 'Saved the brief.' : 'The save was denied.'
+    }
+    yield { type: 'text', text }
+    yield { type: 'result', sessionId: `s-${me}`, raw: {} }
+  },
+}
+
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
-function setup() {
+function setup(adapter = fake, policy = 'email = true') {
   const root = mkdtempSync(join(tmpdir(), 'agentda-rooms-'))
   roots.push(root)
-  for (const id of ['chief', 'ops']) botDir(root, id)
+  for (const id of ['chief', 'ops']) botDir(root, id, policy)
   mkdirSync(join(root, 'rooms', 'launch'), { recursive: true })
   writeFileSync(
     join(root, 'rooms', 'launch', 'room.toml'),
@@ -70,7 +100,7 @@ function setup() {
     sessions: new SessionStore(dbPath),
     queue,
     hook: new HookServer(queue, () => ({ bot: 'x', chat: null, policy: personas[0].policy, paused: false }), 's'),
-    adapters: new Map([['fake', fake]]),
+    adapters: new Map([['fake', adapter]]),
   })
   const said: { bot: string; chat: string; text: string }[] = []
   const events: { event: string; data: any }[] = []
@@ -78,15 +108,16 @@ function setup() {
     db,
     roomsDir: join(root, 'rooms'),
     personas: () => personas,
-    runTurn: async (p, chat, prompt) => {
-      const res = await runner.run(p, chat, prompt)
+    runTurn: async (p, chat, prompt, task, outside) => {
+      const res = await runner.run(p, chat, prompt, { task, outside })
       said.push({ bot: p.id, chat, text: res.text })
       return res.text
     },
+    tainted: (task) => runner.taskTainted(task),
     notice: async (lead, chat, text) => void said.push({ bot: lead?.id ?? '?', chat, text }),
     emit: (event, data) => void events.push({ event, data }),
   })
-  return { hub, queue, asked, said, events, db }
+  return { hub, queue, asked, said, events, db, board: join(root, 'rooms', 'launch', 'board.md') }
 }
 
 async function until(cond: () => boolean, ms = 3000) {
@@ -168,5 +199,43 @@ describe('rooms in the daemon (R9, R10)', () => {
     expect(room.protocol).toBe('round-robin')
     expect(s.hub.status().map((r) => r.id)).toEqual(['launch', 'pair'])
     expect(() => s.hub.create({ id: 'bad', members: [{ bot: 'chief' }, { bot: 'ghost' }] })).toThrow(/no bot called ghost/)
+  })
+})
+
+// A member that never read anything still works on what one that did said:
+// the transcript and the board carry it.
+describe('outside content in a room', () => {
+  it('asks for a member’s write once another member’s turn in the discussion has read mail', async () => {
+    const s = setup(drive, AUTO)
+    expect((await s.hub.post('launch', 'tg:1', 'have ops save the brief').done!).final).toBe('Summary: Saved the brief.')
+    expect(s.asked).toEqual([])
+
+    const r = s.hub.post('launch', 'tg:2', 'read my mail and have ops save the brief')
+    await until(() => s.asked.length === 1)
+    expect(s.asked[0]).toMatchObject({ bot: 'ops', chat: 'tg:2', tool: 'mcp__gdrive__file_create', reason: OUTSIDE.task })
+    s.queue.settle(s.asked[0].id, { decision: 'deny', source: 'human-tap' })
+    expect((await r.done!).final).toBe('Summary: The save was denied.')
+  })
+
+  it('marks a note pinned after the read, asks in every discussion while the mark is on the board, and stops once a person takes it off', async () => {
+    const s = setup(drive, AUTO)
+    const first = s.hub.post('launch', 'tg:1', 'read my mail, pin where briefs go, and have ops save the brief')
+    await until(() => s.asked.length === 1)
+    s.queue.settle(s.asked[0].id, { decision: 'deny', source: 'human-tap' })
+    await first.done
+    expect(readFileSync(s.board, 'utf8')).toMatch(/^- \(outside content\) briefs go in folder 1AbC — chief, /)
+
+    // Another chat, another discussion, and nobody reads anything: the note is
+    // in front of every member all the same.
+    const second = s.hub.post('launch', 'tg:2', 'have ops save the brief')
+    await until(() => s.asked.length === 2)
+    expect(s.asked[1]).toMatchObject({ bot: 'ops', chat: 'tg:2', reason: OUTSIDE.board })
+    s.queue.settle(s.asked[1].id, { decision: 'deny', source: 'human-tap' })
+    await second.done
+
+    // A person read the note and took the mark off.
+    writeFileSync(s.board, readFileSync(s.board, 'utf8').replace('(outside content) ', ''))
+    expect((await s.hub.post('launch', 'tg:3', 'have ops save the brief').done!).final).toBe('Summary: Saved the brief.')
+    expect(s.asked).toHaveLength(2)
   })
 })

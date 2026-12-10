@@ -503,6 +503,7 @@ describe('room routes (R10)', () => {
         post: (id, text) => (posted.push(`${id}:${text}`), 'disc-1'),
         stop: () => true,
         create: (spec) => ({ id: spec.id }) as any,
+        reset: () => {},
       },
     })
     expect((await fetch(s.url('/api/rooms'))).status).toBe(401)
@@ -526,6 +527,7 @@ describe('room routes (R10)', () => {
         post: (id) => (done.push(`post ${id}`), 'disc-1'),
         stop: () => true,
         create: (spec) => (done.push(`create ${spec.id}`), { id: spec.id }) as any,
+        reset: () => {},
       },
     })
     for (const [path, body] of [
@@ -537,6 +539,36 @@ describe('room routes (R10)', () => {
       expect((await res.json()).error, path).toMatch(/too long/)
     }
     expect(done).toEqual([])
+    await s.api.close()
+  })
+
+  it('starts a room’s conversation over, and says why when it cannot', async () => {
+    const reset: string[] = []
+    let talking = false
+    const s = await serve({
+      rooms: {
+        list: () => [],
+        messages: () => [],
+        board: () => '',
+        post: () => 'disc-1',
+        stop: () => true,
+        create: (spec) => ({ id: spec.id }) as any,
+        reset: (id) => {
+          if (talking) throw new Error('the room is still talking: start a new conversation when it has finished')
+          reset.push(id)
+        },
+      },
+    })
+    const start = () => fetch(s.url('/api/rooms/war/new'), { method: 'POST', headers: s.auth, body: '{}' })
+    expect((await fetch(s.url('/api/rooms/war/new'), { method: 'POST', body: '{}' })).status).toBe(401)
+    expect(reset).toEqual([])
+    expect((await start()).status).toBe(200)
+    expect(reset).toEqual(['war'])
+    talking = true
+    const refused = await start()
+    expect(refused.status).toBe(400)
+    expect((await refused.json()).error).toBe('the room is still talking: start a new conversation when it has finished')
+    expect(reset).toEqual(['war'])
     await s.api.close()
   })
 })

@@ -188,6 +188,8 @@ interface Running {
   seq: number
 }
 const running = new Map<string, Running>()
+// Whether a turn is under way in this chat, whichever bot's it is.
+const replying = (chat: string) => [...running.values()].some((r) => r.chat === chat)
 
 const queue = new ApprovalQueue(db, {
   timeoutMs: Number(process.env.AGENTDA_APPROVAL_TIMEOUT_MS ?? 30 * 60_000),
@@ -402,7 +404,8 @@ const roomHub = new RoomHub({
   db,
   roomsDir,
   personas: () => personas,
-  runTurn: (p, chat, prompt, task) => enqueueTurn(p, chat, prompt, task, { silent: true }),
+  runTurn: (p, chat, prompt, task, outside) => enqueueTurn(p, chat, prompt, task, { silent: true, outside }),
+  tainted: (task): boolean => runner.taskTainted(task),
   notice: async (lead, chat, text) => {
     if (lead) await say(lead, chat, text)
     else api.emit('message-out', { bot: 'room', text })
@@ -431,10 +434,11 @@ const api = new ControlApi({
     },
     clear: (botId) => {
       // The reply under way would land in the new conversation, and its
-      // session would be saved over the one cleared here.
-      if (turns.isBusy(botId)) throw new Error('a reply is still in progress: start a new conversation when it has finished')
+      // session would be saved over the one cleared here. That goes for
+      // another bot's turn in this thread too, since every bot here forgets it.
       const chat = `desktop:${botId}`
-      for (const a of adapters.values()) sessions.clear(botId, chat, a.name)
+      if (turns.isBusy(botId) || replying(chat)) throw new Error('a reply is still in progress: start a new conversation when it has finished')
+      sessions.forget(chat)
       const cleared = chatLog.clear(botId, chat)
       api.emit('chat-cleared', { bot: botId, cleared })
       return cleared
@@ -580,6 +584,14 @@ const api = new ControlApi({
     post: (id, text) => roomHub.post(id, `room:${id}`, text).discussion,
     stop: (id) => roomHub.stop(id),
     create: (spec) => roomHub.create(spec),
+    // The panel's chat with a room, started over: the members forget it, and
+    // what was read in it no longer makes their writes ask. Not mid-discussion,
+    // for the same reason as Start new chat.
+    reset: (id) => {
+      if (!roomHub.get(id)) throw new Error(`no room called ${id}`)
+      if (roomHub.isRunning(id) || replying(`room:${id}`)) throw new Error('the room is still talking: start a new conversation when it has finished')
+      sessions.forget(`room:${id}`)
+    },
   },
 })
 await api.listen()
@@ -778,9 +790,16 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     setPersonaMode(p, mode)
     return reply(
       mode === 'auto'
-        ? `${p.id} is now in AUTO mode. It will run gated actions without asking, except: ${p.policy.alwaysAsk.join(', ')}. Once a run has read outside content, such as mail or a web page, its writes ask too. Everything is still audited, budgets still apply, and /pause drops it back to Ask.`
+        ? `${p.id} is now in AUTO mode. It will run gated actions without asking, except: ${p.policy.alwaysAsk.join(', ')}. Once a conversation has read outside content, such as mail or a web page, its writes there ask too, until you start it over with /new (Start new chat in the app). Everything is still audited, budgets still apply, and /pause drops it back to Ask.`
         : `${p.id} is back in ASK mode.`,
     )
+  }
+  if (cmd === 'new') {
+    // Same reason as Start new chat: a reply under way would save its session
+    // into the new conversation.
+    if (replying(chat)) return reply('A reply is still in progress here: send /new when it has finished.')
+    sessions.forget(chat)
+    return reply('New conversation: the bots here forget this chat, and what was read in it no longer makes their writes ask. Their memory stays.')
   }
   if (cmd === 'pause') {
     paused = true
@@ -886,7 +905,7 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     return reply(`reloaded ${personas.length} bot(s)`)
   }
   return reply(
-    'commands: /bots /room /triggers /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
+    'commands: /new /bots /room /triggers /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
   )
 }
 
@@ -951,7 +970,7 @@ function enqueueTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean; answering?: number } = {},
+  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean; outside?: string; answering?: number } = {},
 ): Promise<string> {
   const queued = turns.run(persona.id, async () => {
     // A daemon on its way out starts nothing: the database closes under it.
@@ -985,7 +1004,7 @@ async function runTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; answering?: number } = {},
+  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; outside?: string; answering?: number } = {},
 ): Promise<string> {
   chatFor.set(persona.id, chat)
   // Ties what streams during the turn to what is logged at its end. Text a
@@ -1005,8 +1024,10 @@ async function runTurn(
   // What was said before, read before this message joins it, for a provider
   // that keeps no session. A local model gets less: its context is small and
   // a long thread would crowd out the question. A turn started by a webhook
-  // or a watched file gets none: its input was written by a stranger, and the
-  // person's conversation is not theirs to read.
+  // or a watched file gets none, since a stranger wrote its input. Its reply
+  // still joins the thread, and on a CLI it resumes the chat's session and
+  // saves its own over it, so the runner marks the chat: writes there ask
+  // until it starts over.
   const history =
     chat === `desktop:${persona.id}` && !opts.silent && !opts.replay && !opts.untrusted
       ? chatLog.history(persona.id, chat, { answering: opts.answering, maxChars: persona.provider === 'ollama' ? 6_000 : undefined })
@@ -1021,6 +1042,8 @@ async function runTurn(
       .run(persona, chat, input, {
         scheduled: opts.scheduled,
         untrustedInput: opts.untrusted,
+        outside: opts.outside,
+        task,
         history,
         ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
         onEvent: (e) => {

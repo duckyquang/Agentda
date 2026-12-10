@@ -8,7 +8,7 @@ import { openDb } from '../src/db'
 import { OUTSIDE } from '../src/gate'
 import { HookServer } from '../src/hook-server'
 import { AdapterError, type AgentEvent, type ProviderAdapter } from '../src/index'
-import { loadPersona } from '../src/persona'
+import { loadPersona, type Persona } from '../src/persona'
 import { TurnRunner } from '../src/runner'
 import { SessionStore } from '../src/store'
 
@@ -60,34 +60,39 @@ function adapter(name: string, behavior: 'ok' | 'limit' | 'auth', seen: Seen[]):
 const agentdaServer = () => ({ agentda: { command: 'node', args: [] } })
 
 let n = 0
+function bot(botToml: string, id = 'bot') {
+  const dir = join(root, `bot-${n++}`)
+  mkdirSync(join(dir, 'memory'), { recursive: true })
+  mkdirSync(join(dir, 'skills', 'weekly-report'), { recursive: true })
+  writeFileSync(join(dir, 'bot.toml'), `id = "${id}"\n${botToml}\n`)
+  writeFileSync(join(dir, 'prompt.md'), 'You are a test bot.')
+  writeFileSync(join(dir, 'memory', 'notes.md'), 'the owner likes short answers')
+  writeFileSync(join(dir, 'skills', 'weekly-report', 'SKILL.md'), 'How to write the Friday report.')
+  return loadPersona(dir)
+}
+
 function setup(
   botToml: string,
   behaviors: Record<string, 'ok' | 'limit' | 'auth'>,
   deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {},
   queueOpts: ConstructorParameters<typeof ApprovalQueue>[1] = {},
 ) {
-  const dir = join(root, `bot-${n++}`)
-  mkdirSync(join(dir, 'memory'), { recursive: true })
-  mkdirSync(join(dir, 'skills', 'weekly-report'), { recursive: true })
-  writeFileSync(join(dir, 'bot.toml'), `id = "bot"\n${botToml}\n`)
-  writeFileSync(join(dir, 'prompt.md'), 'You are a test bot.')
-  writeFileSync(join(dir, 'memory', 'notes.md'), 'the owner likes short answers')
-  writeFileSync(join(dir, 'skills', 'weekly-report', 'SKILL.md'), 'How to write the Friday report.')
-  const persona = loadPersona(dir)
-  const dbPath = join(dir, 'state.db')
+  const persona = bot(botToml)
+  const dbPath = join(persona.dir, 'state.db')
   const db = openDb(dbPath)
   const queue = new ApprovalQueue(db, queueOpts)
   const hook = new HookServer(queue, () => ({ bot: 'bot', chat: null, policy: persona.policy, paused: false }), 's')
   const seen: Seen[] = []
+  const sessions = new SessionStore(dbPath)
   const runner = new TurnRunner({
     db,
-    sessions: new SessionStore(dbPath),
+    sessions,
     queue,
     hook,
     adapters: new Map(Object.entries(behaviors).map(([name, b]) => [name, adapter(name, b, seen)])),
     ...deps,
   })
-  return { persona, runner, hook, seen, queue, db }
+  return { persona, runner, hook, seen, queue, db, sessions }
 }
 
 const audit = (db: ReturnType<typeof openDb>) => db.prepare('SELECT tool, decision, source FROM audit_log ORDER BY id').all()
@@ -493,5 +498,83 @@ describe('writes after outside content', () => {
     expect((await read.runner.run(read.persona, 'chat', 'note what Anna said')).memoryNotice).toMatch(/outside content had reached/)
     const refused = setup(toml('"mcp__agentda__*"'), {}, only('openai-api', gating('openai-api', calls, [])))
     expect((await refused.runner.run(refused.persona, 'chat', 'note what Anna said')).memoryNotice).toBeUndefined()
+  })
+
+  // What a run read is still in front of the turns after it: in the session a
+  // CLI resumes, in the thread an API provider is sent, in what a handoff or a
+  // room passes on. One runner, whose every turn makes the calls it is given.
+  describe('in the turns after it', () => {
+    const MAIL = ['mcp__gmail__message_get']
+    const WRITE = ['mcp__gdrive__file_create']
+    function carried(asked: string[], toml = AUTO) {
+      const adapters = new Map<string, ProviderAdapter>()
+      const s = setup(toml, {}, { adapters }, asking(asked))
+      const turn = async (who: Persona, chat: string, calls: string[], opts: Parameters<TurnRunner['run']>[3] = {}, then: 'ok' | 'limit' = 'ok') => {
+        const told: string[] = []
+        const name = opts.provider ?? 'openai-api'
+        adapters.set(name, gating(name, calls, told, then, name === 'replay'))
+        return { told, res: await s.runner.run(who, chat, 'go', opts) }
+      }
+      return { ...s, turn }
+    }
+
+    it('asks for a write in a later turn of the conversation that read mail, until a new conversation starts', async () => {
+      const asked: string[] = []
+      const s = carried(asked)
+      expect((await s.turn(s.persona, 'c', MAIL)).told).toEqual(['mcp__gmail__message_get allow'])
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create deny'])
+      expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.chat}`])
+      s.sessions.forget('c')
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create allow'])
+    })
+
+    it('leaves the bot’s other conversations alone, and another bot in that one that was handed none of the work', async () => {
+      const s = carried([])
+      await s.turn(s.persona, 'c', MAIL, { task: 't1' })
+      expect((await s.turn(s.persona, 'elsewhere', WRITE, { task: 't2' })).told).toEqual(['mcp__gdrive__file_create allow'])
+      expect((await s.turn(bot(AUTO, 'b'), 'c', WRITE, { task: 't3' })).told).toEqual(['mcp__gdrive__file_create allow'])
+    })
+
+    it('asks in a conversation a webhook or a watched file started a turn in, even one that called nothing', async () => {
+      const asked: string[] = []
+      const s = carried(asked)
+      await s.turn(s.persona, 'c', [], { untrustedInput: true })
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create deny'])
+      expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.chat}`])
+    })
+
+    it('marks the conversation when the turn that read fails after reading, since a CLI has saved the read into its session by then', async () => {
+      const s = carried([])
+      expect((await s.turn(s.persona, 'c', MAIL, {}, 'limit')).res.error?.kind).toBe('limit')
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create deny'])
+    })
+
+    it('flags memory written in a later turn of that conversation, which no card stops when memory writes are auto-approved (FR-26)', async () => {
+      const s = carried([], AUTO.replace('auto_approve = [', 'auto_approve = ["mcp__agentda__memory_write", '))
+      await s.turn(s.persona, 'c', MAIL)
+      const later = await s.turn(s.persona, 'c', ['mcp__agentda__memory_write'])
+      expect(later.told).toEqual(['mcp__agentda__memory_write allow'])
+      expect(later.res.memoryNotice).toMatch(/outside content had reached/)
+      expect((await s.turn(s.persona, 'elsewhere', ['mcp__agentda__memory_write'])).res.memoryNotice).toBeUndefined()
+    })
+
+    it('asks for the writes of work handed on from a turn that read, in whatever chat, and not for other work', async () => {
+      const asked: string[] = []
+      const s = carried(asked)
+      const b = bot(AUTO, 'b')
+      await s.turn(s.persona, 'c', MAIL, { task: 't1' })
+      expect((await s.turn(b, 'elsewhere', WRITE, { task: 't1' })).told).toEqual(['mcp__gdrive__file_create deny'])
+      expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.task}`])
+      expect((await s.turn(b, 'fresh', WRITE, { task: 't2' })).told).toEqual(['mcp__gdrive__file_create allow'])
+    })
+
+    it('takes no mark from a replayed routine and gives it none, since no model chooses its steps', async () => {
+      const s = carried([])
+      const steps = ['mcp__browser__browser_navigate', 'mcp__browser__browser_click']
+      await s.turn(s.persona, 'c', steps, { provider: 'replay', task: 't' })
+      expect((await s.turn(s.persona, 'c', WRITE, { task: 't' })).told).toEqual(['mcp__gdrive__file_create allow'])
+      await s.turn(s.persona, 'read', MAIL)
+      expect((await s.turn(s.persona, 'read', steps, { provider: 'replay' })).told).toEqual(steps.map((t) => `${t} allow`))
+    })
   })
 })

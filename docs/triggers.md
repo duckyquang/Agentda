@@ -46,6 +46,13 @@ memory writes after it are flagged the same way as after reading web pages or em
 in Auto every write it makes asks first. A triggered bot in Auto waits on a card for each
 one, and one nobody answers is denied at the approval timeout.
 
+The turn runs in the chat the bot last spoke in, or its desktop chat if it has none, and
+what it read stays in that conversation: a CLI resumes the chat's session and saves the
+event into it, and an API provider is later sent the reply. So the turn marks the
+conversation, and from then on the bot's writes there ask in Auto too, yours included,
+until it starts over (Start new chat in the app, `/new` in a bridge chat). A bot it hands
+work to asks for that work's writes as well.
+
 ## Watches
 
 A watch trigger fires when files change under `path`, which must resolve inside the bot's

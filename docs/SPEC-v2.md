@@ -148,7 +148,7 @@ when needed.
 | Approvals don't undo anything | Code edits are checkpointed, and `undo` restores them |
 | "Always allow" bypasses approvals | Outbound and destructive tools stay on always-ask even in Auto |
 | Audit trail isn't queryable, routines keep 20 runs | SQLite audit log and routine ledger: everything is kept and can be filtered |
-| No published prompt-injection posture | Untrusted content is fenced, memory writes after untrusted reads are flagged, and in Auto every write after one asks |
+| No published prompt-injection posture | Untrusted content is fenced, memory writes after untrusted reads are flagged, and in Auto every write after one asks, in that conversation, that task and that room too |
 | Grok models only, $120 a seat | Any provider with failover, running on subscriptions you already pay for |
 | Chief-of-staff hierarchy only | Three protocols (moderated, round-robin, parallel), custom roles, a shared board |
 

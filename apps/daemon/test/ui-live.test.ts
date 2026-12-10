@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, openDb, type Persona, type PersonaPatch } from '@agentda/core'
-import { type Browser, chromium, devices, type Page } from 'playwright'
+import { type Browser, chromium, devices, type Dialog, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ControlApi } from '../src/api'
 
@@ -82,6 +82,8 @@ let resolving = Promise.resolve()
 const patched: { bot: string; patch: PersonaPatch }[] = []
 const roomPosts: { id: string; text: string }[] = []
 const roomStops: string[] = []
+const roomResets: string[] = []
+let roomRunning = true
 const roomMsgs = [
   { room: 'war-room', discussion: 'd1', seq: 1, speaker: 'human', role: 'human', text: 'should we ship?', ts: '' },
   { room: 'war-room', discussion: 'd1', seq: 2, speaker: 'chief', role: 'lead', text: 'Scout, check the numbers.', ts: '' },
@@ -145,13 +147,17 @@ beforeAll(async () => {
       recordedSource = recordedSource.replace(/^reviewed = (true|false)$/m, `reviewed = ${reviewed}`)
     },
     rooms: {
-      list: () => [{ id: 'war-room', name: 'War room', protocol: 'moderated', lead: 'chief', members: [{ bot: 'chief', role: 'lead' }, { bot: 'scout', role: 'researcher' }], running: true, turns: 2 }],
+      list: () => [{ id: 'war-room', name: 'War room', protocol: 'moderated', lead: 'chief', members: [{ bot: 'chief', role: 'lead' }, { bot: 'scout', role: 'researcher' }], running: roomRunning, turns: 2 }],
       messages: () => roomMsgs,
       board: () => '- decided: ship on Friday',
       post: (id, text) => (roomPosts.push({ id, text }), 'd2'),
       stop: (id) => (roomStops.push(id), true),
       create: () => {
         throw new Error('not in this test')
+      },
+      reset: (id) => {
+        if (roomRunning) throw new Error('the room is still talking: start a new conversation when it has finished')
+        roomResets.push(id)
       },
     },
     packs: () => [
@@ -770,6 +776,61 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(await page.locator('.board').textContent()).toContain('ship on Friday')
     await page.click('#room-stop')
     await expect.poll(() => roomStops.at(-1), { timeout: 10_000 }).toBe('war-room')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+  })
+
+  it('offers a room a new conversation only while it is not discussing, and starts one when asked', async () => {
+    // Each dialog the page opens is answered with the next of these.
+    const said: string[] = []
+    const answers: boolean[] = []
+    const answer = (d: Dialog) => {
+      said.push(d.message())
+      void (answers.shift() ? d.accept() : d.dismiss())
+    }
+    page.on('dialog', answer)
+    onTestFinished(() => {
+      page.off('dialog', answer)
+      roomRunning = true
+    })
+    await page.locator('.room', { hasText: 'War room' }).click()
+    await page.waitForSelector('#room-tab')
+    expect(await page.locator('#room-new').count()).toBe(0)
+    roomRunning = false
+    api.emit('rooms', { changed: 'war-room', running: false })
+    await page.waitForSelector('#room-new')
+
+    answers.push(false)
+    await page.click('#room-new')
+    await expect.poll(() => said.length, { timeout: 10_000 }).toBe(1)
+    expect(said[0]).toMatch(/forget what was said in this room’s chat/)
+    expect(roomResets).toEqual([])
+
+    // The room started talking after the page last heard: the daemon's words,
+    // and then the room as it is now.
+    roomRunning = true
+    answers.push(true, true)
+    await page.click('#room-new')
+    await expect.poll(() => said.length, { timeout: 10_000 }).toBe(3)
+    expect(said[2]).toBe('the room is still talking: start a new conversation when it has finished')
+    await page.waitForSelector('#room-stop')
+    expect(roomResets).toEqual([])
+
+    roomRunning = false
+    api.emit('rooms', { changed: 'war-room', running: false })
+    answers.push(true)
+    await page.click('#room-new')
+    await expect.poll(() => roomResets, { timeout: 10_000 }).toEqual(['war-room'])
+    await page.locator('.msg.sys', { hasText: 'new conversation started' }).waitFor()
+    expect(await page.locator('#room-new').count()).toBe(0)
+
+    // A discussion that starts and ends before the page next reads the list
+    // still leaves its messages, and the chat is no longer new.
+    api.emit('room', { room: 'war-room', discussion: 'd-short', seq: 1, speaker: 'human', role: 'human', text: 'one more thing' })
+    await page.waitForSelector('#room-new')
+
+    roomRunning = true
+    api.emit('rooms', { changed: 'war-room', running: true })
+    await expect.poll(() => page.locator('#room-stop').count(), { timeout: 10_000 }).toBe(1)
     await page.locator('.bot', { hasText: 'Chief' }).click()
   })
 

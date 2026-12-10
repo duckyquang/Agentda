@@ -30,8 +30,9 @@ auto_approve = [
 ]
 
 # Edits, commits and undo ask in Ask mode and run unattended in Auto, until the
-# run reads an issue or a page: then they ask in Auto too. These keep asking
-# even in Auto: a shell can do anything, and a push leaves the machine.
+# conversation reads an issue or a page: then they ask in Auto too, until a new
+# conversation starts. These keep asking even in Auto: a shell can do anything,
+# and a push leaves the machine.
 always_ask = ["Bash", "shell", "mcp__*__shell*", "mcp__*__exec*", "mcp__code__bash", "mcp__code__git_push", "mcp__code__web_fetch"]
 
 # GitHub too, if GITHUB_TOKEN is set: issues and PRs, with comments and merges

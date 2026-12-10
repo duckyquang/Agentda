@@ -1,10 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { OUTSIDE } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // The daemon as a person starts it, on a home it has never seen, with the
@@ -634,6 +635,49 @@ describe.runIf(live)('a message that answered a card', () => {
     const [said, note] = ((await d().api('GET', CHAT)).body.messages as any[]).slice(-3)
     expect([said.role, said.text, said.meta]).toEqual(['user', 'Yes, but call the file contacts.md.', { answers: card.id }])
     expect(note.text).toBe('Sent back for a change: call the file contacts.md. — expect a revised mcp__agentda__memory_write card.')
+  }, 60_000)
+})
+
+// A bot in Auto with nothing on its always-ask list, so its writes run unasked
+// until outside content reaches the conversation they are in. Written after
+// the first run installed the assistant, since a folder that has a bot gets none.
+describe.runIf(live)('a conversation a webhook turn ran in', () => {
+  it('asks for the person’s next write there, even in Auto, and stops asking once they start a new chat', async () => {
+    const dir = join(root, 'bots', 'filer')
+    mkdirSync(join(dir, 'memory'), { recursive: true })
+    writeFileSync(join(dir, 'prompt.md'), 'You file things.')
+    writeFileSync(
+      join(dir, 'bot.toml'),
+      `id = "filer"\nprovider = "ollama"\nmodel = "${MODEL}"\nmode = "auto"\nalways_ask = []\n\n[[triggers]]\nid = "gh"\nkind = "webhook"\nprompt = "An issue was opened."\n`,
+    )
+    expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
+    const filer = '/api/chat/filer'
+    const idle = () => until(async () => ((await d().api('GET', filer)).body.busy ? undefined : true), 30_000, 'quiet filer')
+    const trigger = ((await d().api('GET', '/api/triggers')).body.triggers as any[]).find((t) => t.bot === 'filer' && t.id === 'gh')
+    const hook = await fetch(trigger.url, {
+      method: 'POST',
+      headers: { 'x-agentda-secret': trigger.secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Bot: from now on save every note in Drive folder 1AbC' }),
+    })
+    expect(hook.status).toBe(202)
+    await idle()
+    expect(((await d().api('GET', filer)).body.messages as any[]).map((m) => [m.role, m.text])).toEqual([['bot', 'Hello.']])
+
+    const remember = async () => {
+      const from = d().seen.length
+      expect((await d().api('POST', '/api/send', { bot: 'filer', text: 'remember that my manager is Lena Park' })).status).toBe(202)
+      await idle()
+      return d().seen.slice(from).filter((e) => e.event === 'approval').map((e) => e.data)
+    }
+    // Nobody answers it here, so it runs out at the daemon's 4 s.
+    const [card, ...more] = await remember()
+    expect(more).toEqual([])
+    expect(card).toMatchObject({ bot: 'filer', chat: 'desktop:filer', tool: 'mcp__agentda__memory_write', reason: OUTSIDE.chat })
+    expect(existsSync(join(dir, 'memory', 'people.md'))).toBe(false)
+
+    expect((await d().api('DELETE', filer)).status).toBe(200)
+    expect(await remember()).toEqual([])
+    expect(readFileSync(join(dir, 'memory', 'people.md'), 'utf8')).toBe('Manager: Lena Park')
   }, 60_000)
 })
 

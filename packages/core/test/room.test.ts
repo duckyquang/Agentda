@@ -7,6 +7,7 @@ import {
   loadRoom,
   loadRooms,
   openDb,
+  OUTSIDE_MARK,
   parseDirectives,
   readBoard,
   ROLES,
@@ -349,5 +350,28 @@ describe('room log', () => {
     const { orch } = scripted(room, { chief: ['x\nNOTE: decided A\nDONE'] })
     await orch.run('q')
     expect(readFileSync(join(room.dir, 'board.md'), 'utf8')).toMatch(/^- decided A — chief/)
+  })
+
+  // SYNTHETIC: scripted members, and a stand-in for the runner's answer to
+  // whether outside content has reached the discussion yet.
+  it('marks a note pinned once outside content has reached the discussion, and not one pinned before', async () => {
+    const room = loadRoom(writeRoom(tmp(), 'war', WAR_ROOM))
+    const said: Record<string, string[]> = {
+      chief: ['Two parts.\nNOTE: venue B\n@scout: check B', 'Go with B.\nDONE'],
+      scout: ['Their page says it is fine.\nNOTE: B costs 4k'],
+    }
+    let reached = false
+    const orch = new RoomOrchestrator(room, new RoomLog(openDb(join(tmp(), 'a.db'))), {
+      speak: async (m) => {
+        if (m.bot === 'scout') reached = true // scout's turn reads a web page
+        return said[m.bot]?.shift() ?? 'PASS'
+      },
+      tainted: () => reached,
+    })
+    await orch.run('Plan the launch party')
+    expect(readBoard(room).split('\n').filter(Boolean).map((l) => l.replace(/, [\d-]+ [\d:]+$/, ''))).toEqual([
+      '- venue B — chief',
+      `- ${OUTSIDE_MARK} B costs 4k — scout`,
+    ])
   })
 })

@@ -65,5 +65,9 @@ is blocked only on a provider this machine does not have
 - `coordinator = true` exists, is off, and is documented as unproven rather than as a feature.
 - The per-task turn cap covers coordinators exactly as it covers chains: a planner that
   fans out to four specialists spends the cap four times as fast, and stops.
+- The synthesis turn is handed every specialist's answer, so it works on the same task. Once
+  any turn on that task has read outside content (mail, a web page, an issue), every turn
+  after it on the task asks for its writes, the synthesis included, even in Auto. The card
+  says so. (Added 2026-12-10, with the gate rule in ADR 0001.)
 - One improvement came straight out of the runs and applies to every bot: handoff lines
   that are not at the end of a reply are now reported instead of silently dropped.

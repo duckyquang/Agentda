@@ -246,6 +246,24 @@ describe('voice notes', () => {
     fetchStub.mockRestore()
   })
 
+  // A cloud transcriber can hear silence as a lone full stop.
+  it('says it heard nothing in a silent voice note, rather than echoing a full stop and handing it on', async () => {
+    const h = harness({ paired: 111 })
+    const sent: string[] = []
+    h.bridge.bot.api.config.use(async (prev, method, payload: any) => {
+      if (method === 'getFile') return { ok: true as const, result: { file_id: 'x', file_unique_id: 'u', file_path: 'voice/f.oga' } as any }
+      if (method === 'sendMessage') sent.push(payload.text)
+      return { ok: true as const, result: {} as any }
+    })
+    const fetchStub = stubNetwork('.')
+
+    await h.bridge.bot.handleUpdate(voiceUpdate(111) as any)
+
+    expect(sent).toEqual(["I didn't hear anything in that voice note."])
+    expect(h.messages).toEqual([])
+    fetchStub.mockRestore()
+  })
+
   it('says what is missing rather than falling back to the cloud', async () => {
     const h = harness({ paired: 111, deps: { voice: { backend: 'local', whisperBin: 'whisper-cli' } } })
     const sent: string[] = []

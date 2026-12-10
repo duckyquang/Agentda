@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -40,11 +40,21 @@ export class VoiceUnavailable extends Error {
   }
 }
 
-// OGG/Opus in, text out. The audio never touches the bot directory: a recording
-// is not something to leave lying around next to the memory files.
+// OGG/Opus in, text out, and '' when nothing was said in it. The audio never
+// touches the bot directory: a recording is not something to leave lying
+// around next to the memory files.
 export async function transcribe(audio: Buffer, cfg: VoiceConfig): Promise<string> {
   if (cfg.backend === 'off') throw new VoiceUnavailable('voice notes are turned off for this daemon (AGENTDA_VOICE=off)')
-  return cfg.backend === 'openai' ? viaOpenAI(audio, cfg) : viaWhisperCpp(audio, cfg)
+  return spoken(cfg.backend === 'openai' ? await viaOpenAI(audio, cfg) : await viaWhisperCpp(audio, cfg))
+}
+
+// whisper.cpp writes what isn't speech in square brackets, [BLANK_AUDIO] for
+// silence. Left in, a tag keeps "[BLANK_AUDIO] yes" from reading as an answer
+// to a card. A cloud transcriber can hear silence as a lone full stop, so with
+// no letter or digit outside an aside such as (laughs), nobody spoke.
+function spoken(transcript: string): string {
+  const text = transcript.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim()
+  return /[\p{L}\p{N}]/u.test(text.replace(/\([^)]*\)/g, '')) ? text : ''
 }
 
 async function viaWhisperCpp(audio: Buffer, cfg: VoiceConfig): Promise<string> {
@@ -63,9 +73,7 @@ async function viaWhisperCpp(audio: Buffer, cfg: VoiceConfig): Promise<string> {
     // -nt drops timestamps, -np drops the model banner, so stdout is the
     // transcript and nothing else.
     const { stdout } = await run(cfg.whisperBin ?? 'whisper-cli', ['-m', cfg.whisperModel, '-f', wav, '-nt', '-np'])
-    const text = stdout.trim()
-    if (!text) throw new VoiceUnavailable('transcription came back empty')
-    return text
+    return stdout
   } catch (err) {
     const e = err as NodeJS.ErrnoException
     if (e.code === 'ENOENT') {
@@ -75,13 +83,7 @@ async function viaWhisperCpp(audio: Buffer, cfg: VoiceConfig): Promise<string> {
     }
     throw err
   } finally {
-    for (const f of [ogg, wav]) {
-      try {
-        unlinkSync(f)
-      } catch {
-        // best effort: the temp dir goes with the reboot anyway
-      }
-    }
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 
@@ -96,7 +98,7 @@ async function viaOpenAI(audio: Buffer, cfg: VoiceConfig): Promise<string> {
     body: form,
   })
   if (!res.ok) throw new VoiceUnavailable(`transcription failed (${res.status}): ${(await res.text()).slice(0, 200)}`)
-  return String((await res.json()).text ?? '').trim()
+  return String((await res.json()).text ?? '')
 }
 
 // Kept out of the transcribers so tests can read a fixture instead of the

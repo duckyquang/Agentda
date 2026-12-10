@@ -77,6 +77,7 @@ export function createBridge(deps: TelegramDeps) {
       if (!file.file_path) throw new VoiceUnavailable('Telegram returned no path for that voice note')
       const audio = await fetchAudio(`https://api.telegram.org/file/bot${deps.token}/${file.file_path}`)
       const text = await transcribe(audio, deps.voice)
+      if (!text) return await reply("I didn't hear anything in that voice note.")
       await reply(`🎤 "${text}"`)
       await bridge.inbound(text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''))
     } catch (err) {

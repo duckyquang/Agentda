@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -132,13 +133,17 @@ export class TurnRunner {
 
     const runDir = mkdtempSync(join(tmpdir(), 'agentda-run-'))
     this.live.set(runDir, adapter)
+    // This attempt, as the gate knows it on both paths: in the hook URL a CLI
+    // calls, and on the gate call our own loop makes.
+    const run = randomUUID()
+    this.deps.queue.startRun(run)
     try {
       // The gate's settings are written per turn so the hook URL names the bot
       // whose turn this is. A session id cannot identify the bot on its first
       // tool call — it does not exist until the turn ends — and guessing there
       // meant one bot's action being judged by another bot's policy.
-      const settingsPath = this.deps.hook.writeSettings(runDir, 'claude', persona.id)
-      const codexShim = this.deps.hook.shimPath(runDir, 'codex', persona.id)
+      const settingsPath = this.deps.hook.writeSettings(runDir, 'claude', persona.id, run)
+      const codexShim = this.deps.hook.shimPath(runDir, 'codex', persona.id, run)
       const memory = readMemory(persona)
       const mcpConfig = this.materializeMcpConfig(persona, runDir)
       const systemFile = join(runDir, 'system.md')
@@ -181,7 +186,7 @@ export class TurnRunner {
           // human marked sensitive uses the same switch the global pause does.
           gate: async (tool: string, toolInput: unknown, gateOpts?: { forceAsk?: boolean }) => {
             const r = await this.deps.queue.request(
-              { bot: persona.id, chat, tool, input: toolInput },
+              { bot: persona.id, chat, tool, input: toolInput, run },
               persona.policy,
               (this.deps.isPaused?.() ?? false) || !!gateOpts?.forceAsk,
             )
@@ -232,6 +237,12 @@ export class TurnRunner {
       // is still working runs the gate hook.
       this.live.delete(runDir)
       rmSync(runDir, { recursive: true, force: true })
+      // However the turn ended (its CLI exited or was killed, or it threw), a
+      // card still open from it asks about a call that will never run. A CLI
+      // adapter ends only once its child has exited, so this is the moment.
+      // Last, so a database error while settling cannot leave the folder,
+      // credentials and all, behind.
+      this.deps.queue.endRun(run)
     }
   }
 

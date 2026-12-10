@@ -449,9 +449,9 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect((await checklists()).slice(before).map((rows) => rows.sort())).toEqual([[`✓ ${name}`, `✗ ${name}`]])
   })
 
-  // A CLI that goes away leaves its card open, and its turn ends with the card
-  // still waiting. Answered during the next turn, the card was marked in that
-  // turn's checklist, and its own row stayed on ◷.
+  // A guard on the page: a card settled after its turn has ended, once the
+  // next has begun, still belongs to the turn that asked. Marked in the next
+  // turn's checklist, it left its own row on ◷.
   it('marks a tool in the checklist of the turn that asked, when its card is answered after that turn ended and the next began', async () => {
     holdState()
     const before = (await checklists()).length
@@ -584,7 +584,7 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
     await settled
     release()
-    await page.locator('.msg.sys', { hasText: 'that card was answered or ran out of time before this reached it' }).waitFor({ timeout: 10_000 })
+    await page.locator('.msg.sys', { hasText: 'that card was answered, ran out of time or was withdrawn before this reached it' }).waitFor({ timeout: 10_000 })
     expect(sent.length).toBe(asked)
     // Back in the box, to send again or change.
     expect(await page.inputValue('#text')).toBe('yes')
@@ -690,7 +690,7 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     const last = () => page.locator('#view .msg').evaluateAll((els) => els.slice(-2).map((m) => [m.className, m.textContent]))
     await expect.poll(last).toEqual([
       ['msg me', '🎤 yes'],
-      ['msg sys', 'that card was answered or ran out of time before this reached it, so this answer was not used'],
+      ['msg sys', 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used'],
     ])
     expect(sent.length).toBe(asked)
   })

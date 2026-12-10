@@ -212,7 +212,8 @@ const queue = new ApprovalQueue(db, {
     // Whichever bridge posted the card owns it; the others no-op on an id they
     // never saw.
     if (r.source !== 'human-tap') {
-      for (const s of speakers.list()) void s.closeCard(req.id, `${r.decision} (${r.source})`)
+      const outcome = r.source === 'withdrawn' ? `withdrawn: ${r.reason}` : `${r.decision} (${r.source})`
+      for (const s of speakers.list()) void s.closeCard(req.id, outcome)
     }
   },
 })
@@ -331,14 +332,17 @@ function sendToBot(botId: string, text: string, opts: { literal?: boolean; clien
 
 // How a card shown in a desktop thread ended, as one note in that thread,
 // whatever settled it: a button or a typed answer, on the page or elsewhere,
-// the timeout, a pause, or the daemon stopping. A card raised by another bot
-// answering a handoff here is noted here too, where it was shown.
+// the timeout, a pause, the daemon stopping, or the turn that asked ending. A
+// card raised by another bot answering a handoff here is noted here too, where
+// it was shown.
 function noteApproval(req: ApprovalRequest, r: Resolution): void {
   const owner = req.chat?.match(/^desktop:(.+)$/)?.[1]
   if (!owner) return
   const text = r.amendment
     ? `Sent back for a change: ${r.amendment} — expect a revised ${req.tool} card.`
-    : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
+    : r.source === 'withdrawn'
+      ? `Withdrawn — ${req.tool}: ${r.reason}.`
+      : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
   log(owner, req.chat!, 'note', text, {
     kind: 'approval',
     approval: req.id,

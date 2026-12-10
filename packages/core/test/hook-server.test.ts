@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalQueue, type BotPolicy, defaultPolicy, HookServer, openDb } from '../src/index'
 
 // SYNTHETIC: the bots, sessions and calls are made up. The gate server and the
@@ -174,6 +174,40 @@ describe('the gate knows which bot is asking', () => {
     expect(codex).toBe('') // approval is silence on codex
     expect(Date.now() - started).toBeGreaterThanOrEqual(1500)
   }, 30_000)
+
+  // A CLI killed with a card open leaves its hook behind, still waiting. The
+  // run in the URL is how the gate knows which cards nothing is left to run.
+  it('names the run in the hook URL, and when the run ends its open cards are withdrawn and each shim told deny', async () => {
+    const db = openDb(join(tmp('agentda-hook-'), 'd.db'))
+    const queue = new ApprovalQueue(db, { timeoutMs: 60_000 })
+    const hook = new HookServer(queue, () => ({ bot: 'chief', chat: 'c', policy: { ...defaultPolicy('ask'), grants: ['Write'] }, paused: false }), 'secret')
+    open = hook
+    await hook.listen()
+    const dir = tmp('agentda-settings-')
+    queue.startRun('turn-1')
+    const said = (['claude', 'codex'] as const).map((provider) => {
+      hook.writeSettings(dir, provider, 'chief', 'turn-1')
+      return new Promise<string>((resolve, reject) => {
+        const child = execFile(join(dir, `gate-${provider}.sh`), [], { timeout: 10_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+        child.stdin!.end(JSON.stringify({ session_id: 's', tool_name: 'Write', tool_input: {} }))
+      })
+    })
+    expect(readFileSync(join(dir, 'gate-claude.mjs'), 'utf8')).toContain('/hook/secret/claude/chief/turn-1')
+    await vi.waitFor(() => expect(queue.open().map((r) => r.run)).toEqual(['turn-1', 'turn-1']), { timeout: 5000 })
+    queue.endRun('turn-1')
+    for (const out of await Promise.all(said)) {
+      expect(JSON.parse(out).hookSpecificOutput).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: 'the CLI that asked had stopped' })
+    }
+    expect(db.prepare('SELECT source FROM audit_log').all()).toEqual([{ source: 'withdrawn' }, { source: 'withdrawn' }])
+  }, 30_000)
+
+  it('refuses a call whose run has already ended without raising a card, even for a bot in Auto', async () => {
+    const g = await gate()
+    const verdict = await (await g.call('claude/chief/a-run-that-ended')).json()
+    expect(verdict.hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(g.asked).toEqual([])
+    expect(g.audit()).toMatchObject({ bot: 'chief', decision: 'deny', source: 'withdrawn' })
+  })
 
   // A payload arrives in as many reads as the pipe or the socket cuts it into,
   // and a cut can fall inside a character. The card and the audit log have to

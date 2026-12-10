@@ -2,9 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ApprovalQueue, type ApprovalRequest } from '../src/approvals'
+import { ApprovalQueue, type ApprovalRequest, type Resolution } from '../src/approvals'
 import { openDb } from '../src/db'
 import { defaultPolicy, type Mode } from '../src/gate'
+
+// SYNTHETIC: the bots, chats, runs and calls are made up. The queue and the
+// database it writes are real.
 
 // Grant everything: these tests are about approval, not availability.
 const grantAll = (mode: Mode = 'ask') => ({ ...defaultPolicy(mode), grants: ['*'] })
@@ -137,6 +140,61 @@ describe('the gate blocks, logs, and cannot be bypassed', () => {
     await q.request({ bot: 'b', chat: 'c', tool: 'Nope', input: {} }, { ...defaultPolicy(), grants: [] })
     const row = db.prepare('SELECT decision, decided_by FROM audit_log ORDER BY id DESC LIMIT 1').get() as any
     expect(row).toMatchObject({ decision: 'deny', decided_by: null })
+  })
+})
+
+describe('a card whose turn has ended', () => {
+  const tick = () => new Promise((r) => setImmediate(r))
+
+  it('is withdrawn when its run ends, as a deny with its own source, and every other card stays open', async () => {
+    const resolved: Resolution[] = []
+    const { db, q } = fresh({ timeoutMs: 60_000, onResolved: (_req, r) => void resolved.push(r) })
+    q.startRun('r1')
+    q.startRun('r2')
+    const gone = [1, 2].map((i) => q.request({ bot: 'b', chat: 'c', tool: 'Write', input: { i }, run: 'r1' }, grantAll()))
+    void q.request({ bot: 'b', chat: 'c', tool: 'Write', input: {}, run: 'r2' }, grantAll())
+    void q.request({ bot: 'b', chat: 'c', tool: 'Write', input: {} }, grantAll())
+    await tick()
+    q.endRun('r1')
+    for (const p of gone) await expect(p).resolves.toEqual({ decision: 'deny', source: 'withdrawn', reason: 'the CLI that asked had stopped' })
+    expect(q.open().map((r) => r.run)).toEqual([undefined, 'r2'])
+    expect(rows(db).map((r) => [JSON.parse(r.input_json).i, r.decision, r.source, r.mode, r.decided_by])).toEqual([
+      [1, 'deny', 'withdrawn', 'ask', null],
+      [2, 'deny', 'withdrawn', 'ask', null],
+    ])
+    expect(resolved.map((r) => r.source)).toEqual(['withdrawn', 'withdrawn'])
+    q.denyAll()
+  })
+
+  it('takes no answer after the withdrawal, so the audit log never holds an allow for it', async () => {
+    const { db, q } = fresh({ timeoutMs: 60_000 })
+    q.startRun('r')
+    const pending = q.request({ bot: 'b', chat: 'c', tool: 'Write', input: {}, run: 'r' }, grantAll())
+    await tick()
+    const { id } = q.open()[0]
+    q.endRun('r')
+    await pending
+    expect(q.settle(id, { decision: 'allow', source: 'human-tap' })).toBe(false)
+    expect(q.answerByText('yes', { chat: 'c' })).toBeUndefined()
+    expect(rows(db).map((r) => r.decision)).toEqual(['deny'])
+  })
+
+  it('refuses at once, and asks nobody, a call that reaches the gate after its run has ended or from a run never started', async () => {
+    let asked = 0
+    const { db, q } = fresh({ timeoutMs: 60_000, ask: () => void asked++ })
+    q.startRun('r')
+    q.endRun('r')
+    await expect(q.request({ bot: 'b', tool: 'Write', input: {}, run: 'r' }, grantAll())).resolves.toMatchObject({ decision: 'deny', source: 'withdrawn' })
+    // Even a call Auto would let through: nothing is left to run it.
+    await expect(q.request({ bot: 'b', tool: 'Write', input: {}, run: 'r' }, grantAll('auto'))).resolves.toMatchObject({ decision: 'deny', source: 'withdrawn' })
+    await expect(q.request({ bot: 'b', tool: 'Write', input: {}, run: 'never' }, grantAll('auto'))).resolves.toMatchObject({ decision: 'deny', source: 'withdrawn' })
+    expect(asked).toBe(0)
+    expect(q.pendingCount()).toBe(0)
+    expect(rows(db).map((r) => [r.source, r.mode])).toEqual([
+      ['withdrawn', 'ask'],
+      ['withdrawn', 'auto'],
+      ['withdrawn', 'auto'],
+    ])
   })
 })
 

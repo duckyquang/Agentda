@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -84,8 +85,14 @@ function setup(
     adapters: new Map(Object.entries(behaviors).map(([name, b]) => [name, adapter(name, b, seen)])),
     ...deps,
   })
-  return { persona, runner, hook, seen }
+  return { persona, runner, hook, seen, queue, db }
 }
+
+const audit = (db: ReturnType<typeof openDb>) => db.prepare('SELECT tool, decision, source FROM audit_log ORDER BY id').all()
+// A claude adapter that does whatever the test's startTurn does.
+const claudeDoing = (startTurn: ProviderAdapter['startTurn']) => ({
+  adapters: new Map([['claude', { name: 'claude', capabilities: { streaming: false, tools: true, midTurnGating: true }, startTurn }]]),
+})
 
 describe('the run directory', () => {
   it('is gone once a turn has succeeded, because it held pack credentials and the whole prompt', async () => {
@@ -285,6 +292,80 @@ describe('what a turn is given and what it reports', () => {
       error: { message: 'no adapter for gemini-api' },
     })
   })
+
+  it('hands one run id to the hook URL and to the gate call', async () => {
+    let run: string | undefined
+    const s = setup(
+      'provider = "claude"',
+      {},
+      claudeDoing(async function* (_input, opts: any = {}) {
+        void opts.gate('mcp__agentda__memory_write', {})
+        await vi.waitFor(() => expect(s.queue.open()).toHaveLength(1))
+        run = s.queue.open()[0].run
+        yield { type: 'result', sessionId: 'x', raw: {} }
+      }),
+    )
+    const wrote = vi.spyOn(s.hook, 'writeSettings')
+    await s.runner.run(s.persona, 'chat', 'hello')
+    expect(run).toMatch(/^[0-9a-f-]{36}$/)
+    // The claude settings, then the codex shim, which writes its own.
+    expect(wrote.mock.calls.map((c) => c[3])).toEqual([run, run])
+  })
+
+  it('withdraws the card of a turn that fails while it waits, so it cannot be answered for a turn that is over', async () => {
+    let asked!: Promise<{ decision: string; reason?: string }>
+    const s = setup(
+      'provider = "claude"',
+      {},
+      claudeDoing(async function* (_input, opts: any = {}) {
+        yield { type: 'tool_call', name: 'mcp__agentda__memory_write', input: { file: 'people.md' } }
+        // Not awaited: this stands in for a CLI whose hook is still waiting when it dies.
+        asked = opts.gate('mcp__agentda__memory_write', { file: 'people.md' })
+        await vi.waitFor(() => expect(s.queue.open()).toHaveLength(1))
+        throw new AdapterError('killed', 'claude was killed by SIGKILL')
+      }),
+    )
+    const res = await s.runner.run(s.persona, 'chat', 'remember my manager')
+    expect(res.error).toMatchObject({ kind: 'killed' })
+    expect(s.queue.open()).toEqual([])
+    await expect(asked).resolves.toEqual({ decision: 'deny', reason: 'the CLI that asked had stopped' })
+    expect(audit(s.db)).toEqual([{ tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'withdrawn' }])
+  })
+
+  it('withdraws the card of a CLI killed while its hook waits, and the hook it left running is told deny', async () => {
+    let hookSaid!: Promise<string>
+    const s = setup(
+      'provider = "claude"',
+      {},
+      claudeDoing(async function* (_input, opts: any = {}) {
+        // As the CLI runs its PreToolUse hook: the command in the settings
+        // file it was handed, the call on its stdin.
+        const command = JSON.parse(readFileSync(opts.settings, 'utf8')).hooks.PreToolUse[0].hooks[0].command
+        const gate = spawn(command, [], { stdio: ['pipe', 'pipe', 'ignore'] })
+        let out = ''
+        gate.stdout.on('data', (c) => (out += c))
+        hookSaid = new Promise((r) => gate.on('close', () => r(out)))
+        gate.stdin.end(JSON.stringify({ session_id: 's', tool_name: 'mcp__agentda__memory_write', tool_input: { file: 'people.md' } }))
+        yield { type: 'tool_call', name: 'mcp__agentda__memory_write', input: { file: 'people.md' } }
+        await vi.waitFor(() => expect(s.queue.open()).toHaveLength(1), { timeout: 5000 })
+        // A SIGKILL does not take the hook along.
+        throw new AdapterError('killed', 'claude was killed by SIGKILL')
+      }),
+    )
+    await s.hook.listen()
+    try {
+      const res = await s.runner.run(s.persona, 'chat', 'remember my manager')
+      expect(res.error).toMatchObject({ kind: 'killed' })
+      expect(s.queue.open()).toEqual([])
+      expect(JSON.parse(await hookSaid).hookSpecificOutput).toMatchObject({
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'the CLI that asked had stopped',
+      })
+      expect(audit(s.db)).toEqual([{ tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'withdrawn' }])
+    } finally {
+      await s.hook.close()
+    }
+  }, 20_000)
 
   it('names no provider for a turn the budget refused, since none ran', async () => {
     const s = setup('provider = "claude"', { claude: 'ok' }, { guardrails: { perWindow: 0 } })

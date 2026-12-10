@@ -29,7 +29,7 @@ export function openDb(path: string): Database.Database {
       tool TEXT NOT NULL,
       input_json TEXT NOT NULL,
       decision TEXT NOT NULL,          -- allow | deny
-      source TEXT NOT NULL,            -- auto-class | auto-mode | human-tap | human-text | timeout | standing-rule
+      source TEXT NOT NULL,            -- auto-class | auto-mode | human-tap | human-text | timeout | standing-rule | withdrawn
       mode TEXT NOT NULL,              -- ask | auto (bot mode at decision time)
       reason TEXT,
       -- WHICH human, once there is more than one (PLAN Phase 5). Null for the

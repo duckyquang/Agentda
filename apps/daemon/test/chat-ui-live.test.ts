@@ -361,7 +361,9 @@ beforeAll(async () => {
       const how = { decision: r.decision, source: r.source, ...(r.by && { by: r.by }), ...(r.amendment && { amendment: r.amendment }) }
       const words = r.amendment
         ? `Sent back for a change: ${r.amendment} — expect a revised ${req.tool} card.`
-        : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
+        : r.source === 'withdrawn'
+          ? `Withdrawn — ${req.tool}: ${r.reason}.`
+          : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
       if (req.chat === CHAT) log('note', words, { kind: 'approval', approval: req.id, tool: req.tool, ...how })
       api.emit('resolved', { id: req.id, ...how })
     },
@@ -842,7 +844,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     const asked = sent.length
     const said = chatLog.list(BOT, CHAT).length
     release()
-    await page.locator('#unsent', { hasText: 'That card was answered or ran out of time before this reached it, so this answer was not used' }).waitFor()
+    await page.locator('#unsent', { hasText: 'That card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used' }).waitFor()
     expect(await box.inputValue()).toBe('no')
     // Not logged, not handed to a turn, and not drawn as said.
     expect(sent.length).toBe(asked)
@@ -880,6 +882,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       (id) => void queue.settle(id, { decision: 'deny', source: 'human-text', reason: amendmentReason('file it under people'), by: 'telegram:1', amendment: 'file it under people' }),
       'Asked for a change · Save note · Memory: “file it under people”',
     )
+    // Nobody answered: the turn that asked ended first.
+    await settled(
+      'Six.',
+      (id) => void queue.settle(id, { decision: 'deny', source: 'withdrawn', reason: 'the CLI that asked had stopped' }),
+      'Withdrawn: the bot stopped before you answered · Save note · Memory',
+    )
     // A card answered here says it once, on the card.
     expect(await page.locator('.note', { hasText: 'Save note' }).count()).toBe(0)
 
@@ -891,6 +899,20 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // The daemon's own words are for other readers of the log.
     expect(await fresh.getByText('mcp__agentda__memory_write').count()).toBe(0)
     await fresh.close()
+  })
+
+  // The daemon withdraws the card as the turn ends, before its end reaches
+  // the page. The end turns a step still waiting into ✓, so the withdrawal
+  // has to have marked it by then.
+  it('marks the step of a withdrawn card withdrawn, and the end of its turn leaves it so', async () => {
+    const { t, decided, id } = await askForNote('remember that Mai runs the team', 'Mai runs the team.')
+    const turn = page.locator('.turn').last()
+    queue.settle(id, { decision: 'deny', source: 'withdrawn', reason: 'the CLI that asked had stopped' })
+    await decided
+    await turn.locator('details.done summary', { hasText: 'Withdrawn: the bot stopped before you answered · Save note · Memory' }).waitFor()
+    t.end()
+    await expect.poll(() => steps(turn)).toEqual([['Saving a note', 'withdrawn']])
+    expect(await turn.locator('.step .tag').textContent()).toBe('withdrawn')
   })
 
   // A yes that answered a card is logged with the card's id. Drawn at the

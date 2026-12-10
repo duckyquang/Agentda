@@ -618,7 +618,7 @@ describe('sending from the chat page', () => {
     for (const card of ['answered-already', elsewhere.id]) {
       const refused = await post(s, { bot: 'chief', text: 'yes', card })
       expect(refused.status).toBe(409)
-      expect((await refused.json()).error).toBe('that card was answered or ran out of time before this reached it, so this answer was not used')
+      expect((await refused.json()).error).toBe('that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used')
     }
     expect(s.sent).toEqual([])
     expect(s.queue.open()).toHaveLength(2)
@@ -718,7 +718,7 @@ describe('speaking from the panel', () => {
     const res = await speak(s, `bot=chief&card=${older.id}`)
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({
-      error: 'that card was answered or ran out of time before this reached it, so this answer was not used',
+      error: 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used',
       text: 'Yes.',
     })
     expect(s.sent).toEqual([])

@@ -98,7 +98,7 @@ export type BrowserControl = 'take-over' | 'hand-back' | null
 
 const UI_DIR = fileURLToPath(new URL('../../desktop/ui', import.meta.url))
 
-const TOO_LATE = 'that card was answered or ran out of time before this reached it, so this answer was not used'
+const TOO_LATE = 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used'
 
 const ALLOWED_HOSTS = [
   '127.0.0.1',

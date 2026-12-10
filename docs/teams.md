@@ -37,8 +37,8 @@ person.
 
 Every decision a human makes is recorded with their platform and account id in the same row
 as the decision, not a join away from it. Decisions no human made — an auto-approved read,
-a timeout, an ungranted tool — have no name against them, because attributing those to
-somebody would be a lie.
+a timeout, an ungranted tool, a withdrawn card — have no name against them, because
+attributing those to somebody would be a lie.
 
 `/audit` shows it in chat, and the control panel's audit view (`/advanced`) has a **who**
 column.

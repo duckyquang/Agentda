@@ -351,7 +351,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .step .tag { color: var(--ink-2); }
 .step .dot { width: 6px; height: 6px; }
 .step[data-state="run"], .step[data-state="wait"] { color: var(--ink); }
-.step[data-state="fail"] .what, .step[data-state="denied"] .what { color: var(--ink); }
+.step[data-state="fail"] .what, .step[data-state="denied"] .what, .step[data-state="withdrawn"] .what { color: var(--ink); }
 .step[data-state="wait"] .mark { color: var(--blue-ink); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; flex: none; }
 
@@ -1399,7 +1399,7 @@ function setStep(li, state) {
     // One spinner per turn, on its summary; a step under way is a still dot.
     state === 'run' || state === 'wait' ? h('span', { class: 'dot' }) : state === 'ok' ? icon('check') : icon('cross'),
   )
-  tag.textContent = state === 'fail' ? 'failed' : state === 'denied' ? 'denied' : ''
+  tag.textContent = state === 'fail' ? 'failed' : state === 'denied' || state === 'withdrawn' ? state : ''
 }
 
 // Nothing runs while a card waits on the person, so the turn says that rather
@@ -1672,8 +1672,11 @@ async function answer(card, decision, instruction) {
 // From a resolved event, a logged note's meta, or this page's own answer: each
 // says how the card was answered.
 function outcome(title, r) {
-  if (r.gone) return [`Already answered somewhere else, or expired · ${title}`, 'cross']
+  if (r.gone) return [`Already answered somewhere else, expired or withdrawn · ${title}`, 'cross']
   if (r.amendment) return [`Asked for a change · ${title}: “${r.amendment}”`, 'cross']
+  // Nobody answered it: the bot stopped first, so what it asked cannot run.
+  // Not named, since a card in this thread may be another bot's.
+  if (r.source === 'withdrawn') return [`Withdrawn: the bot stopped before you answered · ${title}`, 'cross']
   const yes = r.decision === 'allow'
   if (r.source === 'human-text') return [`${yes ? 'Approved' : 'Denied'} by your reply · ${title}`, yes ? 'check' : 'cross']
   if (r.source === 'timeout') return [`Denied automatically · ${title}`, 'cross']
@@ -1692,7 +1695,7 @@ function settle(card, r) {
   const done = h('details', { class: 'done' }, summary, h('div', { class: 'done-body' }, body))
   card.el.replaceWith(done)
   card.el = done
-  if (card.step) setStep(card.step, r.decision === 'allow' && !r.gone ? 'run' : 'denied')
+  if (card.step) setStep(card.step, r.decision === 'allow' && !r.gone ? 'run' : r.source === 'withdrawn' ? 'withdrawn' : 'denied')
   paintTurn(card.turn)
   if (had) summary.focus()
   announce(line)

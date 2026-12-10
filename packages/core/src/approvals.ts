@@ -11,6 +11,8 @@ export interface ApprovalRequest {
   input: unknown
   reason: string
   expiresAt: number
+  // The turn that asked, when the caller named one (see startRun).
+  run?: string
 }
 
 export interface Resolution {
@@ -25,6 +27,8 @@ export interface Resolution {
   amendment?: string
 }
 
+const GONE = 'the CLI that asked had stopped'
+
 // The gate's runtime half: turns a decision into a resolved outcome, blocking on
 // a human when the gate says so, and writing the audit row in the SAME call —
 // the co-location NFR-3 depends on. Nothing here talks to a specific chat
@@ -32,6 +36,11 @@ export interface Resolution {
 // wherever the human is.
 export class ApprovalQueue {
   private waiting = new Map<string, { req: ApprovalRequest; resolve: (r: Resolution) => void; timer: NodeJS.Timeout }>()
+  // Turns under way, by the run id their calls carry. A CLI killed while its
+  // hook waits on a card leaves the hook behind, and the card stayed open for
+  // the whole timeout: a yes given to it was logged as allowed for a call
+  // nothing would ever run.
+  private runs = new Set<string>()
 
   constructor(
     private db: Db,
@@ -59,16 +68,38 @@ export class ApprovalQueue {
       .run(req.bot, req.chat, req.tool, JSON.stringify(req.input ?? null), r.decision, r.source, mode, r.reason ?? null, r.by ?? null)
   }
 
+  startRun(run: string): void {
+    this.runs.add(run)
+  }
+
+  // The turn is over, so its cards are withdrawn. Forgotten before they are
+  // settled: a call that reaches the gate from here on is refused in request.
+  endRun(run: string): void {
+    this.runs.delete(run)
+    for (const { req } of [...this.waiting.values()]) {
+      if (req.run === run) this.settle(req.id, { decision: 'deny', source: 'withdrawn', reason: GONE })
+    }
+  }
+
   // The one entry point. Returns only after the decision is final AND logged.
   async request(
-    args: { bot: string; chat?: string | null; tool: string; input: unknown },
+    args: { bot: string; chat?: string | null; tool: string; input: unknown; run?: string },
     policy: BotPolicy,
     forceAsk = false,
   ): Promise<Resolution> {
     const chat = args.chat ?? null
-    const outcome = decide(args.tool, policy, forceAsk)
     const mode: Mode = forceAsk ? 'ask' : policy.mode
 
+    // From a turn that has ended, or one this process never started: a hook
+    // left behind by a killed CLI, say. Nobody is asked, since nothing is left
+    // to carry out a yes.
+    if (args.run !== undefined && !this.runs.has(args.run)) {
+      const res: Resolution = { decision: 'deny', source: 'withdrawn', reason: GONE }
+      this.log({ ...args, chat }, mode, res)
+      return res
+    }
+
+    const outcome = decide(args.tool, policy, forceAsk)
     if (outcome.kind === 'allow') {
       const res: Resolution = { decision: 'allow', source: outcome.source, reason: outcome.reason }
       this.log({ ...args, chat }, mode, res)
@@ -90,6 +121,7 @@ export class ApprovalQueue {
       input: args.input,
       reason: outcome.reason,
       expiresAt: Date.now() + this.timeoutMs,
+      run: args.run,
     }
     this.db
       .prepare(

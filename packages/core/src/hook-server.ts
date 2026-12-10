@@ -15,8 +15,8 @@ import type { BotPolicy } from './gate'
 // shim that POSTs the hook payload to this loopback server and prints whatever
 // verdict comes back.
 //
-// Loopback-only + a per-run secret in the URL path: anything else on the machine
-// could otherwise answer approvals.
+// Loopback-only + a per-process secret in the URL path: anything else on the
+// machine could otherwise answer approvals.
 export class HookServer {
   private server: Server
   private port = 0
@@ -39,7 +39,10 @@ export class HookServer {
       // policy, ran unattended, and landed in the audit log under that bot's
       // name. The settings file each turn hands its CLI carries the bot's id,
       // so the gate always knows who is asking.
-      const match = req.url?.match(new RegExp(`^/hook/${this.secret}/(claude|codex)(?:/([^/]+))?$`))
+      //
+      // Then which turn: a CLI killed while its hook waits leaves the hook
+      // running, and only the turn's id lets the queue withdraw that card.
+      const match = req.url?.match(new RegExp(`^/hook/${this.secret}/(claude|codex)(?:/([^/]+)(?:/([^/]+))?)?$`))
       if (!match || req.method !== 'POST') {
         res.writeHead(404).end()
         return
@@ -57,8 +60,9 @@ export class HookServer {
           // Decoded in here: a malformed escape throws, and outside this try
           // nothing would catch it short of the daemon going down.
           const ctx = this.resolveContext(payload.session_id, match[2] ? decodeURIComponent(match[2]) : undefined)
+          const run = match[3] ? decodeURIComponent(match[3]) : undefined
           const r = await this.queue.request(
-            { bot: ctx.bot, chat: ctx.chat, tool: payload.tool_name, input: payload.tool_input },
+            { bot: ctx.bot, chat: ctx.chat, tool: payload.tool_name, input: payload.tool_input, run },
             ctx.policy,
             ctx.paused,
           )
@@ -107,14 +111,16 @@ export class HookServer {
   // Returns the settings path Claude Code loads with --settings. The shim it
   // writes is also what Codex needs (as a bare command path), so both providers
   // are served from one call — see shimPath().
-  writeSettings(dir?: string, provider: 'claude' | 'codex' = 'claude', bot?: string): string {
+  writeSettings(dir?: string, provider: 'claude' | 'codex' = 'claude', bot?: string, run?: string): string {
     const d = dir ?? mkdtempSync(join(tmpdir(), 'agentda-hook-'))
     mkdirSync(d, { recursive: true }) // callers pass a path that may not exist yet
     const shim = join(d, `gate-${provider}.sh`)
     const client = join(d, `gate-${provider}.mjs`)
     const timeoutSec = Math.ceil(this.queue.timeoutMs / 1000) + 30
-    // Written per turn, so the bot in the path is the bot whose turn it is.
-    const url = `http://127.0.0.1:${this.port}/hook/${this.secret}/${provider}${bot ? `/${encodeURIComponent(bot)}` : ''}`
+    // Written per turn, so the bot and the run in the path are the ones whose
+    // turn it is.
+    const who = bot ? `/${encodeURIComponent(bot)}${run ? `/${encodeURIComponent(run)}` : ''}` : ''
+    const url = `http://127.0.0.1:${this.port}/hook/${this.secret}/${provider}${who}`
 
     // The client is Node rather than curl. Node is guaranteed present (the
     // daemon runs on it) and behaves identically everywhere, whereas curl's
@@ -192,8 +198,8 @@ process.stdin.on('end', async () => {
   }
 
   // Codex takes the hook as a command path rather than a settings file.
-  shimPath(dir: string, provider: 'claude' | 'codex' = 'codex', bot?: string): string {
-    this.writeSettings(dir, provider, bot)
+  shimPath(dir: string, provider: 'claude' | 'codex' = 'codex', bot?: string, run?: string): string {
+    this.writeSettings(dir, provider, bot, run)
     return join(dir, `gate-${provider}.sh`)
   }
 }

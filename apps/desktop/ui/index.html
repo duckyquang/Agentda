@@ -268,11 +268,11 @@ async function decide(id, decision) {
   const owner = (state.pending.find((p) => p.id === id) || {}).bot || current
   const r = await api('/api/approve', { method: 'POST', body: JSON.stringify({ id, decision }) })
   state.pending = state.pending.filter((p) => p.id !== id)
-  // A request that already timed out cannot be approved after the fact; saying
-  // otherwise would tell the user the opposite of what happened.
+  // A request that already timed out or was withdrawn cannot be approved after
+  // the fact; saying otherwise would tell the user the opposite of what happened.
   push(owner, 'sys', r.settled
     ? `you ${decision === 'allow' ? 'approved' : 'denied'} it`
-    : 'too late — that request had already expired (denied)')
+    : 'too late — that request had already expired or been withdrawn (denied)')
   render()
 }
 
@@ -282,7 +282,7 @@ async function amend(id, instruction) {
   const owner = (state.pending.find((p) => p.id === id) || {}).bot || current
   const r = await api('/api/approve', { method: 'POST', body: JSON.stringify({ id, decision: 'amend', instruction }) })
   state.pending = state.pending.filter((p) => p.id !== id)
-  push(owner, 'sys', r.settled ? `sent back: ${instruction}` : 'too late — that request had already expired (denied)')
+  push(owner, 'sys', r.settled ? `sent back: ${instruction}` : 'too late — that request had already expired or been withdrawn (denied)')
   render()
 }
 

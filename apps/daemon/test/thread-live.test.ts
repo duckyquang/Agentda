@@ -65,9 +65,11 @@ const model = createServer((req, res) => {
 
 // The claude command, as a CLI that runs tools in parallel uses its gate: it
 // asks about two notes at once, then says how each was answered. It writes
-// nothing and reaches nothing but the gate.
+// nothing and reaches nothing but the gate, and its pid, for a test that
+// kills it.
 const CLAUDE = `import { spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+writeFileSync(new URL('claude.pid', import.meta.url), String(process.pid))
 const settings = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--settings') + 1], 'utf8'))
 const hook = settings.hooks.PreToolUse[0].hooks[0].command
 const notes = [{ file: 'people.md', content: 'Manager: Lena Park' }, { file: 'places.md', content: 'Gym: Elm Street' }]
@@ -452,6 +454,45 @@ describe.runIf(live)('two cards open in one thread', () => {
   }, 60_000)
 })
 
+describe.runIf(live)('a CLI killed with its cards open', () => {
+  // A SIGKILL takes the CLI and leaves its hooks waiting on the gate. Nothing
+  // is left to run either call, so both cards go as the turn ends rather than
+  // when they time out, and the page has them settled before the end that
+  // would turn their waiting steps into ✓.
+  it('withdraws both cards, notes it in the thread, and does it before the turn ends', async () => {
+    expect((await d().api('POST', '/api/setup/use', { provider: 'claude' })).body).toEqual({ ok: true })
+    try {
+      const asked = d().seen.length
+      expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'keep both notes' })).status).toBe(202)
+      const cards = await until(() => {
+        const cards = d().seen.slice(asked).filter((e) => e.event === 'approval').map((e) => e.data)
+        return cards.length === 2 ? cards : undefined
+      }, 30_000, 'two cards')
+      process.kill(Number(readFileSync(join(root, 'claude.pid'), 'utf8')), 'SIGKILL')
+      for (const card of cards) {
+        expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({ id: card.id, decision: 'deny', source: 'withdrawn' })
+      }
+      await quiet()
+      const { messages, pending } = (await d().api('GET', CHAT)).body
+      expect(pending).toEqual([])
+      expect((messages as any[]).slice(-3).map((m) => [m.text, m.meta])).toEqual([
+        ...cards.map((c: any) => [
+          'Withdrawn — mcp__agentda__memory_write: the CLI that asked had stopped.',
+          { kind: 'approval', approval: c.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'withdrawn' },
+        ]),
+        ['killed: claude was killed by SIGKILL', expect.objectContaining({ kind: 'error', error: 'killed', provider: 'claude' })],
+      ])
+      const after = d().seen.slice(asked)
+      const end = after.findIndex((e) => e.event === 'activity' && e.data.kind === 'end')
+      const resolved = after.flatMap((e, i) => (e.event === 'resolved' ? [i] : []))
+      expect(resolved).toHaveLength(2)
+      expect(end).toBeGreaterThan(Math.max(...resolved))
+    } finally {
+      expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
+    }
+  }, 60_000)
+})
+
 describe.runIf(live)('the panel’s mic', () => {
   // The route sends what was heard the way typed words go. A transcriber that
   // sent it as well put every spoken message in the thread, and before the
@@ -617,6 +658,8 @@ describe.runIf(live)('the daemon stopping', () => {
       'timeout',
       'human-text',
       'human-tap',
+      'withdrawn',
+      'withdrawn',
       'human-text',
       'human-tap',
       'human-text',

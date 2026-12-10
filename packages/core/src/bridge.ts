@@ -150,8 +150,8 @@ export class Bridge {
     if (ref) this.cards.set(req.id, ref)
   }
 
-  // When an approval resolves without a tap (timeout, pause, shutdown) the card
-  // must stop showing live buttons.
+  // When an approval resolves without a tap (timeout, pause, shutdown, a
+  // withdrawal) the card must stop showing live buttons.
   async closeCard(id: string, outcome: string): Promise<void> {
     const ref = this.cards.get(id)
     if (!ref) return

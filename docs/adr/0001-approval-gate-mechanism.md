@@ -74,3 +74,24 @@ deny / allow / timeout-to-deny end to end against the real binary.
   `codex` hook printed nothing, its allow, at 305.8 s.
   `packages/core/test/hook-server-live.test.ts` holds both to that and takes about
   5 minutes, so it runs only with `AGENTDA_LIVE=1` and is not on the CI live list.
+- **2026-12-10: a card whose CLI has gone is withdrawn.** A CLI killed while its hook
+  waited on a card left the hook running and the card open for the whole approval
+  window, and a yes given meanwhile was audited as allow for a call that would never run.
+  Each turn attempt now has a run id, carried in the hook URL as
+  `/hook/<secret>/<cli>/<bot>/<run>` and on the gate call our own loop makes. When the
+  attempt ends, however it ended, the queue settles every card the run left open as deny
+  with the source `withdrawn` and the reason "the CLI that asked had stopped", through the
+  same code path that audits every other decision. A call that reaches the gate after its
+  run has ended, or from a run this daemon never started, is refused the same way and
+  raises no card: a hook still on its way when its CLI is killed would otherwise raise a
+  card after the turn is over. The server does not watch
+  the shim's connection instead: `req` closes as soon as the body is read, a shim
+  orphaned by a SIGKILL keeps the socket open, and a shim that died while its CLI lives
+  is read by the CLI as proceed. The withdrawal waits for the CLI adapter to end, which
+  is after the child's `close`, so an orphan holding the CLI's stdout or stderr delays it.
+  Measured with the runner, the real gate server and shim, and a stand-in `claude` that
+  is killed while its hook waits (neither CLI is installed here; Apple M4 Pro, Node
+  22.22.0): before, the hook was still running, its card open, at the 20 s cap; after,
+  it printed the withdrawal's deny and exited 5.3 to 5.7 ms after the kill, over five
+  runs. `packages/core/test/runner.test.ts` and `hook-server.test.ts` hold this, and
+  `apps/daemon/test/thread-live.test.ts` holds it through the daemon.

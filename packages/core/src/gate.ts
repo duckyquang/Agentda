@@ -4,7 +4,9 @@
 // tool call routes through decide() (PRD FR-19/FR-20/FR-44).
 
 export type Mode = 'ask' | 'auto'
-export type DecisionSource = 'auto-class' | 'auto-mode' | 'human-tap' | 'human-text' | 'timeout' | 'standing-rule'
+// 'withdrawn' is a card the turn that asked for it no longer needs: the CLI
+// stopped before anyone answered, so there is nothing left to run the call.
+export type DecisionSource = 'auto-class' | 'auto-mode' | 'human-tap' | 'human-text' | 'timeout' | 'standing-rule' | 'withdrawn'
 
 export interface BotPolicy {
   mode: Mode

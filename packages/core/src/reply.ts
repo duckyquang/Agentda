@@ -1,3 +1,5 @@
+import { said } from './voice'
+
 // Free-text approval answers (PRD FR-21). Buttons are the primary path, but a
 // card that arrives while you are typing deserves a typed answer, and voice
 // notes transcribe to text — so "yes", "nope", and "approve but cc anna" all
@@ -21,8 +23,9 @@ const NO = /^(n|no|nope|nah|stop|don'?t|deny|denied|reject(ed)?|cancel|abort|�
 const NO_MORE = /^(don'?t|do not|stop|cancel|abort|deny|reject)\b/
 const NO_BREAK = /^(no|nope|nah)\b\s*[,.;:—-]/
 
-// "approve but cc anna" / "yes, and use the other address" / "ok except drop the attachment"
-const AMEND = /^(y|yes|yeah|yep|ok|okay|sure|approve[d]?|allow)\b[\s,]*(?:but|and|with|except|only|-)\s+(.{2,})$/s
+// "approve but cc anna" / "Yes, and use the other address." / "ok except drop the attachment".
+// Any case, since a transcriber writes a spoken one as a sentence.
+const AMEND = /^(y|yes|yeah|yep|ok|okay|sure|approve[d]?|allow)\b[\s,]*(?:but|and|with|except|only|-)\s+(.{2,})$/is
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/[.!]+$/, '')
 
@@ -35,7 +38,8 @@ export function parseApprovalReply(text: string): ApprovalReply | undefined {
   if (NO.test(t) || NO_MORE.test(t) || NO_BREAK.test(t)) return { kind: 'deny' }
   if (YES.test(t)) return { kind: 'allow' }
   const m = AMEND.exec(text.trim())
-  if (m) return { kind: 'amend', instruction: m[2].trim() }
+  // "Yes, and [inaudible]" asked for a change nobody heard.
+  if (m && said(m[2])) return { kind: 'amend', instruction: m[2].trim() }
   return undefined
 }
 

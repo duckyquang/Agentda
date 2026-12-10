@@ -30,6 +30,21 @@ describe('parseApprovalReply', () => {
     })
   })
 
+  // A transcriber starts a sentence with a capital and ends it with a full stop.
+  it('reads an amendment however it is capitalised', () => {
+    expect(parseApprovalReply('Approve but cc anna@example.com')).toEqual({ kind: 'amend', instruction: 'cc anna@example.com' })
+    expect(parseApprovalReply(' Yes, but call the file contacts.md.\n')).toEqual({ kind: 'amend', instruction: 'call the file contacts.md.' })
+    expect(parseApprovalReply('OK - send it to Bob')).toEqual({ kind: 'amend', instruction: 'send it to Bob' })
+  })
+
+  // [inaudible] is words nobody made out, so the change asked for wasn't heard.
+  it('reads no amendment in a change made only of tags and asides', () => {
+    for (const s of ['yes, and [inaudible]', 'Yes, but [inaudible].', 'Yes but (laughs)', 'ok - [Music] (applause)', 'yes, and ...']) {
+      expect(parseApprovalReply(s), s).toBeUndefined()
+    }
+    expect(parseApprovalReply('Yes, but [inaudible] cc Anna')).toEqual({ kind: 'amend', instruction: '[inaudible] cc Anna' })
+  })
+
   it('treats a qualified no as a plain no, never an amendment', () => {
     // "don't send it but cc anna" approves nothing; reading it as an amendment
     // would turn a refusal into a modified go-ahead.

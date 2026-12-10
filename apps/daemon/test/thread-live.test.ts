@@ -574,6 +574,26 @@ describe.runIf(live)('a message that answered a card', () => {
     expect([yes.role, yes.text, yes.meta]).toEqual(['user', 'yes', { answers: card.id }])
     expect(note.meta.approval).toBe(card.id)
   }, 60_000)
+
+  // Written the way a transcriber writes it, with a capital and a full stop.
+  it('sends the card a spoken answer names back for the change it asks for', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect(await speak(' Yes, but call the file contacts.md.\n', `bot=assistant&card=${card.id}`)).toEqual({
+      status: 200,
+      body: { text: 'Yes, but call the file contacts.md.' },
+    })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'deny',
+      source: 'human-text',
+      by: 'desktop',
+      amendment: 'call the file contacts.md.',
+    })
+    await quiet()
+    const [said, note] = ((await d().api('GET', CHAT)).body.messages as any[]).slice(-3)
+    expect([said.role, said.text, said.meta]).toEqual(['user', 'Yes, but call the file contacts.md.', { answers: card.id }])
+    expect(note.text).toBe('Sent back for a change: call the file contacts.md. — expect a revised mcp__agentda__memory_write card.')
+  }, 60_000)
 })
 
 describe.runIf(live)('the daemon stopping', () => {
@@ -601,6 +621,7 @@ describe.runIf(live)('the daemon stopping', () => {
       'human-tap',
       'human-text',
       'human-tap',
+      'human-text',
       'human-text',
       'timeout',
     ])

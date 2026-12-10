@@ -69,20 +69,31 @@ machine, so the local backend has **not** been run end to end against real audio
 hosted backend has not been run against a real key. Both are listed in
 [USER_REQUEST.md](../../USER_REQUEST.md).
 
+A spoken amendment goes on as words when its transcript starts with a capital, as in
+"Approve but cc Anna.", since the reply parser reads an amendment only when its first word
+is in lowercase ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
+
 ## Later changes
 
-- **2026-12-10: a recording with no speech in it is nothing heard.** `whisper.cpp` marks
-  what isn't speech in square brackets, `[BLANK_AUDIO]` for silence, and a hosted
-  transcriber can hear silence as a lone full stop. Both used to go on as words, so a
-  silent voice note started a turn, and "[BLANK_AUDIO] yes" was not read as an answer to
-  the card. The bracketed marks are now dropped, and on either backend a transcript with
-  no letter or digit outside `(…)` asides counts as nothing heard, as does local whisper
-  printing nothing, which used to fail with "transcription came back empty". Telegram then
-  replies "I didn't hear anything in that voice note." and hands nothing on, and the
-  desktop mic gets "nothing was heard in that recording". Every bracketed mark goes, so
-  "Yes [inaudible]" now answers a card as a yes and shows as "Yes", though the transcriber
-  couldn't make out part of it. Whether to drop only the marks for silence and noise is
-  open ([USER_REQUEST.md](../../USER_REQUEST.md), item 14). Checked with hand-written
-  transcripts, a stubbed OpenAI and stand-in `whisper-cli` and `ffmpeg`
+- **2026-12-10: a recording with no speech in it is nothing heard, and only the marks that
+  say nobody spoke are dropped.** `whisper.cpp` marks what isn't speech in square brackets,
+  `[BLANK_AUDIO]` for silence, and a hosted transcriber can hear silence as a lone full
+  stop. Both used to go on as words, so a silent voice note started a turn, and
+  "[BLANK_AUDIO] yes" was not read as an answer to the card. Now, on either backend, a
+  transcript with no letter or digit outside its `[…]` tags and `(…)` asides counts as
+  nothing heard, as does local whisper printing nothing, which used to fail with
+  "transcription came back empty". Telegram then replies "I didn't hear anything in that
+  voice note." and hands nothing on, and the desktop mic gets "nothing was heard in that
+  recording". Otherwise only a tag or aside holding just `blank_audio` (or `blank audio`),
+  `silence`, `music` or `noise` is dropped, in any case, with spaces allowed inside and
+  wherever it is. So "[BLANK_AUDIO] yes", "[Music] yes", "Yes [ Silence ]" and
+  "Yes [Music]" answer a card as a yes. Whether a mark for music or noise after the yes
+  should still let it through is open ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
+  Every other mark stays as the transcriber wrote it, since one such as `[inaudible]`
+  stands for words nobody made out: "Yes [inaudible]", "Yes [laughs]" and
+  "(upbeat music) yes" go on as words, and the card waits for a tap or a clean yes. A first
+  version dropped every `[…]` tag, and with it a spoken "Yes [inaudible]" approved a card
+  on a real daemon with a stand-in transcriber. Checked with hand-written transcripts, a
+  stubbed OpenAI and stand-in `whisper-cli` and `ffmpeg`
   (`packages/core/test/voice.test.ts`, `apps/daemon/test/telegram.test.ts`,
   `apps/daemon/test/thread-live.test.ts`), not on real audio.

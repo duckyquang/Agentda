@@ -514,9 +514,11 @@ Full walkthrough in [docs/discord.md](docs/discord.md).
 
 ## 12. Voice: two binaries and a model file
 
-**What this unlocks:** answering an approval card by voice — "yes", or "approve but cc
-Anna" — from your phone. The pipeline is built and tested with the network stubbed, but the
-transcriber has never been run on real audio, because neither tool is installed here.
+**What this unlocks:** answering an approval card by voice, "yes" or "no", from your phone.
+The pipeline is built and tested with the network stubbed, but the transcriber has never
+been run on real audio, because neither tool is installed here. A spoken amendment such as
+"approve but cc Anna" doesn't work yet: a transcript usually starts it with a capital, and
+then it goes to the bot as words (item 14).
 
 This one isn't a credential; it's software on your machine, which is why I'm asking rather
 than doing it. **Say the word and I'll run it for you** — or run it yourself:
@@ -576,7 +578,7 @@ runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
 
 **What this decides:** fourteen things I could fix more than one way, or leave. Each changes
 how something behaves, so I left each as it is. None of them blocks the MVP, and the last
-six, about voice and the control panel, don't touch the chat page.
+five, about voice and the control panel, don't touch the chat page.
 
 **The token on `--open`'s command line.** `pnpm start --open` hands the printed link, token
 and all, to the program that opens your browser (`open` on macOS, `xdg-open` on Linux).
@@ -629,16 +631,21 @@ messages of yours in a row also happen when you send twice while it's busy. Sinc
 out, but an amendment such as "approve but cc Anna" answers a card too, and would go with
 them unless it's kept.
 
-**A mark next to a spoken yes.** Whatever the transcriber writes in square brackets is
-dropped before the words are read, so "[BLANK_AUDIO] yes" answers a card. A mark such as
-`[inaudible]` can stand for words it couldn't make out, and dropping it turns
-"Yes [inaudible]" into a yes that approves the card and shows as "Yes". An aside in
-parentheses is kept, so "Yes (laughs)" stays words and leaves the card open, while
-"Yes [laughs]" approves it. Dropping only the marks for silence and noise, such as
-`[BLANK_AUDIO]` and `[MUSIC]`, would keep "Yes [inaudible]" as words and the card open, but
-a yes next to any other mark would then go to the bot as words, to be tapped or said again.
-Whether whisper.cpp writes `[inaudible]` at all isn't known: it hasn't run on real audio
-here (item 12).
+**An amendment that starts with a capital.** Typed at a card as a message, "approve but cc
+Anna" sends the card back with "cc Anna" as the change to make. "Approve but cc Anna", as a
+phone keyboard types it and a transcriber usually writes it, goes to the bot as words and
+leaves the card open, since the parser reads an amendment only when its first word is in
+lowercase. The chat page's "Ask for a change" and the panel's "…or say what to change" box
+don't go through the parser, but a spoken amendment does, so it doesn't work (item 12).
+Reading a capital too would fix that, but "Yes, and [inaudible]" would then send a card
+back with "[inaudible]" as the change, as "yes, and [inaudible]" already does, unless an
+amendment made only of such marks is refused.
+
+**Music or noise after a spoken yes.** The marks for silence, music and noise are dropped
+wherever they are in a transcript, so "Yes [Music]" and "Yes [NOISE]" approve the card, as
+"Yes [ Silence ]" does. Music could cover words said after the yes, such as "but cc Anna".
+Keeping a mark for music or noise that comes after the words would leave such a yes as
+words, and the card open for a tap or a clean yes.
 
 **When the panel's mic picks its card.** A spoken yes names the newest card the panel shows
 when the recording stops, so a card drawn while you're still speaking is the one it names.
@@ -659,13 +666,6 @@ in the right place, and the second says it came from the mic.
 **A lost connection in the panel.** If the daemon can't be reached, a typed message or a
 recording is lost without a word, though a typed one already shows in the thread. Fixing
 that means an error path across the whole panel.
-
-**The panel's checklist after an approval.** After any approval, the tool's row in the
-panel's checklist stays on its waiting mark (◷), and an empty checklist is left below the
-card's note ([evidence](docs/evidence/mvp-live-2026-12-10.md#12-the-third-fix-wave)). The
-note reaches the panel before the card's `resolved` event, and the panel marks a tool only
-in a checklist that is the newest thing in the thread. Fixing it means marking the tool in
-the checklist that holds it, wherever that is, and not leaving an empty one behind.
 
 ### Then tell me
 

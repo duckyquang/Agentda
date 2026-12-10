@@ -229,6 +229,25 @@ export function machineEnv(): Record<string, string> {
   return env
 }
 
+// How long a tool call may run before the model is told it failed. The SDK's
+// own 60 s cut short the code server's bash, which may be given 600 s, and the
+// model heard "failed" while the command ran on, so it could run it again. A
+// shipped tool with a clock of its own stops what it started when that runs
+// out, and says so; this waits a minute past the longest of those.
+// MCP_TOOL_TIMEOUT, which the Claude provider hands its CLI, sets it here too.
+// Node fires a timer set past 2^31 - 1 ms at once, so that is the most it can be.
+export function toolTimeout(raw = process.env.MCP_TOOL_TIMEOUT): number {
+  const ms = Math.floor(Number(raw))
+  return ms > 0 ? Math.min(ms, 2 ** 31 - 1) : 11 * 60_000
+}
+
+// A limit as the model reads it: "11 minutes", or "90 seconds" when it is not
+// whole minutes.
+export function inWords(ms: number): string {
+  const [n, unit] = ms % 60_000 ? [ms / 1000, 'second'] : [ms / 60_000, 'minute']
+  return `${n} ${unit}${n === 1 ? '' : 's'}`
+}
+
 // MCP servers for the loop: connect, list tools, call them. Tool names are
 // prefixed mcp__<server>__<tool> so one gate policy covers every provider.
 class MpcTools {
@@ -311,11 +330,20 @@ class MpcTools {
   // a failure, including a result the server itself marked as an error.
   async call(call: ToolCall): Promise<{ ok: boolean; text: string }> {
     const target = this.route.get(call.name)!
+    const timeout = toolTimeout()
     try {
-      const res: any = await this.clients.get(target.server)!.callTool({ name: target.tool, arguments: call.input })
+      const res: any = await this.clients.get(target.server)!.callTool({ name: target.tool, arguments: call.input }, undefined, { timeout })
       const parts = (res.content ?? []).map((c: any) => (c.type === 'text' ? c.text : `[${c.type}]`))
       return { ok: !res.isError, text: parts.join('\n') || '(no output)' }
     } catch (err) {
+      // Our own limit, which the SDK words as "Request timed out", reads as a
+      // call that did nothing, and a model told that runs it again. The SDK's
+      // timer puts the limit in the error. A server can send the same code back
+      // itself, and then it did answer.
+      const e = err as { code?: unknown; data?: { timeout?: unknown } }
+      if (e.code === ErrorCode.RequestTimeout && e.data?.timeout === timeout) {
+        return { ok: false, text: `Tool failed: no answer within ${inWords(timeout)}; what it started may still be running, so check before you run it again.` }
+      }
       return { ok: false, text: `Tool failed: ${(err as Error).message}` }
     }
   }

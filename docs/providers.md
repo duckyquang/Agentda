@@ -102,12 +102,24 @@ How the loop behaves, the same for all five:
 - A denied call gets `Denied: the human refused this action.` back, or the reason you gave.
   Any other calls in the same reply are not run, and get
   `Not run: an earlier call in this step was denied.`
-- A tool call gets 60 s, the MCP SDK's default, and the loop sets no other limit. A call
-  that takes longer comes back to the model as `Tool failed: MCP error -32001: Request
-  timed out`, though what it started may still finish: on 2026-12-10, with a real code
-  server and a scripted model, `sleep 70 && touch marker` was reported failed after
-  60.29 s and the marker was there at 76.0 s. So a model told that a long command failed
-  may run it again. The code server's `bash` allows 120 s by default.
+- A tool call gets 11 minutes, or as many milliseconds as `MCP_TOOL_TIMEOUT` says when
+  it's set in the daemon's environment (`.env.local` or the shell), up to 2^31 - 1, the
+  longest timer Node keeps. That outlasts every shipped tool with a limit of its own: the
+  code server's `bash` takes 120 s unless asked for more, up to 600 s, and then kills
+  what it started and says so. A call still going at the limit comes back to the model
+  with the limit in it: `Tool failed: no answer within 11 minutes; what it started may
+  still be running, so check before you run it again.` The limit used to be the MCP
+  SDK's 60 s, and a call past it came back as `Tool failed: MCP error -32001: Request
+  timed out` while what it started ran on: on 2026-12-10, with a real code server and a
+  scripted model, `sleep 70 && touch marker` was reported failed after 60.29 s, and the
+  marker was there at 76.0 s.
+- A server that hangs holds its bot's turn, and the messages queued behind it, for the
+  whole limit on every call. Nothing ends the turn sooner but stopping the daemon. The
+  desktop server sets no limit of its own, and the connectors and mail give up only on a
+  connection that goes quiet, so a call to one of those can still be running when the
+  model is told. On the `claude` provider the same variable is the CLI's tool limit, so
+  it has to stay above the approval window, 30 minutes by default, or the CLI drops a
+  card someone is still deciding on.
 - Text streams as the model writes it. In a bot's own thread on the chat page, the last 40
   messages, up to 24,000 characters (6,000 for Ollama), are sent again with each turn,
   since these providers keep no session. A turn from a chat bridge or a webhook gets none.

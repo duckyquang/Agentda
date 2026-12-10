@@ -12,7 +12,7 @@ export {
   type ToolSpec,
 } from './clients'
 export { gemini, GeminiClient } from './gemini'
-export { ApiAdapter, type ApiTurnOptions, machineEnv } from './loop'
+export { ApiAdapter, type ApiTurnOptions, machineEnv, toolTimeout } from './loop'
 export { OllamaClient } from './ollama'
 export { openai, OpenAIResponsesClient } from './openai'
 export { apiAdapter, ollamaAdapter, ollamaModels, ollamaToolModels, PROVIDERS, providerSpec } from './registry'

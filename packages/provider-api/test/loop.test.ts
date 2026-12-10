@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { amendmentReason } from '@agentda/core'
 import { getDefaultEnvironment } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ApiAdapter, classifyError, type ModelClient, type ModelReply, type Msg } from '../src/index'
+import { ApiAdapter, classifyError, type ModelClient, type ModelReply, type Msg, toolTimeout } from '../src/index'
+import { inWords } from '../src/loop'
 
 // SYNTHETIC: every model reply here is scripted by hand. The tools are real:
 // ./tool-server.ts, started over stdio the way the runner starts any MCP
@@ -593,6 +594,64 @@ describe('tool results', () => {
       { role: 'tool', id: '5', name: 'mcp__fixture__works', content: 'Denied: not that one', isError: true },
     ])
   }, 20_000)
+})
+
+describe('how long a tool call may run', () => {
+  it('outlasts the longest a shipped tool runs on its own clock, and takes MCP_TOOL_TIMEOUT when it is set', () => {
+    try {
+      // The code server's bash may be given up to 600 s, and kills what it
+      // started then. This waits a minute longer, so bash says so itself.
+      vi.stubEnv('MCP_TOOL_TIMEOUT', undefined)
+      expect(toolTimeout()).toBe(660_000)
+      vi.stubEnv('MCP_TOOL_TIMEOUT', '3600000')
+      expect(toolTimeout()).toBe(3_600_000)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    for (const raw of ['', '0', '-5', 'soon', '0.5']) expect(toolTimeout(raw), raw).toBe(660_000)
+    // Node fires a timer set any longer at once.
+    expect(toolTimeout('1e12')).toBe(2 ** 31 - 1)
+  })
+
+  it('tells the model a call that ran past it may still be running, so it checks before running it again', async () => {
+    vi.stubEnv('MCP_TOOL_TIMEOUT', '300')
+    try {
+      const model = scripted([{ toolCalls: [{ id: '1', name: 'mcp__fixture__works', input: { ms: 3000 } }] }, { text: 'ok' }])
+      const at: Record<string, number> = {}
+      const turn = new ApiAdapter(model).startTurn('go', { mcpConfig: fixture(), gate: async () => ({ decision: 'allow' }) })
+      for await (const e of turn) at[e.type] ??= Date.now()
+      expect(results(model)).toEqual([
+        {
+          role: 'tool',
+          id: '1',
+          name: 'mcp__fixture__works',
+          content: 'Tool failed: no answer within 0.3 seconds; what it started may still be running, so check before you run it again.',
+          isError: true,
+        },
+      ])
+      // Told at the limit, not when the call came back 3 s in.
+      expect(at.tool_result - at.tool_call).toBeLessThan(2000)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }, 20_000)
+
+  it('passes on a timeout a server sends back itself, in its own words, since it did answer', async () => {
+    // For something further along that ran out of time on the server's clock.
+    const model = scripted([{ toolCalls: [{ id: '1', name: 'mcp__fixture__throws', input: { code: -32001 } }] }, { text: 'ok' }])
+    await collect(new ApiAdapter(model).startTurn('go', { mcpConfig: fixture(), gate: async () => ({ decision: 'allow' }) }))
+    expect(results(model)).toEqual([
+      { role: 'tool', id: '1', name: 'mcp__fixture__throws', content: 'Tool failed: MCP error -32001: the server gave up', isError: true },
+    ])
+  }, 20_000)
+
+  it('words the limit the way a person would say it', () => {
+    expect(inWords(660_000)).toBe('11 minutes')
+    expect(inWords(60_000)).toBe('1 minute')
+    expect(inWords(90_000)).toBe('90 seconds')
+    expect(inWords(1000)).toBe('1 second')
+    expect(inWords(300)).toBe('0.3 seconds')
+  })
 })
 
 describe('a reply that did not simply finish', () => {

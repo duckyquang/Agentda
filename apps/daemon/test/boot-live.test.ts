@@ -3,6 +3,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
 import { afterAll, describe, expect, it } from 'vitest'
 
 // The daemon's entry point is a 600-line script that wires a gate server, a
@@ -200,25 +201,59 @@ describe.runIf(live)('the daemon actually starts', () => {
     expect(readFileSync(opened, 'utf8')).toBe('none\n')
   }, 120_000)
 
-  it('opens the printed link once in the browser when started with --open', async () => {
-    const root = botHome()
+  // The command that opens a browser shows its arguments to every user of the
+  // machine, so it gets a ticket the page trades once for the token.
+  it('hands the browser a one-time ticket when started with --open, never the token, and the page it opens signs in with it once', async () => {
+    // An empty home: the assistant installed there has no model yet, so a
+    // page that got in lands on the first step of setup.
+    const root = mkdtempSync(join(tmpdir(), 'agentda-boot-open-'))
+    roots.push(root)
+    mkdirSync(join(root, 'bots'))
     // Stand-ins for the commands that open a browser, which write down what
     // they were asked to open.
     const fake = join(root, 'fake-bin')
     mkdirSync(fake)
     for (const cmd of ['open', 'xdg-open']) writeFileSync(join(fake, cmd), '#!/bin/sh\necho "$@" >> "$OPENED"\n', { mode: 0o755 })
     const opened = join(root, 'opened.txt')
+    // What the stand-ins were handed is then opened in Chromium, launched as
+    // chat-ui-live launches it.
+    const browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.AGENTDA_CHROMIUM })
     const d = boot(root, { PATH: `${fake}:${process.env.PATH}`, OPENED: opened }, ['--open'])
-    const [, url] = await d.waitFor(/desktop UI at (\S+)/)
-    const started = Date.now()
-    while (!existsSync(opened) && Date.now() - started < 10_000) await new Promise((r) => setTimeout(r, 100))
-    d.child.kill('SIGTERM')
-    await d.exited
-    expect(readFileSync(opened, 'utf8')).toBe(`${url}\n`)
+    try {
+      const [, url] = await d.waitFor(/desktop UI at (\S+)/)
+      const started = Date.now()
+      while (!existsSync(opened) && Date.now() - started < 10_000) await new Promise((r) => setTimeout(r, 100))
+      const base = url.split('/?')[0]
+      const token = url.split('token=')[1]
+      // The printed link is as it was: the person's own terminal shows it, and
+      // the desktop shell reads it there.
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]{48}$/)
+      const handed = readFileSync(opened, 'utf8').split('\n').filter(Boolean)
+      expect(handed).toEqual([expect.stringMatching(/^http:\/\/127\.0\.0\.1:\d+\/\?ticket=[0-9a-f]{48}$/)])
+      expect(handed[0].startsWith(`${base}/`)).toBe(true)
+      expect(handed[0].includes(token)).toBe(false)
+
+      const page = await browser.newPage()
+      await page.goto(handed[0])
+      await page.getByRole('heading', { name: 'Choose a model' }).waitFor()
+      expect(page.url()).toBe(`${base}/`)
+      expect(await page.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(token)
+      const again = await browser.newPage()
+      await again.goto(handed[0])
+      await again.getByRole('heading', { name: 'This link was already used' }).waitFor()
+      const printed = await browser.newPage()
+      await printed.goto(url)
+      await printed.getByRole('heading', { name: 'Choose a model' }).waitFor()
+    } finally {
+      await browser.close()
+      d.child.kill('SIGTERM')
+      await d.exited
+    }
   }, 120_000)
 
   // The chat page links to the control panel without the token, and the panel
-  // takes the one the tab keeps: every route either calls still asks for it.
+  // takes the one the tab keeps: every route either calls still asks for it,
+  // but the one that trades a ticket for it.
   it('serves the chat page at / and the control panel at /advanced without the token, and nothing they call', async () => {
     const d = boot(botHome())
     const [, url] = await d.waitFor(/desktop UI at (\S+)/)

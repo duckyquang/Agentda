@@ -1802,6 +1802,93 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await bare.close()
   })
 
+  // pnpm start --open hands the browser a link with a ticket in place of the
+  // token, since every user of the machine can read the command that opens it.
+  it('opens the chat from the link --open hands the browser, takes the ticket out of the address, and trades it once', async () => {
+    const traded: string[] = []
+    const tab = watch(await browser.newPage())
+    tab.on('request', (r) => {
+      if (new URL(r.url()).pathname === '/api/ticket') traded.push(r.method())
+    })
+    await tab.goto(api.ticketUrl())
+    await tab.getByRole('heading', { name: 'Assistant', exact: true }).waitFor()
+    expect(tab.url()).toBe(`${origin()}/`)
+    expect(await tab.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(token)
+    // A reload has no ticket left to send, and goes on with the kept token.
+    await tab.reload()
+    await tab.getByRole('heading', { name: 'Assistant', exact: true }).waitFor()
+    expect(traded).toEqual(['POST'])
+    // The token it was traded for does what a printed link's does.
+    await tab.locator('#input').fill('Hello from the link --open opened.')
+    await tab.locator('#input').press('Enter')
+    await tab.locator('.me[data-id]', { hasText: 'Hello from the link --open opened.' }).waitFor()
+    expect(sent.at(-1)?.text).toBe('Hello from the link --open opened.')
+    await tab.goto(`${origin()}/advanced`)
+    await tab.locator('#bots .bot[data-id="assistant"]').waitFor()
+    await tab.close()
+  })
+
+  it('says a ticket was already used, and points at the printed link', async () => {
+    const link = api.ticketUrl()
+    // Traded first by something else, as whoever read the command line could.
+    const first = await fetch(`${origin()}/api/ticket`, { method: 'POST', body: JSON.stringify({ ticket: new URL(link).searchParams.get('ticket') }) })
+    expect(first.status).toBe(200)
+    const tab = watch(await browser.newPage())
+    await tab.goto(link)
+    await tab.getByRole('heading', { name: 'This link was already used' }).waitFor()
+    expect(await tab.locator('#gate-text').textContent()).toBe(
+      'The link that opened this page works only once. Open the link Agentda printed in the terminal instead. It looks like this:',
+    )
+    expect(await tab.locator('#gate-example').isVisible()).toBe(true)
+    expect(await tab.locator('#gate-example').textContent()).toBe(`${origin()}/?token=…`)
+    expect(tab.url()).toBe(`${origin()}/`)
+    expect(await tab.evaluate(() => sessionStorage.getItem('agentda-token'))).toBeNull()
+    await tab.close()
+  })
+
+  it('says a ticket older than two minutes has expired', async () => {
+    // Faked here, where the API runs, and not in the browser.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const link = api.ticketUrl()
+      vi.setSystemTime(Date.now() + 2 * 60_000 + 1)
+      const tab = watch(await browser.newPage())
+      await tab.goto(link)
+      await tab.getByRole('heading', { name: 'This link has expired' }).waitFor()
+      expect(await tab.locator('#gate-text').textContent()).toBe(
+        'The link that opened this page works only for two minutes. Open the link Agentda printed in the terminal instead. It looks like this:',
+      )
+      expect(await tab.locator('#gate-example').isVisible()).toBe(true)
+      expect(tab.url()).toBe(`${origin()}/`)
+      await tab.close()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // A ticket dies with the daemon that made it, so "this page reconnects by
+  // itself" would be a promise nothing keeps.
+  it('sends a page whose ticket finds nobody to the printed link, and one whose ticket gets an answer that is not about it', async () => {
+    let asked = 0
+    const tab = watch(await browser.newPage())
+    await tab.route('**/api/ticket', (route) => {
+      asked++
+      return route.abort()
+    })
+    await tab.goto(api.ticketUrl())
+    await tab.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
+    expect(asked).toBe(1)
+    expect(tab.url()).toBe(`${origin()}/`)
+    await tab.close()
+    // Something on the port that is not this daemon, such as an older one,
+    // says nothing about the ticket's two minutes.
+    const other = watch(await browser.newPage())
+    await other.route('**/api/ticket', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'unauthorized' }) }))
+    await other.goto(api.ticketUrl())
+    await other.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
+    await other.close()
+  })
+
   it('shows the open-the-link screen when the token stops working mid-session', async () => {
     await api.close()
     api = new ControlApi({ ...deps, token: randomBytes(24).toString('hex') })

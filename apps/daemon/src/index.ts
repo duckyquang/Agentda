@@ -597,9 +597,11 @@ const api = new ControlApi({
 await api.listen()
 // The desktop shell reads this line, prefix and all.
 console.log(`desktop UI at ${api.url()}`)
-if (process.argv.includes('--open')) openInBrowser(api.url())
+if (process.argv.includes('--open')) openInBrowser(api.ticketUrl())
 
-// pnpm start --open: the printed link, opened once in the default browser.
+// pnpm start --open: the chat page, opened once in the default browser. Its
+// link carries a one-time ticket where the printed one has the token, since
+// the command that opens it shows it to every user of the machine.
 function openInBrowser(url: string): void {
   // start's first quoted argument is a window title, so it gets an empty one.
   const [cmd, ...args] =

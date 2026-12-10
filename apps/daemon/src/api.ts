@@ -103,6 +103,11 @@ const UI_DIR = fileURLToPath(new URL('../../desktop/ui', import.meta.url))
 
 const TOO_LATE = 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used'
 
+// How long the link --open hands the browser stays good. Long enough for a
+// browser that has to start first, on a slow machine; a link nobody opened
+// in that time is no use to anyone after it.
+const TICKET_MS = 2 * 60_000
+
 const ALLOWED_HOSTS = [
   '127.0.0.1',
   'localhost',
@@ -151,6 +156,9 @@ export class ControlApi {
   // stops the bot touching the page and puts the window on screen; hand back
   // gives it to the bot again.
   private browserControl = new Map<string, BrowserControl>()
+  // The ticket in the link --open hands the browser. Kept once used, so a
+  // second try is told it was used rather than that it expired.
+  private ticket?: { value: string; until: number; used: boolean }
 
   constructor(private deps: ApiDeps) {
     this.token = deps.token ?? randomBytes(24).toString('hex')
@@ -220,12 +228,26 @@ export class ControlApi {
       // Both pages are served without the token. Each is markup and script
       // with nothing secret in it: the token is in the link the daemon
       // printed, never in a page, and every route a page calls still asks for
-      // it. Served openly, a bookmark or a reload that lost its ?token= gets a
-      // page that can say which link to open, where a 401 would be a blank
-      // window, and the control panel needs no token in its address: it reads
-      // the one the chat page keeps for the tab.
+      // it, but the one below that trades a ticket for it. Served openly, a
+      // bookmark or a reload that lost its ?token= gets a page that can say
+      // which link to open, where a 401 would be a blank window, and the
+      // control panel needs no token in its address: it reads the one the
+      // chat page keeps for the tab.
       if (req.method === 'GET' && url.pathname === '/') return this.page(res, 'chat.html')
       if (req.method === 'GET' && (url.pathname === '/advanced' || url.pathname === '/index.html')) return this.page(res, 'index.html')
+
+      // The page --open opens trades its ticket for the token here: before the
+      // token check, since it has none yet, and after the Host check, so a
+      // rebinding page cannot. Spent only by this POST from the page's own
+      // script, so a prefetch or a link preview that loads the page leaves it.
+      if (req.method === 'POST' && url.pathname === '/api/ticket') {
+        const given = String((await readBody(req)).ticket ?? '')
+        const t = this.ticket
+        if (t?.used && given === t.value) return void json(410, { error: 'that link was already used', kind: 'used' })
+        if (!t || given !== t.value || Date.now() > t.until) return void json(410, { error: 'that link has expired', kind: 'expired' })
+        t.used = true
+        return void json(200, { token: this.token })
+      }
 
       // EventSource cannot set headers, so the stream authenticates by query
       // param. Same secret either way.
@@ -692,6 +714,17 @@ export class ControlApi {
 
   url(): string {
     return `http://127.0.0.1:${this.port}/?token=${this.token}`
+  }
+
+  // The link --open hands to the program that opens a browser. Anyone on the
+  // machine can read that program's command line (ps, or /proc on Linux), and
+  // on Linux a browser it starts can keep the link in its own for as long as
+  // it runs. So this one carries a ticket, not the token: random, good once and
+  // for TICKET_MS, and traded for the token at /api/ticket. A new one
+  // replaces the last.
+  ticketUrl(): string {
+    this.ticket = { value: randomBytes(24).toString('hex'), until: Date.now() + TICKET_MS, used: false }
+    return `http://127.0.0.1:${this.port}/?ticket=${this.ticket.value}`
   }
 
   // A routine that gave up hands the human its browser where it stopped, which

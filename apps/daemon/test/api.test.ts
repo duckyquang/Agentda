@@ -400,7 +400,7 @@ describe('amendments and preview frames', () => {
 })
 
 describe('what a credential is allowed to do', () => {
-  it('serves both pages to anyone, because they are markup without the token, and keeps every route they call behind it', async () => {
+  it('serves both pages to anyone, because they are markup without the token, and keeps every route they call behind it but the one that trades a ticket for it', async () => {
     const s = await serve()
     // The page used to be served with the token substituted into it, and
     // without auth, so anything on the machine could read the secret that
@@ -458,6 +458,113 @@ describe('what a credential is allowed to do', () => {
   })
 })
 
+// pnpm start --open hands its link to the program that opens a browser, whose
+// command line every user of the machine can read. So that link carries a
+// ticket, and the page trades it for the token.
+describe('the ticket in the link --open hands the browser', () => {
+  const trade = (s: Awaited<ReturnType<typeof serve>>, ticket: unknown) =>
+    fetch(s.url('/api/ticket'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket }) })
+  const ticketOf = (link: string) => new URL(link).searchParams.get('ticket')!
+
+  it('carries a ticket and never the token, and trades it for the token once', async () => {
+    const s = await serve()
+    const link = s.api.ticketUrl()
+    expect(link).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?ticket=[0-9a-f]{48}$/)
+    expect(link.startsWith(s.url('/'))).toBe(true)
+    expect(link.includes(s.api.token)).toBe(false)
+    const first = await trade(s, ticketOf(link))
+    expect(first.status).toBe(200)
+    expect(await first.json()).toEqual({ token: s.api.token })
+    const second = await trade(s, ticketOf(link))
+    expect(second.status).toBe(410)
+    expect(await second.json()).toEqual({ error: 'that link was already used', kind: 'used' })
+    await s.api.close()
+  })
+
+  it('gives the token to one of two trades that race for the same ticket, and tells the other it was used', async () => {
+    const s = await serve()
+    const ticket = ticketOf(s.api.ticketUrl())
+    const both = await Promise.all([trade(s, ticket), trade(s, ticket)])
+    expect(both.map((r) => r.status).sort()).toEqual([200, 410])
+    expect(await Promise.all(both.map((r) => r.json()))).toContainEqual({ error: 'that link was already used', kind: 'used' })
+    await s.api.close()
+  })
+
+  it('is not a credential itself, and asking with it spends nothing', async () => {
+    const s = await serve()
+    const ticket = ticketOf(s.api.ticketUrl())
+    expect((await fetch(s.url('/api/state'), { headers: { authorization: `Bearer ${ticket}` } })).status).toBe(401)
+    expect((await fetch(s.url(`/api/state?token=${ticket}`))).status).toBe(401)
+    expect((await trade(s, ticket)).status).toBe(200)
+    await s.api.close()
+  })
+
+  // Only the page's own script spends it, so a prefetch or a link preview
+  // that loads the link leaves it for the page.
+  it('is left for the page by a load of the page and by a GET of the route', async () => {
+    const s = await serve()
+    const link = s.api.ticketUrl()
+    const page = await fetch(link)
+    expect(page.status).toBe(200)
+    expect((await page.text()).includes(s.api.token)).toBe(false)
+    expect((await fetch(s.url(`/api/ticket?ticket=${ticketOf(link)}`))).status).toBe(401)
+    expect((await trade(s, ticketOf(link))).status).toBe(200)
+    await s.api.close()
+  })
+
+  it('works for two minutes and not after, and refuses one it never made or a newer one replaced', async () => {
+    const s = await serve()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const onTime = ticketOf(s.api.ticketUrl())
+      vi.setSystemTime(Date.now() + 2 * 60_000)
+      expect((await trade(s, onTime)).status).toBe(200)
+
+      const late = ticketOf(s.api.ticketUrl())
+      vi.setSystemTime(Date.now() + 2 * 60_000 + 1)
+      const refused = await trade(s, late)
+      expect(refused.status).toBe(410)
+      expect(await refused.json()).toEqual({ error: 'that link has expired', kind: 'expired' })
+
+      // Tickets live in memory, so one from an earlier run is one it never made.
+      const replaced = ticketOf(s.api.ticketUrl())
+      const newest = ticketOf(s.api.ticketUrl())
+      for (const t of [replaced, 'f'.repeat(48), '', undefined, 42]) {
+        const res = await trade(s, t)
+        expect(res.status, String(t)).toBe(410)
+        expect((await res.json()).kind, String(t)).toBe('expired')
+      }
+      expect((await trade(s, newest)).status).toBe(200)
+      // Used is said as used, however long ago.
+      vi.setSystemTime(Date.now() + 10 * 60_000)
+      expect(await (await trade(s, newest)).json()).toEqual({ error: 'that link was already used', kind: 'used' })
+    } finally {
+      vi.useRealTimers()
+      await s.api.close()
+    }
+  })
+
+  it('is traded only under a loopback Host, so a rebinding page cannot spend it', async () => {
+    const s = await serve()
+    const port = Number(new URL(s.url('/')).port)
+    const ticket = ticketOf(s.api.ticketUrl())
+    // fetch forbids setting Host, so this needs a raw request.
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request(
+        { host: '127.0.0.1', port, method: 'POST', path: '/api/ticket', headers: { host: 'evil.example.com', 'content-type': 'application/json' } },
+        (res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        },
+      )
+      req.on('error', reject)
+      req.end(JSON.stringify({ ticket }))
+    })
+    expect(status).toBe(403)
+    expect((await trade(s, ticket)).status).toBe(200)
+    await s.api.close()
+  })
+})
 
 describe('webhook route (T3)', () => {
   const hook = (secret: string) => async (bot: string, trigger: string, req: { headers: Record<string, any>; body: Buffer }) => {

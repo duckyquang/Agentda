@@ -682,16 +682,40 @@ const kept = {
 }
 
 // Read once and taken out of the address bar, so it is not in the history,
-// a bookmark or a screenshot. sessionStorage keeps it for this tab only.
-let token = (() => {
+// a bookmark or a screenshot.
+function fromAddress(name) {
   const url = new URL(location.href)
-  const given = url.searchParams.get('token')
-  if (given === null) return kept.get()
-  url.searchParams.delete('token')
+  const given = url.searchParams.get(name)
+  if (given === null) return null
+  url.searchParams.delete(name)
   history.replaceState(null, '', url.pathname + url.search + url.hash)
-  if (given) kept.set(given)
-  return given || kept.get()
-})()
+  return given
+}
+
+// sessionStorage keeps the token for this tab only.
+let token = fromAddress('token') || kept.get()
+if (token) kept.set(token)
+// The link --open hands the browser has a ticket in place of the token, good
+// once. It leaves the address before it is traded, so a reload never sends
+// it again.
+const ticket = fromAddress('ticket')
+
+// The token it is traded for is kept as a printed link's is. A ticket does
+// not outlive the daemon that made it, so when nothing answers, or something
+// else does, the printed link is the way back in.
+async function redeem() {
+  let res, data
+  try {
+    res = await fetch('/api/ticket', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ticket }) })
+    data = await res.json()
+  } catch {
+    return void showGate('none')
+  }
+  if (!res.ok || typeof data?.token !== 'string') return void showGate(data?.kind === 'used' ? 'used' : data?.kind === 'expired' ? 'late' : 'none')
+  token = data.token
+  kept.set(token)
+  listen()
+}
 
 // ------------------------------------------------------------ talking to it
 
@@ -766,6 +790,8 @@ function show(name) {
 const GATES = {
   none: ['Open Agentda from its link', 'This page needs the link Agentda printed in the terminal when it started. It looks like this:'],
   expired: ['This link no longer works', 'Agentda did not accept it. Open the newest link it printed in the terminal. It looks like this:'],
+  used: ['This link was already used', 'The link that opened this page works only once. Open the link Agentda printed in the terminal instead. It looks like this:'],
+  late: ['This link has expired', 'The link that opened this page works only for two minutes. Open the link Agentda printed in the terminal instead. It looks like this:'],
   offline: ['Agentda is not answering', 'It may have stopped. Start it again and this page reconnects by itself.'],
   nobot: ['There is no assistant to talk to', 'Agentda installs one the first time it starts with an empty bots folder. Restart Agentda, or add a bot from the full control panel.'],
   error: ['This page could not load', ''],
@@ -775,7 +801,7 @@ function showGate(kind, detail) {
   const [title, text] = GATES[kind]
   $('gate-title').textContent = title
   $('gate-text').replaceChildren(kind === 'error' ? inline(`${cap(detail ?? '').replace(/[^.!?]$/, '$&.')} Reload the page to try again.`) : text)
-  $('gate-example').hidden = kind !== 'none' && kind !== 'expired'
+  $('gate-example').hidden = !['none', 'expired', 'used', 'late'].includes(kind)
   $('gate-example').textContent = `${location.origin}/?token=…`
   $('gate-start').hidden = kind === 'nobot' || kind === 'error'
   const was = view
@@ -2898,7 +2924,8 @@ $('send').append(icon('up'))
 $('open-connections').prepend(icon('sliders'))
 $('new-chat').prepend(icon('compose'))
 
-if (token) listen()
+if (ticket) redeem()
+else if (token) listen()
 else showGate('none')
 </script>
 </body>

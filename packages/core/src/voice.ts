@@ -51,14 +51,17 @@ export async function transcribe(audio: Buffer, cfg: VoiceConfig): Promise<strin
 // whisper.cpp writes what isn't speech in square brackets, [BLANK_AUDIO] for
 // silence, and a cloud transcriber can hear silence as a lone full stop. So
 // with no letter or digit outside the tags and asides, nobody spoke.
-// Otherwise only the marks for silence and noise come out: left in, one keeps
+export const said = (text: string) => /[\p{L}\p{N}]/u.test(text.replace(/\[[^\]]*\]/g, '').replace(/\([^)]*\)/g, ''))
+
+// Past that, only the marks for silence come out: left in, one keeps
 // "[BLANK_AUDIO] yes" from reading as an answer to a card. Every other tag and
-// aside stays. [inaudible] stands for words nobody made out, and dropping it
-// would let "Yes [inaudible]" approve a card.
+// aside stays. [inaudible] stands for words nobody made out, and [Music] or
+// [NOISE] for sound that may have drowned some: either may be the rest of a
+// "Yes, but…", and dropping it would let the yes approve the card.
 function spoken(transcript: string): string {
-  if (!/[\p{L}\p{N}]/u.test(transcript.replace(/\[[^\]]*\]/g, '').replace(/\([^)]*\)/g, ''))) return ''
+  if (!said(transcript)) return ''
   return transcript
-    .replace(/\[\s*(blank[_ ]audio|silence|music|noise)\s*\]|\(\s*(blank[_ ]audio|silence|music|noise)\s*\)/gi, ' ')
+    .replace(/\[\s*(blank[_ ]audio|silence)\s*\]|\(\s*(blank[_ ]audio|silence)\s*\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }

@@ -560,9 +560,9 @@ describe.runIf(live)('a message that answered a card', () => {
     expect(added[0].meta).toBeUndefined()
   }, 60_000)
 
-  it('answers the card a spoken yes names when the transcriber marked music before it', async () => {
+  it('answers the card a spoken yes names when the transcriber marked silence before it', async () => {
     const card = await ask('remember that my manager is Lena Park')
-    expect(await speak(' [Music] yes\n', `bot=assistant&card=${card.id}`)).toEqual({ status: 200, body: { text: 'yes' } })
+    expect(await speak(' [BLANK_AUDIO] yes\n', `bot=assistant&card=${card.id}`)).toEqual({ status: 200, body: { text: 'yes' } })
     expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
       id: card.id,
       decision: 'allow',

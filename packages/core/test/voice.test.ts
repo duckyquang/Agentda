@@ -41,14 +41,13 @@ describe('what a recording is heard to say', () => {
     }
   })
 
-  it('drops a mark for silence, music or noise, so a yes after a pause still reads as a yes', async () => {
+  it('drops a mark for silence, so a yes after a pause still reads as a yes', async () => {
     const heard = {
       '[BLANK_AUDIO] yes': 'yes',
       '[BLANK_AUDIO]\n yes': 'yes',
       '(blank audio) yes': 'yes',
-      '[Music] yes': 'yes',
       '(silence) yes': 'yes',
-      '[NOISE] yes': 'yes',
+      '(Silence) yes': 'yes',
       'Yes [ Silence ]': 'Yes',
       'Yes. [BLANK_AUDIO]': 'Yes.',
     }
@@ -58,10 +57,11 @@ describe('what a recording is heard to say', () => {
     }
   })
 
-  // [inaudible] stands for words the transcriber couldn't make out, and they
-  // may be the rest of "yes, but…".
+  // [inaudible] stands for words the transcriber couldn't make out, and music
+  // or noise for sound that may have drowned some: either may be the rest of
+  // "yes, but…".
   it('keeps every other tag and aside as it was written, since one for words nobody made out must not make the yes next to it count', async () => {
-    for (const t of ['Yes [inaudible]', '[inaudible] yes', 'Yes [laughs]', 'Okay [sighs]', 'Yes (laughs)', '(upbeat music) yes']) {
+    for (const t of ['Yes [inaudible]', '[inaudible] yes', 'Yes [laughs]', 'Okay [sighs]', 'Yes (laughs)', '(upbeat music) yes', '[Music] yes', 'Yes [Music]', '(music) yes', '[NOISE] yes', 'Yes (noise)']) {
       expect(await viaWhisper(` ${t}\n`), t).toBe(t)
       expect(await viaCloud(t), t).toBe(t)
     }

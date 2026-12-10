@@ -196,11 +196,11 @@ connect it from Connections. gemma4 did for most such requests, but asked to sha
 file it asked which file instead, in 22 of 23 runs.
 
 If one of the assistant's tool servers can't start, the turn goes on with the ones that
-did. The thread gets a note such as "Could not start github, so its tools were left out
-of this turn: it stopped before it was ready.", and the assistant is told it can't reach
-that service and shouldn't guess. On 2026-12-10, with every tool server made to fail and
-three GitHub questions per run, gemma4 said GitHub couldn't be reached in 10 of 15 replies,
-and still made an answer up in 3.
+did. The thread gets a note, once per turn, such as "Could not start github, so its tools
+were left out of this turn: it stopped before it was ready.", and the assistant is told it
+can't reach that service and shouldn't guess. On 2026-12-10, with every tool server made
+to fail and three GitHub questions per run, gemma4 said GitHub couldn't be reached in 10
+of 15 replies, and still made an answer up in 3.
 
 **Connections**, at the top of the page, shows the model, the API keys, GitHub and Google.
 "Check all now" tries each one and says what it answered. "Open the full control panel"
@@ -336,11 +336,15 @@ Everything the chat commands do, plus what a chat window cannot show:
 - a mic, for the same voice notes Telegram takes
 - "‹ Back to chat" in its header, since the desktop window has no back button
 
-A yes or no typed in the panel answers the newest card it shows in that bot's own thread,
-and says so to the daemon by the card's id. If that card was answered or ran out of time
-on the way, the daemon's reason shows in the thread. With no card shown there, what you
-type goes to the bot as a message. The mic doesn't name a card yet: a spoken yes answers
-the newest open card in that bot's thread, whether the panel has drawn it or not.
+A yes or no typed in the panel, or said into its mic, answers the newest card the panel
+shows in that bot's own thread, and names that card to the daemon by its id. With no card
+shown there, what you type or say goes to the bot as a message. A recording you stop after
+opening another bot also goes as a message, to the bot you started it in. What the mic
+heard shows in the thread as "🎤 …". If the card was answered or ran out of time on the
+way, the answer is not used: the daemon's reason shows in the thread, after what the mic
+heard, and typed words go back in the box unless another bot is open or you have typed
+something new. A recording whose transcript comes back empty, or that can't be
+transcribed, is not sent, and the thread says why.
 
 The API behind both pages answers on loopback only, and only with the token. The token
 lives in `~/.agentda/control-token` and stays the same across restarts;

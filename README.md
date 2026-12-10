@@ -171,7 +171,7 @@ Alpha. The rule in this repo is that nothing is called verified unless it ran ag
 
 - Telegram, Slack and Discord bridges. Each needs one token.
 - The hosted API providers: OpenAI, Anthropic, Gemini and xAI. One key settles one of them.
-- GitHub's write tools, and every connector other than GitHub, Gmail, Calendar and Drive included. They are contract-tested against a mock of the vendor's documented API, and [docs/connectors.md](docs/connectors.md) says so per service.
+- GitHub's write tools, and every other connector, Gmail, Calendar and Drive included. They are contract-tested against a mock of the vendor's documented API, and [docs/connectors.md](docs/connectors.md) says so per service.
 - Connecting Google from the page.
 - Voice transcription on real audio.
 

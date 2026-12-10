@@ -96,7 +96,9 @@ How the loop behaves, the same for all five:
   server now and shouldn't make up what it would have said. The why is in Agentda's own
   words: its command was not found, it stopped before it was ready, it did not answer in
   time, or it failed as it started, with an error code when there is one. The server's own
-  error is never passed on, since it can quote the command line or a token.
+  error is never passed on, since it can quote the command line or a token. After a
+  failover the next provider starts the servers again and its model is told too, but a
+  note the turn has already shown is not shown again.
 - A denied call gets `Denied: the human refused this action.` back, or the reason you gave.
   Any other calls in the same reply are not run, and get
   `Not run: an earlier call in this step was denied.`

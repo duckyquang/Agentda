@@ -229,11 +229,13 @@ OK each such case.
 
 The list is in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md#synthetic-tests):
 the hosted providers' tests, the agent loop's, the connectors', the memory server's, the
-two pages' tests with the daemon behind them stubbed, the `pnpm connect` command's, and the
-daemon's and core's tests that run on made-up bots, keys and calls. They're synthetic
-because there are no OpenAI, Anthropic, Gemini or xAI keys and no Google client here, or
-because a test needs inputs that come out the same every time. Each says so in a comment
-near its top. None of their numbers is reported anywhere as a measurement.
+two pages' tests with the daemon behind them stubbed (the control panel's mic there records
+silence from Chromium's fake microphone, and a stand-in transcriber returns the words each
+test chose), the `pnpm connect` command's, and the daemon's and core's tests that run on
+made-up bots, keys and calls. They're synthetic because there are no OpenAI, Anthropic,
+Gemini or xAI keys and no Google client here, or because a test needs inputs that come out
+the same every time. Each says so in a comment near its top. None of their numbers is
+reported anywhere as a measurement.
 
 ### Then tell me
 

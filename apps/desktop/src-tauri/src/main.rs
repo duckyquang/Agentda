@@ -17,9 +17,9 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 // disagree.
 //
 // The daemon is started as a child process and its printed URL (which carries
-// the per-run token) is what the window loads. Bundling it as a packaged
-// sidecar binary needs Node itself packaged and is not done yet; see the
-// desktop README.
+// the control token, kept in the home's control-token file across restarts)
+// is what the window loads. Bundling it as a packaged sidecar binary needs
+// Node itself packaged and is not done yet; see the desktop README.
 
 struct Daemon(Mutex<Option<Child>>);
 

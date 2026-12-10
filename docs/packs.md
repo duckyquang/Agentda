@@ -125,11 +125,16 @@ classification is invented — a tool listed as read-only that the server does n
 the classification was written from a README rather than from the server. Tools the server
 has and the pack does not mention are reported and left gated.
 
+Since 2026-12-10 the test starts each server with what the daemon would hand it on an API
+provider or Ollama, the machine's settings and its pack's own variables
+([above](#what-a-packs-server-is-handed)), and no longer with the test's whole
+environment, which `test:live` fills from `.env.local` too.
+
 ```bash
 AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/packs-live.test.ts
 ```
 
-It is on the CI live list, which passed 115 of 115 in 10 files on 2026-12-10.
+It is on the CI live list, which passed 123 of 123 in 10 files on 2026-12-10.
 
 ## What ships today
 

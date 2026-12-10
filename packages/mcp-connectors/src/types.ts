@@ -7,7 +7,8 @@
 // What a tool does to the world. This is the whole point of the risk field:
 // the gate needs to know it, and a service's docs never say it.
 //   read        — only reads; auto-approved
-//   write       — changes the user's own data (a draft, a label, a doc they own); gated
+//   write       — changes data the account can write to (a draft, a label, a new file); gated.
+//                 Not always the user's own: a folder or calendar someone shared counts too
 //   outbound    — reaches other people (sends, posts, invites, shares); gated and always-ask
 //   destructive — deletes, refunds, merges; gated and always-ask
 export type Risk = 'read' | 'write' | 'outbound' | 'destructive'
@@ -93,6 +94,10 @@ export interface ConnectorSpec {
   // host): the env var that supplies it. Overrides baseUrl.
   baseUrlEnv?: string
   auth: AuthSpec
+  // Other variables its tools read when they are set, such as a default
+  // sender id. A server the API loop starts gets the machine's settings and
+  // what its pack names, nothing else.
+  optionalEnv?: string[]
   // Extra headers every call needs (API version pins, Notion-Version, …).
   headers?: Record<string, string>
   tools: ToolSpec[]
@@ -128,4 +133,18 @@ export function requiredEnv(spec: ConnectorSpec): string[] {
     }
   }
   return [...new Set([...walk(spec.auth), ...(spec.baseUrlEnv ? [spec.baseUrlEnv] : [])])]
+}
+
+// The ones it reads only when they are set: the base-URL override, the token
+// endpoint and a pre-minted token for OAuth, and what the spec lists itself.
+export function optionalEnv(spec: ConnectorSpec): string[] {
+  const oauth = (a: AuthSpec): Extract<AuthSpec, { kind: 'oauth-refresh' }>[] =>
+    a.kind === 'oauth-refresh' ? [a] : a.kind === 'multi' ? a.parts.flatMap(oauth) : []
+  return [
+    ...new Set([
+      `AGENTDA_CONNECTOR_${spec.id.toUpperCase().replace(/-/g, '_')}_URL`,
+      ...oauth(spec.auth).flatMap((a) => ['AGENTDA_OAUTH_TOKEN_URL', ...(a.accessTokenEnv ? [a.accessTokenEnv] : [])]),
+      ...(spec.optionalEnv ?? []),
+    ]),
+  ]
 }

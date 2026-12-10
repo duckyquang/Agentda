@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildRequest, CONNECTORS, ConnectorRuntime, normalizeArgs, requiredEnv, type AuthSpec, type ConnectorSpec } from '../src/index'
+import { buildRequest, CONNECTORS, ConnectorRuntime, MAX_OUTPUT, normalizeArgs, requiredEnv, type AuthSpec, type ConnectorSpec } from '../src/index'
 import { fakeEnv, MockApi } from './mock'
 
 // The conformance test every connector is held to (SPEC I1, I2). It is what
@@ -136,7 +136,8 @@ describe('engine behaviour', () => {
   it('names the missing credential instead of sending an empty header', async () => {
     const spec = CONNECTORS.find((c) => c.id === 'github')!
     const rt = new ConnectorRuntime(spec, {})
-    await expect(rt.call('repos_list', {})).rejects.toThrow(/GITHUB_TOKEN/)
+    // The model relays this, so it names both ways a person may have connected.
+    await expect(rt.call('repos_list', {})).rejects.toThrow(/GITHUB_TOKEN is not set — connect this service in the Agentda app if it is listed there, or set GITHUB_TOKEN in \.env\.local/)
   })
 
   it('reports HTTP errors as text the bot can relay', async () => {
@@ -160,6 +161,11 @@ describe('engine behaviour', () => {
     const r = await rt.call('pr_diff', { owner: 'o', repo: 'r', number: 1 })
     expect(r.text.length).toBeLessThan(25_000)
     expect(r.text).toMatch(/truncated/)
+    // The cut falls inside the emoji. Half of one would be left as invalid
+    // text for whichever model reads the result.
+    api.reply(200, `${'x'.repeat(MAX_OUTPUT - 1)}😀${'y'.repeat(100)}`, 'text/plain')
+    const split = await rt.call('pr_diff', { owner: 'o', repo: 'r', number: 1 })
+    expect(split.text).toContain('xx\n… [truncated')
     await api.close()
   })
 })

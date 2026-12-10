@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, HookServer, openDb } from '@agentda/core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ClaudeAdapter } from '../src/index'
 
 // LIVE tests: these spawn the real `claude` binary and spend real subscription
@@ -20,7 +20,11 @@ function hasClaude() {
   }
 }
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-live-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-live-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 async function runGated(opts: {

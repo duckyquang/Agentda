@@ -19,24 +19,32 @@ if (!spec) {
   process.exit(1)
 }
 
+// Small local models write a number or a boolean as a string ("5" for 5), as
+// llama3.1:8b did in over half of its GitHub calls. Only the exact form is
+// turned into a value, so "10abc", " 7 " and "" are still refused.
+const exact = (form: RegExp, value: (s: string) => unknown, schema: z.ZodTypeAny) =>
+  z.preprocess((v) => (typeof v === 'string' && form.test(v) ? value(v) : v), schema)
+
 export function zodFor(p: ParamSpec): z.ZodTypeAny {
   const base = (() => {
     switch (p.type) {
       case 'string':
         return p.enum ? z.enum([...p.enum] as [string, ...string[]]) : z.string()
       case 'number':
-        return z.number()
+        return exact(/^-?\d+(\.\d+)?$/, Number, z.number())
       case 'integer':
-        return z.number().int()
+        return exact(/^-?\d+$/, Number, z.number().int())
       case 'boolean':
-        return z.boolean()
+        return exact(/^(true|false)$/, (s) => s === 'true', z.boolean())
       case 'array':
         return z.array(p.items === 'object' ? z.record(z.string(), z.any()) : p.items === 'number' || p.items === 'integer' ? z.number() : z.any())
       case 'object':
         return z.record(z.string(), z.any())
     }
   })().describe(p.description)
-  return p.required && p.default === undefined ? base : base.optional()
+  // nonoptional() keeps the field in the schema's required list: zod counts a
+  // preprocessed field as optional there, and the model would be told so.
+  return p.required && p.default === undefined ? base.nonoptional() : base.optional()
 }
 
 const runtime = new ConnectorRuntime(spec)

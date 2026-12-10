@@ -70,3 +70,79 @@ describe('connector MCP server (I6)', () => {
     await expect(launch('nope', {})).rejects.toThrow()
   }, 20_000)
 })
+
+// Run through assistant-live.test.ts on 2026-12-09 and 10, llama3.1:8b wrote a
+// number or a boolean as a string in 125 of its 227 GitHub calls, and each one
+// that reached this server was refused. SYNTHETIC: the arguments below are
+// written by hand in the shapes those transcripts show, and only the mock API
+// answers.
+describe('numbers and booleans written as strings', () => {
+  const api = new MockApi()
+  let github: Client
+  let figma: Client
+  beforeAll(async () => {
+    const base = await api.listen()
+    github = await launch('github', { GITHUB_TOKEN: 'ghp_test', AGENTDA_CONNECTOR_GITHUB_URL: base })
+    figma = await launch('figma', { FIGMA_TOKEN: 'figd_test', AGENTDA_CONNECTOR_FIGMA_URL: base })
+  }, 20_000)
+  afterAll(async () => {
+    await Promise.all([github?.close(), figma?.close()])
+    await api.close()
+  })
+  const call = async (client: Client, name: string, args: Record<string, unknown>) =>
+    (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+
+  it('takes a string that is exactly an integer, a decimal or true/false, as the model meant it', async () => {
+    const ok = async (client: Client, name: string, args: Record<string, unknown>) => {
+      const r = await call(client, name, args)
+      expect(r.isError, `${name}: ${r.content[0]?.text}`).toBeFalsy()
+      return api.last
+    }
+    expect((await ok(github, 'issues_search', { query: 'is:open author:octo', per_page: '100' })).query.per_page).toBe('100')
+    expect((await ok(github, 'pr_get', { repo: 'demo', number: '1', owner: 'octo' })).path).toBe('/repos/octo/demo/pulls/1')
+    expect((await ok(github, 'issue_comments', { owner: 'octo', repo: 'demo', number: '12345', per_page: '3' })).path).toBe('/repos/octo/demo/issues/12345/comments')
+    const pr = await ok(github, 'pr_create', { owner: 'octo', repo: 'demo', title: 'Fix', head: 'fix-1', base: 'main', draft: 'false' })
+    expect(JSON.parse(pr.body)).toMatchObject({ draft: false })
+    expect((await ok(figma, 'images_export', { file_key: 'AbC', ids: ['1:2'], scale: '0.5' })).query.scale).toBe('0.5')
+    expect((await ok(figma, 'images_export', { file_key: 'AbC', ids: ['1:2'], scale: '2' })).query.scale).toBe('2')
+  }, 20_000)
+
+  it('still refuses anything else before a request is made: empty, padded, trailing text, the words models write', async () => {
+    const before = api.seen.length
+    const refused: [Client, string, Record<string, unknown>][] = [
+      [github, 'issues_search', { query: 'q', per_page: '' }],
+      [github, 'issues_search', { query: 'q', per_page: '10abc' }],
+      [github, 'issues_search', { query: 'q', per_page: ' 7 ' }],
+      [github, 'issues_search', { query: 'q', per_page: '1e2' }],
+      [github, 'issues_search', { query: 'q', per_page: '0x10' }],
+      [github, 'issues_search', { query: 'q', per_page: '5.0' }],
+      [github, 'pr_get', { owner: 'octo', repo: 'demo', number: 'null' }],
+      [github, 'pr_get', { owner: 'octo', repo: 'demo', number: 'latest' }],
+      [github, 'issue_get', { owner: 'octo', repo: 'demo', number: 'None' }],
+      [github, 'issue_get', { owner: 'octo', repo: 'demo', number: 'the issue number' }],
+      [github, 'pr_create', { owner: 'octo', repo: 'demo', title: 'Fix', head: 'fix-1', base: 'main', draft: 'False' }],
+      [github, 'pr_create', { owner: 'octo', repo: 'demo', title: 'Fix', head: 'fix-1', base: 'main', draft: '1' }],
+      [figma, 'images_export', { file_key: 'AbC', ids: ['1:2'], scale: '.5' }],
+      [figma, 'images_export', { file_key: 'AbC', ids: ['1:2'], scale: '2x' }],
+    ]
+    for (const [client, name, args] of refused) {
+      const r = await call(client, name, args)
+      expect(r.isError, `${name} ${JSON.stringify(args)}`).toBe(true)
+      expect(r.content[0].text, name).toMatch(/Input validation error/)
+    }
+    expect(api.seen.length).toBe(before)
+  }, 20_000)
+
+  it('tells the model the same types and required arguments as before, so nothing invites a string', async () => {
+    const json = { string: 'string', integer: 'integer', number: 'number', boolean: 'boolean', array: 'array', object: 'object' }
+    for (const [client, id] of [[github, 'github'], [figma, 'figma']] as const) {
+      const listed = new Map((await client.listTools()).tools.map((t) => [t.name, t.inputSchema as { properties?: Record<string, any>; required?: string[] }]))
+      for (const t of connector(id)!.tools) {
+        const schema = listed.get(t.name)!
+        const required = Object.entries(t.params).filter(([, p]) => p.required && p.default === undefined).map(([k]) => k)
+        expect(schema.required ?? [], `${id}.${t.name}`).toEqual(required)
+        for (const [k, p] of Object.entries(t.params)) expect(schema.properties?.[k]?.type, `${id}.${t.name}.${k}`).toBe(json[p.type])
+      }
+    }
+  }, 20_000)
+})

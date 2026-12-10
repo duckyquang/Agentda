@@ -4,14 +4,15 @@ import { createServer } from 'node:http'
 import { GOOGLE_SCOPES } from './connectors/google'
 import { MS_SCOPES } from './connectors/microsoft'
 
-// The one-time consent flow behind `pnpm connect google|microsoft`.
+// The pieces of the one-time consent flow. startConsent (connect.ts) runs them
+// in order, for `pnpm connect google|microsoft` and for a running daemon.
 //
 // It is the installed-app flow both vendors document for desktop software: a
 // loopback redirect on 127.0.0.1, PKCE, and the user's OWN OAuth client (made
 // in their own Google Cloud / Entra console). Agentda never ships a client id
-// and never sees a password; what it keeps is a refresh token, written to
-// .env.local with 0600, which the connectors trade for short-lived access
-// tokens. Revoking it in the vendor's account page cuts every connector off.
+// and never sees a password; what it keeps is a refresh token, stored 0600,
+// which the connectors trade for short-lived access tokens. Revoking it in
+// the vendor's account page cuts every connector off.
 
 export type OAuthProvider = 'google' | 'microsoft'
 
@@ -34,7 +35,9 @@ export const PROVIDERS: Record<OAuthProvider, { authUrl: string; tokenUrl: strin
 export function scopesFor(provider: OAuthProvider, connectors: string[] = []): string[] {
   const table = PROVIDERS[provider].scopes
   const ids = connectors.length ? connectors : Object.keys(table)
-  const unknown = ids.filter((id) => !table[id])
+  // hasOwn, not table[id]: the ids can come off a request, and "constructor"
+  // is on every object.
+  const unknown = ids.filter((id) => !Object.hasOwn(table, id))
   if (unknown.length) throw new Error(`not ${provider} connectors: ${unknown.join(', ')} (try ${Object.keys(table).join(', ')})`)
   const all = new Set(ids.flatMap((id) => table[id]))
   if (provider === 'microsoft') all.add('offline_access')
@@ -134,8 +137,13 @@ export function upsertEnvFile(path: string, values: Record<string, string>): voi
 }
 
 // Waits for the browser to come back to the loopback redirect with a code.
-// Resolves once, then closes; times out so a closed tab doesn't hang forever.
-export function awaitRedirect(state: string, timeoutMs = 5 * 60_000): Promise<{ redirectUri: string; code: Promise<string> }> {
+// Resolves once, then closes; times out so a closed tab doesn't hang forever,
+// and close() ends the wait early. The pages it serves are read by someone who
+// started from the app or from a terminal, so they name both.
+export function awaitRedirect(
+  state: string,
+  timeoutMs = 5 * 60_000,
+): Promise<{ redirectUri: string; code: Promise<string>; close(): void }> {
   return new Promise((resolveStart, rejectStart) => {
     let settle!: (v: string) => void
     let fail!: (e: Error) => void
@@ -143,30 +151,56 @@ export function awaitRedirect(state: string, timeoutMs = 5 * 60_000): Promise<{ 
       settle = res
       fail = rej
     })
-    const server = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-      const got = url.searchParams.get('code')
-      const err = url.searchParams.get('error')
-      if (url.searchParams.get('state') !== state) {
-        res.writeHead(400).end('State mismatch — close this tab and run the command again.')
-        return
-      }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
-        got ? '<h2>Connected.</h2><p>You can close this tab and go back to the terminal.</p>' : `<h2>Not connected</h2><p>${err ?? 'no code'}</p>`,
-      )
+    // A refusal or a timeout can land before the caller is listening, or with
+    // nobody listening at all, and Node ends the process on a rejection no one
+    // handles. This runs inside the daemon, so the rejection is marked handled
+    // here; whoever does await `code` still gets it.
+    code.catch(() => {})
+    let timer: NodeJS.Timeout | undefined
+    const stop = (err?: Error) => {
       clearTimeout(timer)
       server.close()
-      if (got) settle(got)
-      else fail(new Error(`consent was not given: ${err ?? 'no code returned'}`))
+      if (err) fail(err)
+    }
+    const text = { 'content-type': 'text/plain; charset=utf-8' }
+    const server = createServer((req, res) => {
+      // Only the query is read: new URL() throws on a request for "//", which
+      // anything on this machine can send, and a throw in here ends the
+      // process this runs in.
+      const query = new URLSearchParams((req.url ?? '').replace(/^[^?]*\??/, ''))
+      const got = query.get('code')
+      const err = query.get('error')
+      // close() refuses new connections and leaves open the ones it has, the
+      // one the browser came back on among them. Once the wait is over the
+      // state is spent there too, or a second visit would be told "Approved".
+      if (!server.listening || query.get('state') !== state) {
+        res
+          .writeHead(400, text)
+          .end('This sign-in does not match the one Agentda is waiting for. Close this tab and start again from Agentda: the app, or the command in your terminal.')
+        return
+      }
+      if (got) {
+        res
+          .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+          .end('<h2>Approved</h2><p>You can close this tab and go back to Agentda: the app, or the terminal you started from. It finishes connecting there.</p>')
+        stop()
+        settle(got)
+        return
+      }
+      // Plain text: the reason comes off the query string, and nothing from a
+      // URL belongs in HTML.
+      res
+        .writeHead(200, text)
+        .end(`Not connected. The sign-in page answered: ${err ?? 'no code'}. To try again, close this tab and start from Agentda: the app, or the command in your terminal.`)
+      stop(new Error(`consent was not given: ${err ?? 'no code returned'}`))
     })
-    const timer = setTimeout(() => {
-      server.close()
-      fail(new Error('timed out waiting for the browser'))
-    }, timeoutMs)
     server.on('error', rejectStart)
     server.listen(0, '127.0.0.1', () => {
+      // Started here, not before: a listener that fails to come up must leave
+      // no timer behind to hold the process for the length of the wait.
+      timer = setTimeout(() => stop(new Error('timed out waiting for the browser')), timeoutMs)
       const port = (server.address() as { port: number }).port
-      resolveStart({ redirectUri: `http://127.0.0.1:${port}`, code })
+      resolveStart({ redirectUri: `http://127.0.0.1:${port}`, code, close: () => stop(new Error('cancelled before the browser came back')) })
     })
   })
 }

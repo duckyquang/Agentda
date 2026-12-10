@@ -201,8 +201,13 @@ export class ConnectorRuntime {
   }
 }
 
+// The first `max` characters, less a trailing half of an emoji. A cut by index
+// can split one, half of one is not valid text, and some model APIs refuse a
+// whole request that carries it.
+export const cut = (s: string, max: number) => s.slice(0, max).replace(/[\ud800-\udbff]$/, '')
+
 export function truncate(s: string, max = MAX_OUTPUT): string {
-  return s.length <= max ? s : `${s.slice(0, max)}\n… [truncated ${s.length - max} more characters — narrow the query to see them]`
+  return s.length <= max ? s : `${cut(s, max)}\n… [truncated ${s.length - max} more characters — narrow the query to see them]`
 }
 
 // Small helpers specs use to keep responses readable.

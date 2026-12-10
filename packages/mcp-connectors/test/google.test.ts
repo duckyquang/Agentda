@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildMime, fromBase64Url, gdocs, gmail, gdrive, gslides, toBase64Url } from '../src/connectors/google'
+import { buildMime, fromBase64Url, gcalendar, gdocs, gmail, gdrive, gslides, toBase64Url } from '../src/connectors/google'
 import { ConnectorRuntime, requiredEnv, type ConnectorSpec } from '../src/index'
 import { fakeEnv, MockApi } from './mock'
+
+// Google here is MockApi, a local stand-in: these tests pin what each tool
+// sends and how it shapes a response written after Google's documentation.
+// None of it shows a real account accepts the request; google-live.test.ts is
+// the suite for that.
 
 const b64u = (s: string) => Buffer.from(s, 'utf8').toString('base64url')
 
@@ -110,6 +115,35 @@ describe('Google connectors over the mock', () => {
     expect(fromBase64Url(sent.message.raw)).toMatch(/^Subject: Hi$/m)
   })
 
+  // Google's labels guide lists TRASH and SPAM among the labels messages.modify
+  // can apply, and Gmail deletes mail in either after 30 days. Not run against
+  // a real mailbox: no Google account here.
+  it('gmail message_labels_modify will not add TRASH or SPAM, since a write runs unattended in Auto and message_trash always asks', async () => {
+    const before = api.seen.length
+    for (const label of ['TRASH', 'SPAM', 'trash']) {
+      await expect(runtime(gmail).call('message_labels_modify', { id: 'm1', addLabelIds: ['STARRED', label] })).rejects.toThrow(/use message_trash/)
+    }
+    expect(api.seen.length).toBe(before)
+    // Taking a message out of the trash is still a label change.
+    api.reply(200, { id: 'm1', threadId: 't1', labelIds: ['INBOX'] })
+    const res = await runtime(gmail).call('message_labels_modify', { id: 'm1', addLabelIds: ['INBOX'], removeLabelIds: ['TRASH'] })
+    expect(res.ok, res.text).toBe(true)
+    expect(lastCall()).toMatchObject({ method: 'POST', path: '/users/me/messages/m1/modify' })
+    expect(JSON.parse(lastCall().body)).toEqual({ addLabelIds: ['INBOX'], removeLabelIds: ['TRASH'] })
+  })
+
+  // Google's quickAdd reference: by default the new event's guests outside
+  // Google Calendar get email about it. Whether quickAdd makes guests out of
+  // the text it does not say, and there is no Google account here to show it.
+  it('gcalendar event_quick_add asks Google to email nobody, even when told to, since a write runs unattended in Auto', async () => {
+    api.reply(200, { id: 'e1', summary: 'Lunch' })
+    const text = 'Lunch with anna@example.com tomorrow 1pm'
+    const res = await runtime(gcalendar).call('event_quick_add', { text, sendUpdates: 'all' })
+    expect(res.ok, res.text).toBe(true)
+    expect(lastCall()).toMatchObject({ method: 'POST', path: '/calendars/primary/events/quickAdd', query: { text, sendUpdates: 'none' } })
+    expect(Object.keys(gcalendar.tools.find((t) => t.name === 'event_quick_add')!.params)).not.toContain('sendUpdates')
+  })
+
   it('gmail message_get decodes a nested multipart payload to plain text', async () => {
     api.reply(200, {
       id: 'm1',
@@ -163,6 +197,26 @@ describe('Google connectors over the mock', () => {
     expect(m.text).toBe('Hello\nworld & you')
   })
 
+  it('gmail profile_get returns the mailbox’s own address', async () => {
+    api.reply(200, { emailAddress: 'me@example.com', messagesTotal: 1200, threadsTotal: 800, historyId: '99' })
+    const res = await runtime(gmail).call('profile_get', {})
+    expect(lastCall()).toMatchObject({ method: 'GET', path: '/users/me/profile' })
+    expect(lastCall().headers.authorization).toBe('Bearer minted-token')
+    expect(JSON.parse(res.text)).toEqual({ emailAddress: 'me@example.com', messagesTotal: 1200, threadsTotal: 800 })
+  })
+
+  it('gmail messages_list hands back ids alone, and says so where the model reads it', async () => {
+    api.reply(200, { messages: [{ id: 'm1', threadId: 't1' }, { id: 'm2', threadId: 't1' }], resultSizeEstimate: 2 })
+    const res = await runtime(gmail).call('messages_list', { query: 'newer_than:7d' })
+    expect(lastCall().query).toMatchObject({ q: 'newer_than:7d', maxResults: '20' })
+    expect(JSON.parse(res.text)).toEqual({ messages: [{ id: 'm1', threadId: 't1' }, { id: 'm2', threadId: 't1' }], resultSizeEstimate: 2 })
+    // Without this a model reads one message per step and runs out of steps
+    // partway through a week of mail.
+    const says = gmail.tools.find((t) => t.name === 'messages_list')!.description
+    expect(says).toMatch(/ids only/)
+    expect(says).toMatch(/message_get for each one you need, several of them in the same step/)
+  })
+
   it('gdocs document_get extracts paragraph and table text', async () => {
     api.reply(200, {
       documentId: 'doc1',
@@ -206,6 +260,34 @@ describe('Google connectors over the mock', () => {
     expect(call.body).toContain(JSON.stringify({ name: 'notes.txt', parents: ['folder1'] }))
     expect(call.body).toContain('\r\n\r\nhello\r\n')
     expect(call.body.endsWith(`--${boundary}--`)).toBe(true)
+  })
+
+  it('gdrive files_search sorts newest first, and sends no sort at all with a fullText query', async () => {
+    api.reply(200, { files: [{ id: 'f1', name: 'Budget 2025', mimeType: 'application/vnd.google-apps.spreadsheet', owners: [{ emailAddress: 'me@example.com' }] }], nextPageToken: 'p2' })
+    const res = await runtime(gdrive).call('files_search', { query: "name contains 'budget'" })
+    expect(JSON.parse(res.text)).toEqual({ files: [{ id: 'f1', name: 'Budget 2025', mimeType: 'application/vnd.google-apps.spreadsheet', owners: ['me@example.com'] }], nextPageToken: 'p2' })
+    expect(lastCall()).toMatchObject({ method: 'GET', path: '/files' })
+    expect(lastCall().query).toEqual({
+      q: "name contains 'budget'",
+      pageSize: '25',
+      orderBy: 'modifiedTime desc',
+      fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,size,parents,webViewLink,owners(displayName,emailAddress),trashed)',
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    })
+    await runtime(gdrive).call('files_search', { orderBy: 'name', pageToken: 'p2' })
+    expect(lastCall().query).toMatchObject({ q: 'trashed = false', orderBy: 'name', pageToken: 'p2' })
+    // Drive answers 400 "Sorting is not supported for queries with fullText
+    // terms", so the search the description itself suggests must go out bare,
+    // even when the model asks for an order.
+    for (const args of [{ query: "fullText contains 'Q3' and trashed = false" }, { query: "fullText contains 'Q3'", orderBy: 'name' }]) {
+      await runtime(gdrive).call('files_search', args)
+      expect(lastCall().query.q).toBe(args.query)
+      expect(lastCall().query).not.toHaveProperty('orderBy')
+    }
+    // A file that merely has the word in its name is still an ordinary search.
+    await runtime(gdrive).call('files_search', { query: "name contains 'fullText notes'" })
+    expect(lastCall().query.orderBy).toBe('modifiedTime desc')
   })
 
   it('gdrive file_read exports Google-native files and downloads others', async () => {

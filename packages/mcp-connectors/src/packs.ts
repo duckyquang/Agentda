@@ -1,18 +1,13 @@
 import type { Pack } from '@agentda/core'
 import { CONNECTORS } from './connectors/index'
-import { type ConnectorSpec, requiredEnv } from './types'
+import { type ConnectorSpec, optionalEnv, requiredEnv } from './types'
 
 // Every connector is offered as a pack, so the gate rules packs already have
 // apply unchanged: read verbs auto-approve, everything else is gated, and
 // outbound + destructive verbs join the always-ask list — they keep stopping
 // for a human even in Auto mode.
 export function connectorPack(spec: ConnectorSpec, launch: { command: string; args: string[] }, env: NodeJS.ProcessEnv = process.env): Pack {
-  const overrideKey = `AGENTDA_CONNECTOR_${spec.id.toUpperCase().replace(/-/g, '_')}_URL`
-  const passThrough = Object.fromEntries(
-    [overrideKey, 'AGENTDA_OAUTH_TOKEN_URL', ...(spec.auth.kind === 'oauth-refresh' && spec.auth.accessTokenEnv ? [spec.auth.accessTokenEnv] : [])]
-      .filter((k) => env[k])
-      .map((k) => [k, env[k] as string]),
-  )
+  const passThrough = Object.fromEntries(optionalEnv(spec).filter((k) => env[k]).map((k) => [k, env[k] as string]))
   return {
     id: spec.id,
     name: spec.name,
@@ -27,8 +22,8 @@ export function connectorPack(spec: ConnectorSpec, launch: { command: string; ar
         command: launch.command,
         args: [...launch.args, spec.id],
         envRequired: requiredEnv(spec),
-        // The base-URL override travels too, so tests and self-hosted
-        // instances reach the server process.
+        // Besides the machine's settings, this entry is all the API loop hands
+        // the process, so what the connector reads when set travels here.
         env: Object.keys(passThrough).length ? passThrough : undefined,
         readOnly: spec.tools.filter((t) => t.risk === 'read').map((t) => t.name),
         outbound: spec.tools.filter((t) => t.risk === 'outbound' || t.risk === 'destructive').map((t) => t.name),

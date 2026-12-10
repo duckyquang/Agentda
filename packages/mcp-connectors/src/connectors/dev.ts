@@ -1,4 +1,4 @@
-import { pick, pickAll } from '../engine'
+import { cut, pick, pickAll } from '../engine'
 import type { ConnectorSpec } from '../types'
 
 // Developer tools. GitHub is the reference spec: the other files follow its shape.
@@ -12,6 +12,15 @@ const slimIssue = (i: any) => ({
   pull_request: i?.pull_request ? true : undefined,
 })
 
+// A list carries the opening of each body, not all of it. Thirty issues filed
+// from a long template run past the output cap, and whatever falls after the
+// cut is lost whole; issue_get and pr_get return the full text of one.
+const EXCERPT = 200
+const listedIssue = (i: any) => {
+  const text = String(i?.body ?? '').replace(/\s+/g, ' ').trim()
+  return { ...slimIssue(i), body: undefined, excerpt: text.length > EXCERPT ? `${cut(text, EXCERPT)}…` : text || undefined }
+}
+
 export const github: ConnectorSpec = {
   id: 'github',
   name: 'GitHub',
@@ -19,12 +28,24 @@ export const github: ConnectorSpec = {
   description: 'Repositories, issues, pull requests, code search, file contents, Actions runs.',
   docs: 'https://docs.github.com/en/rest',
   live:
-    '2026-12-08: every read tool called against api.github.com (issue/PR detail tools only route-checked, repos_list unreached); writes not run, only their gating (docs/evidence/github-live.md)',
+    '2026-12-08: every read tool called against api.github.com by test/github-live.test.ts; writes not run, only their gating (first run: docs/evidence/github-live.md)',
   baseUrl: 'https://api.github.com',
   auth: { kind: 'bearer', env: 'GITHUB_TOKEN' },
   headers: { 'x-github-api-version': '2022-11-28', accept: 'application/vnd.github+json' },
-  untrusted: ['issue_get', 'issues_list', 'pr_get', 'file_get', 'code_search', 'issue_comments', 'commits_list'],
+  untrusted: ['issue_get', 'issues_list', 'issues_search', 'issue_comments', 'prs_list', 'pr_get', 'pr_diff', 'file_get', 'code_search', 'commits_list'],
   tools: [
+    // Search understands @me, but every other tool wants a real login: "open
+    // an issue on my repo" has no owner to pass until the bot can ask.
+    {
+      name: 'user_get',
+      description: 'Get the connected GitHub account: its login, display name and profile URL. The login is the owner of the account\'s own repositories.',
+      risk: 'read',
+      method: 'GET',
+      path: '/user',
+      params: {},
+      transform: (d) => pick(d, ['login', 'name', 'html_url']),
+      example: {},
+    },
     {
       name: 'repos_list',
       description: 'List repositories the authenticated user can access, most recently pushed first.',
@@ -40,7 +61,8 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'issues_list',
-      description: 'List issues (and PRs) in a repository.',
+      description:
+        'List issues (and PRs) in one repository, each with a short excerpt of its body. For the user\'s own issues across repositories, use issues_search with author:@me or assignee:@me.',
       risk: 'read',
       method: 'GET',
       path: '/repos/{owner}/{repo}/issues',
@@ -51,7 +73,7 @@ export const github: ConnectorSpec = {
         labels: { type: 'string', description: 'Comma-separated label names', in: 'query' },
         per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 30 },
       },
-      transform: (d) => (Array.isArray(d) ? d.map(slimIssue) : d),
+      transform: (d) => (Array.isArray(d) ? d.map(listedIssue) : d),
       example: { owner: 'octo', repo: 'demo' },
     },
     {
@@ -70,7 +92,7 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'issue_comments',
-      description: 'List comments on an issue or PR.',
+      description: 'List comments on an issue or PR, oldest first.',
       risk: 'read',
       method: 'GET',
       path: '/repos/{owner}/{repo}/issues/{number}/comments',
@@ -78,6 +100,7 @@ export const github: ConnectorSpec = {
         owner: { type: 'string', description: 'Repository owner', required: true, in: 'path' },
         repo: { type: 'string', description: 'Repository name', required: true, in: 'path' },
         number: { type: 'integer', description: 'Issue number', required: true, in: 'path' },
+        per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 30 },
       },
       transform: (d) => (Array.isArray(d) ? d.map((c: any) => ({ user: c.user?.login, created_at: c.created_at, body: c.body })) : d),
       example: { owner: 'octo', repo: 'demo', number: 1 },
@@ -116,8 +139,8 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'issue_update',
-      description: 'Edit an issue: title, body, state (open/closed), labels, assignees.',
-      risk: 'write',
+      description: 'Edit an issue: title, body, state (open/closed), labels, assignees. Visible to everyone with access to the repository, and closing or assigning it notifies people.',
+      risk: 'outbound',
       method: 'PATCH',
       path: '/repos/{owner}/{repo}/issues/{number}',
       params: {
@@ -135,7 +158,7 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'prs_list',
-      description: 'List pull requests in a repository.',
+      description: 'List pull requests in one repository. For the user\'s own pull requests across repositories, use issues_search with "is:pr author:@me".',
       risk: 'read',
       method: 'GET',
       path: '/repos/{owner}/{repo}/pulls',
@@ -174,7 +197,11 @@ export const github: ConnectorSpec = {
       name: 'pr_diff',
       description: 'Get the unified diff of a pull request.',
       risk: 'read',
-      build: (a) => ({ method: 'GET', path: `/repos/${a.owner}/${a.repo}/pulls/${a.number}`, headers: { accept: 'application/vnd.github.diff' } }),
+      build: (a) => ({
+        method: 'GET',
+        path: `/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/pulls/${a.number}`,
+        headers: { accept: 'application/vnd.github.diff' },
+      }),
       params: {
         owner: { type: 'string', description: 'Repository owner', required: true },
         repo: { type: 'string', description: 'Repository name', required: true },
@@ -257,8 +284,9 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'file_put',
-      description: 'Create or update a file with a commit on a branch. Pass sha when updating an existing file.',
-      risk: 'write',
+      description:
+        'Create or update a file with a commit on a branch. Pass sha when updating an existing file. The commit is visible to everyone with access to the repository and can start its workflows.',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PUT',
         path: `/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/contents/${String(a.path).split('/').map(encodeURIComponent).join('/')}`,
@@ -278,9 +306,13 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'branch_create',
-      description: 'Create a branch pointing at a commit SHA.',
-      risk: 'write',
-      build: (a) => ({ method: 'POST', path: `/repos/${a.owner}/${a.repo}/git/refs`, body: { ref: `refs/heads/${a.branch}`, sha: a.sha } }),
+      description: 'Create a branch pointing at a commit SHA. Visible to everyone with access to the repository, and can start its workflows.',
+      risk: 'outbound',
+      build: (a) => ({
+        method: 'POST',
+        path: `/repos/${encodeURIComponent(a.owner)}/${encodeURIComponent(a.repo)}/git/refs`,
+        body: { ref: `refs/heads/${a.branch}`, sha: a.sha },
+      }),
       params: {
         owner: { type: 'string', description: 'Repository owner', required: true },
         repo: { type: 'string', description: 'Repository name', required: true },
@@ -304,19 +336,20 @@ export const github: ConnectorSpec = {
     },
     {
       name: 'issues_search',
-      // The live API rejects a query without is:issue or is:pull-request (422,
-      // "Query must include 'is:issue' or 'is:pull-request'"), so the model is
-      // told up front rather than finding out from an error.
+      // GitHub's docs keep the 422 ("Query must include 'is:issue' or
+      // 'is:pull-request'") for a GitHub App's user token. Live, a sandboxed
+      // token got it and the owner's own did not, so the model is told to
+      // include one whatever token it runs on.
       description:
-        'Search issues and PRs with GitHub search syntax. The query must include is:issue or is:pr (e.g. "is:pr is:closed repo:owner/name"); GitHub rejects it otherwise.',
+        'Search issues and PRs across GitHub with GitHub search syntax. Always include is:issue or is:pr (e.g. "is:pr is:closed repo:owner/name"): GitHub refuses some tokens a query without one. For the user\'s own, put @me where a username goes: "is:pr is:open author:@me", "is:issue is:open assignee:@me", "is:pr is:open review-requested:@me". Each result has a short excerpt of its body; issue_get or pr_get returns the whole of one.',
       risk: 'read',
       method: 'GET',
       path: '/search/issues',
       params: {
         query: { type: 'string', description: 'Search query', required: true, in: 'query', wire: 'q' },
-        per_page: { type: 'integer', description: 'Max results', in: 'query', default: 20 },
+        per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 20 },
       },
-      transform: (d) => ({ total: d?.total_count, items: (d?.items ?? []).map(slimIssue) }),
+      transform: (d) => ({ total: d?.total_count, items: (d?.items ?? []).map(listedIssue) }),
       example: { query: 'is:open is:issue repo:octo/demo' },
     },
     // Not in the first cut of this spec. Added when it was first run against

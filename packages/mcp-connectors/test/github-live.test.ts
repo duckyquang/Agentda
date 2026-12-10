@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { decide, loadPersona, withPacks } from '@agentda/core'
-import { afterAll, describe, expect, it } from 'vitest'
-import { type CallResult, connector, connectorPack, ConnectorRuntime } from '../src/index'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type CallResult, checkGithub, connector, connectorPack, connectorPacks, CONNECTORS, ConnectorRuntime } from '../src/index'
 
 // The GitHub connector against the real GitHub API, not a mock of it. The
 // conformance suite (specs.test.ts) proves each tool sends a sane request; only
@@ -55,8 +57,44 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
       .join('\n')}\n`)
   })
 
+  // The login is not written in this file: user_get, the setup check and
+  // GitHub's own search have to agree on it.
+  let login = ''
+  it('user_get and checkGithub name the same account, or are refused by a repo-bound proxy', async (ctx) => {
+    const r = await call('user_get', {}, (x) => (x.ok ? `login ${JSON.parse(x.text).login}` : x.text))
+    if (!r.ok && /bound to their configured repositories/.test(r.text)) ctx.skip()
+    expect(r.ok, r.text).toBe(true)
+    const u = JSON.parse(r.text)
+    expect(u.html_url).toBe(`https://github.com/${u.login}`)
+    expect(await checkGithub(process.env.GITHUB_TOKEN!)).toMatchObject({ login: u.login })
+    login = u.login
+  })
+
+  it('checkGithub says what GitHub said about a token it does not know', async () => {
+    await expect(checkGithub('not-a-real-token')).rejects.toThrow(/GitHub refused that token \(Bad credentials\)/)
+  })
+
+  it('@me in a search is the account user_get names', async (ctx) => {
+    if (!login) ctx.skip()
+    const total = async (query: string) => {
+      const r = await call('issues_search', { query, per_page: 1 }, (x) => (x.ok ? `total ${JSON.parse(x.text).total}` : x.text))
+      expect(r.ok, r.text).toBe(true)
+      return JSON.parse(r.text).total as number
+    }
+    expect(await total('is:pr author:@me')).toBe(await total(`is:pr author:${login}`))
+    // The other two forms the tool description offers.
+    expect(await total('is:issue assignee:@me')).toBe(await total(`is:issue assignee:${login}`))
+    expect(await total('is:pr review-requested:@me')).toBe(await total(`is:pr review-requested:${login}`))
+  }, 30_000)
+
   it('repos_list returns repositories, or is refused by a repo-bound proxy', async (ctx) => {
-    const r = await call('repos_list', { per_page: 5 })
+    // The table goes into docs/evidence, and the account's first repository
+    // may be a private one: count them, name none.
+    const r = await call('repos_list', { per_page: 5 }, (x) => {
+      if (!x.ok) return x.text
+      const list = JSON.parse(x.text) as { private?: boolean }[]
+      return `${list.length} repositories, ${list.filter((p) => p.private).length} of them private`
+    })
     // Some sandboxes bind the token to named repositories and refuse /user/*
     // outright. That says nothing about the spec, so it is a skip, not a pass.
     if (!r.ok && /bound to their configured repositories/.test(r.text)) ctx.skip()
@@ -118,7 +156,7 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
   // against each other, so the counts are GitHub's, not numbers in this file.
   let issueCount = -1
   let prCount = -1
-  it('issues_search counts issues and PRs, and needs is:issue or is:pr', async () => {
+  it('issues_search counts issues and PRs, and a query with neither is:issue nor is:pr is refused or answered with both', async () => {
     const i = await call('issues_search', { query: `repo:${owner}/${repo} is:issue`, per_page: 1 }, (x) => `total ${JSON.parse(x.text).total}`)
     const p = await call('issues_search', { query: `repo:${owner}/${repo} is:pr`, per_page: 1 }, (x) => `total ${JSON.parse(x.text).total}`)
     expect(i.ok, i.text).toBe(true)
@@ -126,11 +164,15 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
     issueCount = JSON.parse(i.text).total
     prCount = JSON.parse(p.text).total
     expect(issueCount).toBeGreaterThanOrEqual(0)
-    // The constraint the tool description now states, observed live.
-    const bare = await call('issues_search', { query: `repo:${owner}/${repo} is:closed` })
-    expect(bare.ok).toBe(false)
-    expect(bare.status).toBe(422)
-    expect(bare.text).toMatch(/is:issue|is:pull-request/)
+    // Why the tool description says to always include one. GitHub's docs keep
+    // the 422 for a GitHub App's user token; a personal token is answered with
+    // issues and PRs together. Which of the two this token got is in the table.
+    const bare = await call('issues_search', { query: `repo:${owner}/${repo}`, per_page: 1 }, (x) => (x.ok ? `total ${JSON.parse(x.text).total}` : x.text))
+    if (bare.ok) expect(JSON.parse(bare.text).total).toBe(issueCount + prCount)
+    else {
+      expect(bare.status).toBe(422)
+      expect(bare.text).toMatch(/is:issue|is:pull-request/)
+    }
     // Search across GitHub, so the item shape is checked on real items even
     // when this repository has none.
     const any = await call('issues_search', { query: `is:pr author:${owner}`, per_page: 2 }, (x) => {
@@ -140,6 +182,9 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
     expect(any.ok, any.text).toBe(true)
     for (const item of JSON.parse(any.text).items) {
       expect(item).toMatchObject({ number: expect.any(Number), title: expect.any(String), html_url: expect.stringMatching(/\/pull\/\d+$/), pull_request: true })
+      // A list carries an excerpt; the whole body is issue_get's to return.
+      expect(item).not.toHaveProperty('body')
+      if (item.excerpt !== undefined) expect(item.excerpt.length).toBeLessThanOrEqual(201)
     }
   })
 
@@ -212,14 +257,81 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
   })
 })
 
+// The server process itself, launched as the daemon launches it and handed what
+// the API loop hands a tool process: the machine's settings (machineEnv() in
+// provider-api's loop.ts) and its pack entry's env. Nothing else from this
+// shell reaches it, so a variable the pack forgot to name would show up here as
+// a failure.
+describe.runIf(live)('the GitHub server, handed only the machine settings and its pack entry', () => {
+  const MACHINE = [
+    'TMPDIR',
+    'TMP',
+    'TEMP',
+    'LANG',
+    'LC_ALL',
+    'LC_CTYPE',
+    'TZ',
+    ...['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY'].flatMap((k) => [k, k.toLowerCase()]),
+    'NODE_USE_ENV_PROXY',
+    'NODE_EXTRA_CA_CERTS',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+  ]
+  const client = new Client({ name: 'github-live', version: '0' })
+  let dir = ''
+  let entryEnv: string[] = []
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'gh-live-'))
+    writeFileSync(join(dir, 'bot.toml'), 'id = "b"\npacks = ["github"]\n')
+    const launch = { command: process.execPath, args: [join(repoRoot, 'node_modules/tsx/dist/cli.mjs'), join(repoRoot, 'packages/mcp-connectors/src/server.ts')] }
+    const entry = withPacks(loadPersona(dir), connectorPacks(launch, CONNECTORS, process.env), process.env).packServers!.github
+    entryEnv = Object.keys(entry.env ?? {})
+    const machine = Object.fromEntries(MACHINE.filter((k) => process.env[k] !== undefined).map((k) => [k, process.env[k] as string]))
+    // StdioClientTransport lays getDefaultEnvironment() (HOME, PATH, …) under this.
+    await client.connect(new StdioClientTransport({ command: entry.command, args: entry.args, env: { ...machine, ...entry.env } }))
+    console.log(`github server handed, besides the defaults: ${[...Object.keys(machine), ...entryEnv].join(', ')}`)
+  }, 20_000)
+  afterAll(async () => {
+    await client.close()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const r = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] }
+    return { ok: !r.isError, text: r.content[0]?.text ?? '' }
+  }
+
+  it('carries only the token from its pack entry, and user_get answers with it', async (ctx) => {
+    expect(entryEnv.filter((k) => k !== 'AGENTDA_CONNECTOR_GITHUB_URL')).toEqual(['GITHUB_TOKEN'])
+    const r = await tool('user_get', {})
+    if (!r.ok && /bound to their configured repositories/.test(r.text)) ctx.skip()
+    expect(r.ok, r.text).toBe(true)
+    const u = JSON.parse(r.text)
+    expect(u.html_url).toBe(`https://github.com/${u.login}`)
+  })
+
+  it('takes per_page written as a string, as llama3.1:8b sends it, and returns that many commits', async () => {
+    const head = git('ls-remote', 'origin', 'refs/heads/main').split(/\s+/)[0]
+    const r = await tool('commits_list', { owner, repo, sha: 'main', per_page: '5' })
+    expect(r.ok, r.text).toBe(true)
+    const commits = JSON.parse(r.text)
+    expect(commits).toHaveLength(5)
+    expect(commits[0].sha).toBe(head)
+  })
+})
+
 // Runs with or without the live flag: it needs no network, which is the point.
 // Nothing that changes GitHub is called above; this is why that is safe to say.
 describe('GitHub tools that change things never run unattended', () => {
   const launch = { command: 'node', args: ['server.ts'] }
   const pack = connectorPack(spec, launch, { GITHUB_TOKEN: 't' })
   const server = pack.servers[0]
+  const roots: string[] = []
+  afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
   const bot = (mode: 'ask' | 'auto') => {
     const dir = mkdtempSync(join(tmpdir(), 'gh-live-'))
+    roots.push(dir)
     writeFileSync(join(dir, 'bot.toml'), `id = "b"\nmode = "${mode}"\npacks = ["github"]\n`)
     return withPacks(loadPersona(dir), [pack], { GITHUB_TOKEN: 't' })
   }

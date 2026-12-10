@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, HookServer, openDb } from '@agentda/core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CodexAdapter } from '../src/index'
 
 // LIVE: spawns the real codex binary on the user's ChatGPT plan. Opt-in via
@@ -21,7 +21,11 @@ function loggedIn() {
   return `${r.stdout ?? ''}${r.stderr ?? ''}`.toLowerCase().includes('logged in')
 }
 
-const root = mkdtempSync(join(tmpdir(), 'agentda-codex-live-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-codex-live-'))
+})
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 function harness(answer: 'allow' | 'deny' | 'never', timeoutMs = 15_000) {

@@ -586,6 +586,7 @@ export const whatsapp: ConnectorSpec = {
   docs: 'https://developers.facebook.com/docs/whatsapp/cloud-api/reference/messages',
   baseUrl: 'https://graph.facebook.com/v21.0',
   auth: { kind: 'bearer', env: 'WHATSAPP_TOKEN' },
+  optionalEnv: ['WHATSAPP_PHONE_NUMBER_ID'],
   tools: [
     {
       name: 'message_send',

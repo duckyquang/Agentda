@@ -46,9 +46,12 @@ export class Authenticator {
     return false
   }
 
+  // The errors here reach the chat: the model relays them to someone who
+  // connected from the app's page or from a terminal, so they name both ways.
+  // Every connector shares this one, and the app does not connect them all.
   private need(name: string): string {
     const v = this.env[name]
-    if (!v) throw new Error(`missing credential: set ${name} in the daemon's environment (.env.local)`)
+    if (!v) throw new Error(`missing credential: ${name} is not set — connect this service in the Agentda app if it is listed there, or set ${name} in .env.local and restart the daemon`)
     return v
   }
 
@@ -111,9 +114,18 @@ export class Authenticator {
     })
     const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string }
     if (!res.ok || !data.access_token) {
-      throw new Error(
-        `token refresh failed (${res.status}): ${data.error_description ?? data.error ?? 'no access_token'} — re-run \`pnpm connect ${a.provider}\``,
-      )
+      const said = data.error_description ?? data.error ?? 'no access_token'
+      const name = a.provider[0].toUpperCase() + a.provider.slice(1)
+      // The app's page connects Google; Microsoft has only the command.
+      const again = `connect ${name} again${a.provider === 'google' ? ', in the Agentda app or' : ''} with \`pnpm connect ${a.provider}\``
+      // invalid_grant is the token endpoint saying the refresh token itself is
+      // dead: nothing but a new consent brings it back. On Google a consent
+      // screen left in Testing causes this every 7 days, so it is said here.
+      if (data.error === 'invalid_grant') {
+        const testing = a.provider === 'google' ? '. Google ends a sign-in after 7 days while the OAuth consent screen is in Testing' : ''
+        throw new Error(`the ${name} sign-in has expired or was revoked (${said}): ${again}${testing}`)
+      }
+      throw new Error(`token refresh failed (${res.status}): ${said} — if it keeps failing, ${again}`)
     }
     this.cache = { token: data.access_token, expiresAt: Date.now() + (data.expires_in ?? 3600) * 1000 }
     return data.access_token

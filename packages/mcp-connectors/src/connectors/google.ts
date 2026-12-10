@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { pick, pickAll } from '../engine'
+import { pick, pickAll, ToolInputError } from '../engine'
 import type { AuthSpec, ConnectorSpec, ParamSpec } from '../types'
 
 // Google Workspace. One OAuth client and refresh token cover every service;
@@ -172,9 +172,26 @@ export const gmail: ConnectorSpec = {
   auth: googleAuth('gmail'),
   untrusted: ['message_get', 'thread_get'],
   tools: [
+    // A reply needs to know which address is the user's own: who to leave off
+    // a reply-all, and which messages in a thread they wrote.
+    {
+      name: 'profile_get',
+      description: 'Get the connected mailbox: its own email address, and how many messages and threads it holds.',
+      risk: 'read',
+      method: 'GET',
+      path: '/users/me/profile',
+      params: {},
+      transform: (d) => pick(d, ['emailAddress', 'messagesTotal', 'threadsTotal']),
+      example: {},
+    },
     {
       name: 'messages_list',
-      description: 'Search messages with Gmail search syntax (e.g. "from:alice is:unread newer_than:7d"). Returns ids; use message_get to read one.',
+      // The API providers end a turn after a fixed number of model rounds, and
+      // a model that reads one message per round runs out after a handful.
+      // Saying the calls can share a round is what lets "summarise this
+      // week's mail" finish.
+      description:
+        'Search messages with Gmail search syntax (e.g. "from:alice is:unread newer_than:7d"). Returns ids only, with no subject, sender or text: call message_get for each one you need, several of them in the same step rather than one at a time.',
       risk: 'read',
       method: 'GET',
       path: '/users/me/messages',
@@ -244,14 +261,23 @@ export const gmail: ConnectorSpec = {
     },
     {
       name: 'message_labels_modify',
-      description: 'Add or take away labels on a message (e.g. remove UNREAD to mark read, add STARRED, remove INBOX to archive).',
+      description:
+        'Add or take away labels on a message (e.g. remove UNREAD to mark read, add STARRED, remove INBOX to archive). It cannot add TRASH or SPAM: message_trash moves a message to the trash.',
       risk: 'write',
-      method: 'POST',
-      path: '/users/me/messages/{id}/modify',
       params: {
-        id: { type: 'string', description: 'Message id', required: true, in: 'path' },
-        addLabelIds: { type: 'array', items: 'string', description: 'Label ids to add', in: 'body' },
-        removeLabelIds: { type: 'array', items: 'string', description: 'Label ids to take away', in: 'body' },
+        id: { type: 'string', description: 'Message id', required: true },
+        addLabelIds: { type: 'array', items: 'string', description: 'Label ids to add' },
+        removeLabelIds: { type: 'array', items: 'string', description: 'Label ids to take away' },
+      },
+      // Gmail takes TRASH and SPAM like any other label and deletes mail in
+      // either after 30 days. A write runs unattended in Auto, so that move is
+      // left to message_trash, which always asks.
+      build: (a) => {
+        const refused = (a.addLabelIds ?? []).filter((l: unknown) => /^(trash|spam)$/i.test(String(l)))
+        if (refused.length) {
+          throw new ToolInputError(`message_labels_modify: will not add ${refused.join(', ')}, where Gmail deletes mail after 30 days; use message_trash, which asks first`)
+        }
+        return { method: 'POST', path: `/users/me/messages/${enc(a.id)}/modify`, body: { addLabelIds: a.addLabelIds, removeLabelIds: a.removeLabelIds } }
       },
       transform: (d) => pick(d, ['id', 'threadId', 'labelIds']),
       example: { id: '18c0ffee', removeLabelIds: ['UNREAD'] },
@@ -439,15 +465,16 @@ export const gcalendar: ConnectorSpec = {
     },
     {
       name: 'event_quick_add',
-      description: 'Create an event from a sentence, e.g. "Lunch with Ana tomorrow 1pm at Nopa". Sends no invitations.',
+      description: 'Create an event from a sentence, e.g. "Lunch with Ana tomorrow 1pm at Nopa". Sends no invitations: event_create is the one that invites people.',
       risk: 'write',
-      method: 'POST',
-      path: '/calendars/{calendarId}/events/quickAdd',
       params: {
-        calendarId: { ...calendarId, in: 'path' },
-        text: { type: 'string', description: 'Event in plain language', required: true, in: 'query' },
-        sendUpdates: { type: 'string', description: 'Who gets email', in: 'query', enum: ['all', 'externalOnly', 'none'], default: 'none' },
+        calendarId,
+        text: { type: 'string', description: 'Event in plain language', required: true },
       },
+      // Left to Google, guests outside Google Calendar hear about a quick-added
+      // event. A write runs unattended in Auto, so this always says none and
+      // leaves inviting to event_create, which always asks.
+      build: (a) => ({ method: 'POST', path: `/calendars/${enc(a.calendarId)}/events/quickAdd`, query: { text: a.text, sendUpdates: 'none' } }),
       transform: slimEvent,
       example: { text: 'Dentist Friday 3pm' },
     },
@@ -490,19 +517,36 @@ export const gdrive: ConnectorSpec = {
   tools: [
     {
       name: 'files_search',
-      description: 'Search files with Drive query syntax, e.g. "name contains \'budget\' and trashed = false" or "fullText contains \'Q3\'".',
+      description:
+        'Search files with Drive query syntax, e.g. "name contains \'budget\' and trashed = false" by name, or "fullText contains \'Q3\' and trashed = false" to look inside files. Newest first, except a fullText search, which Drive returns best match first.',
       risk: 'read',
-      method: 'GET',
-      path: '/files',
       params: {
-        query: { type: 'string', description: 'Drive search query', in: 'query', wire: 'q', default: 'trashed = false' },
-        pageSize: { type: 'integer', description: 'Max results (1-1000)', in: 'query', default: 25 },
-        orderBy: { type: 'string', description: 'Sort, e.g. "modifiedTime desc"', in: 'query', default: 'modifiedTime desc' },
-        fields: { type: 'string', description: 'Response fields selector', in: 'query', default: `nextPageToken,files(${fileFields})` },
-        pageToken: { type: 'string', description: 'Page token from a previous call', in: 'query' },
-        includeItemsFromAllDrives: { type: 'boolean', description: 'Include shared drives', in: 'query', default: true },
-        supportsAllDrives: { type: 'boolean', description: 'Support shared drives', in: 'query', default: true },
+        query: { type: 'string', description: 'Drive search query', default: 'trashed = false' },
+        pageSize: { type: 'integer', description: 'Max results (1-1000)', default: 25 },
+        orderBy: { type: 'string', description: 'Sort, e.g. "name" or "modifiedTime desc" (the default). Left out of a fullText search' },
+        fields: { type: 'string', description: 'Response fields selector', default: `nextPageToken,files(${fileFields})` },
+        pageToken: { type: 'string', description: 'Page token from a previous call' },
+        includeItemsFromAllDrives: { type: 'boolean', description: 'Include shared drives', default: true },
+        supportsAllDrives: { type: 'boolean', description: 'Support shared drives', default: true },
       },
+      // Drive answers 400 "Sorting is not supported for queries with fullText
+      // terms" when orderBy rides along with one (its "Resolve errors" guide),
+      // so the sort is dropped there and results come back by relevance. The
+      // test is loose on purpose: a query that only quotes those words loses
+      // an ordering, where a term it missed would lose the whole call.
+      build: (a) => ({
+        method: 'GET',
+        path: '/files',
+        query: {
+          q: a.query,
+          pageSize: a.pageSize,
+          orderBy: /fullText\s+contains/i.test(a.query) ? undefined : (a.orderBy ?? 'modifiedTime desc'),
+          fields: a.fields,
+          pageToken: a.pageToken,
+          includeItemsFromAllDrives: a.includeItemsFromAllDrives,
+          supportsAllDrives: a.supportsAllDrives,
+        },
+      }),
       transform: (d) => ({ files: (Array.isArray(d?.files) ? d.files : []).map(slimFile), nextPageToken: d?.nextPageToken }),
       example: { query: "name contains 'budget' and trashed = false" },
     },
@@ -575,8 +619,8 @@ export const gdrive: ConnectorSpec = {
     },
     {
       name: 'file_update',
-      description: 'Replace the content of an existing (non-Google-native) file with new text.',
-      risk: 'write',
+      description: 'Replace the content of an existing (non-Google-native) file with new text. Everyone the file is shared with sees the new content.',
+      risk: 'outbound',
       params: {
         fileId: { type: 'string', description: 'File id', required: true },
         content: { type: 'string', description: 'New content (text)', required: true },

@@ -7,6 +7,10 @@ import type { AuthSpec } from '../src/types'
 // I3: the OAuth refresh flow. A refresh token is swapped for an access token,
 // that token is reused until it nears expiry, concurrent calls share one
 // refresh, and a 401 forces exactly one more refresh rather than a loop.
+//
+// The token endpoint here is a function in this file standing in for
+// Google's, answering the way its documentation says. No request leaves the
+// process.
 
 const spec: AuthSpec = {
   kind: 'oauth-refresh',
@@ -54,9 +58,28 @@ describe('oauth refresh (I3)', () => {
     expect((await a.apply()).headers.authorization).toBe('Bearer access-2')
   })
 
-  it('reports a failed refresh with the fix', async () => {
-    const impl = (async () => new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 })) as unknown as typeof fetch
-    await expect(new Authenticator(spec, env, impl).apply()).rejects.toThrow(/invalid_grant.*pnpm connect google/)
+  // These errors are relayed by the model to whoever is chatting, and that
+  // person connected either from the app's page or with the terminal command.
+  const refusing = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch
+
+  it('reports a dead refresh token as a sign-in to redo, by either way of connecting', async () => {
+    const a = new Authenticator(spec, env, refusing(400, { error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }))
+    const message = await a.apply().catch((err: Error) => err.message)
+    expect(message).toMatch(/^the Google sign-in has expired or was revoked \(Token has been expired or revoked\.\)/)
+    expect(message).toMatch(/connect Google again, in the Agentda app or with `pnpm connect google`/)
+    // The cause someone running their own OAuth client meets every week.
+    expect(message).toMatch(/7 days while the OAuth consent screen is in Testing/)
+  })
+
+  it('sends a dead Microsoft sign-in to the command alone: the app’s page and the Testing note are both Google’s', async () => {
+    const ms = { ...spec, provider: 'microsoft' } as AuthSpec
+    const a = new Authenticator(ms, env, refusing(400, { error: 'invalid_grant', error_description: 'AADSTS70008: The refresh token has expired.' }))
+    await expect(a.apply()).rejects.toThrow(/^the Microsoft sign-in has expired or was revoked \(AADSTS70008: The refresh token has expired\.\): connect Microsoft again with `pnpm connect microsoft`$/)
+  })
+
+  it('reports any other refresh failure with what the token endpoint said, not as an expired sign-in', async () => {
+    const a = new Authenticator(spec, env, refusing(401, { error: 'invalid_client', error_description: 'The OAuth client was not found.' }))
+    await expect(a.apply()).rejects.toThrow(/^token refresh failed \(401\): The OAuth client was not found\. — if it keeps failing, connect Google again/)
   })
 
   it('a 401 from the API forces one refresh and one retry, not a loop', async () => {

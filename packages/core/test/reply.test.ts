@@ -8,7 +8,7 @@ import { ApprovalQueue, defaultPolicy, openDb, parseApprovalReply } from '../src
 
 describe('parseApprovalReply', () => {
   it('reads the ways people actually say yes', () => {
-    for (const s of ['yes', 'Y', 'ok', 'sure', 'go ahead', 'do it', 'approve', 'send it', '👍', 'Yes.']) {
+    for (const s of ['yes', 'Y', 'yup', 'ok', 'sure', 'go ahead', 'do it', 'approve', 'Allowed', 'send it', '👍', 'Yes.']) {
       expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
     }
   })
@@ -35,6 +35,33 @@ describe('parseApprovalReply', () => {
     expect(parseApprovalReply('Approve but cc anna@example.com')).toEqual({ kind: 'amend', instruction: 'cc anna@example.com' })
     expect(parseApprovalReply(' Yes, but call the file contacts.md.\n')).toEqual({ kind: 'amend', instruction: 'call the file contacts.md.' })
     expect(parseApprovalReply('OK - send it to Bob')).toEqual({ kind: 'amend', instruction: 'send it to Bob' })
+  })
+
+  it('reads a yes with thanks after it as a yes, not a change', () => {
+    for (const s of ['OK with me', 'ok with me.', 'Approved, with thanks', 'yes and thanks!', 'Yes, and thank you.']) {
+      expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
+    }
+    expect(parseApprovalReply('yes and thanks, but cc Anna')).toEqual({ kind: 'amend', instruction: 'thanks, but cc Anna' })
+    // Leaving someone out is a change, whoever it is.
+    expect(parseApprovalReply('OK except me')).toEqual({ kind: 'amend', instruction: 'me' })
+    expect(parseApprovalReply('yes, only me')).toEqual({ kind: 'amend', instruction: 'me' })
+  })
+
+  it('reads a change after every one-word yes', () => {
+    expect(parseApprovalReply('Allowed, but cc Anna')).toEqual({ kind: 'amend', instruction: 'cc Anna' })
+    expect(parseApprovalReply('yup, and cc anna')).toEqual({ kind: 'amend', instruction: 'cc anna' })
+  })
+
+  // The model is blocked on the card, so words sent past it would wait for the
+  // card to close. As a change, the model answers and then asks again.
+  it('sends a question after a yes back as a change', () => {
+    expect(parseApprovalReply('Okay and what does that do?')).toEqual({ kind: 'amend', instruction: 'what does that do?' })
+  })
+
+  it('reads nothing longer than 4096 characters as an answer', () => {
+    expect(parseApprovalReply('yes, but ' + 'x'.repeat(4096))).toBeUndefined()
+    expect(parseApprovalReply('yes, but ' + '['.repeat(80_000))).toBeUndefined()
+    expect(parseApprovalReply(' '.repeat(5000) + 'yes')).toEqual({ kind: 'allow' })
   })
 
   // [inaudible] is words nobody made out, so the change asked for wasn't heard.

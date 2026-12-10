@@ -25,22 +25,32 @@ const NO_BREAK = /^(no|nope|nah)\b\s*[,.;:—-]/
 
 // "approve but cc anna" / "Yes, and use the other address." / "ok except drop the attachment".
 // Any case, since a transcriber writes a spoken one as a sentence.
-const AMEND = /^(y|yes|yeah|yep|ok|okay|sure|approve[d]?|allow)\b[\s,]*(?:but|and|with|except|only|-)\s+(.{2,})$/is
+const AMEND = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|approved?|allow(?:ed)?)\b[\s,]*(but|and|with|except|only|-)\s+(.{2,})$/is
+
+// "OK with me", "Approved, with thanks", "Yes, and thank you": manners, not a
+// change. Only after "with" or "and": "ok except me" leaves someone out.
+const COURTESY = /^(with (me|thanks)|and (thanks|thank you|thx|ty|cheers))$/
+
+// An answer to a card is a word or a sentence. Anything longer is a message,
+// and the patterns here needn't stay fast on a megabyte of brackets.
+const LONGEST = 4096
 
 const normalize = (s: string) => s.trim().toLowerCase().replace(/[.!]+$/, '')
 
 export function parseApprovalReply(text: string): ApprovalReply | undefined {
-  const t = normalize(text)
+  const s = text.trim()
+  if (s.length > LONGEST) return undefined
+  const t = normalize(s)
   if (!t) return undefined
   // No first, and no amendments off a no: "don't send it but cc anna" approves
   // nothing, and reading it as an amendment would turn a refusal into a
   // modified go-ahead.
   if (NO.test(t) || NO_MORE.test(t) || NO_BREAK.test(t)) return { kind: 'deny' }
   if (YES.test(t)) return { kind: 'allow' }
-  const m = AMEND.exec(text.trim())
+  const m = AMEND.exec(s)
   // "Yes, and [inaudible]" asked for a change nobody heard.
-  if (m && said(m[2])) return { kind: 'amend', instruction: m[2].trim() }
-  return undefined
+  if (!m || !said(m[2])) return undefined
+  return COURTESY.test(`${m[1].toLowerCase()} ${normalize(m[2])}`) ? { kind: 'allow' } : { kind: 'amend', instruction: m[2].trim() }
 }
 
 // An amendment is delivered to the model as a denial carrying the instruction,

@@ -10,6 +10,9 @@ import { SessionStore } from '../src/store'
 import { TurnRunner } from '../src/runner'
 import { AdapterError, type AgentEvent, type ProviderAdapter } from '../src/index'
 
+// SYNTHETIC: every provider here is a stand-in, and so is every warning one
+// gives.
+
 // Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
 let root: string
 beforeAll(() => {
@@ -18,12 +21,14 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 // Adapters that fail or succeed on command, so the chain logic is tested
-// without spending a single real token.
-function adapter(name: string, behavior: 'ok' | 'limit' | 'auth' | 'boom'): ProviderAdapter {
+// without spending a single real token. warnings are said first, as the API
+// loop says which tool servers would not start.
+function adapter(name: string, behavior: 'ok' | 'limit' | 'auth' | 'boom', warnings: string[] = []): ProviderAdapter {
   return {
     name,
     capabilities: { streaming: false, tools: false, midTurnGating: true },
     async *startTurn(): AsyncGenerator<AgentEvent> {
+      for (const message of warnings) yield { type: 'warning', message }
       if (behavior === 'ok') {
         yield { type: 'text', text: `answered by ${name}` }
         yield { type: 'result', sessionId: `${name}-session`, raw: {} }
@@ -105,5 +110,20 @@ describe('provider failover', () => {
     const res = await s.runner.run(s.persona, 'chat', 'hello')
     expect(res.error?.kind).toBe('auth')
     expect(res.notices?.join(' ')).toMatch(/continuing on codex/)
+  })
+
+  // Each attempt starts the tool servers again, and the daemon posts every
+  // warning as a note in the thread.
+  it('passes on a warning each provider tried gives only once, and a different one still, since a server that will not start says so on every attempt', async () => {
+    const unstarted = 'Could not start github, so its tools were left out of this turn: it stopped before it was ready.'
+    const steps = 'stopped after 12 tool steps — the task may be unfinished'
+    const s = setup('providers = ["claude", "codex"]', {
+      claude: adapter('claude', 'auth', [unstarted]),
+      codex: adapter('codex', 'ok', [unstarted, steps]),
+    })
+    const warned: string[] = []
+    const res = await s.runner.run(s.persona, 'chat', 'hello', { onEvent: (e) => void (e.type === 'warning' && warned.push(e.message)) })
+    expect(res.text).toBe('answered by codex')
+    expect(warned).toEqual([unstarted, steps])
   })
 })

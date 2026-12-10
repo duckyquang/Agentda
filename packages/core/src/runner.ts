@@ -84,6 +84,20 @@ export class TurnRunner {
   // failures another provider could actually fix (auth, plan limits). Every
   // switch is announced in the thread, and a metered provider needs opt-in.
   async run(persona: Persona, chat: string, input: string, opts: RunOptions = {}): Promise<TurnResult> {
+    // Every attempt starts the tool servers again, so one that will not start
+    // warns once per provider tried. The person hears it once.
+    const warned = new Set<string>()
+    const { onEvent } = opts
+    opts = {
+      ...opts,
+      onEvent: (e) => {
+        if (e.type === 'warning') {
+          if (warned.has(e.message)) return
+          warned.add(e.message)
+        }
+        onEvent?.(e)
+      },
+    }
     if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts)
     let provider = persona.provider
     const notices: string[] = []

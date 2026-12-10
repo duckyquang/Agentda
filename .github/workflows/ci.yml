@@ -60,6 +60,24 @@ jobs:
         env:
           AGENTDA_LIVE: '1'
 
+  # The gate shim taking an allow given after 5 minutes, past the point where
+  # fetch gave up on a reply (ADR 0001). It needs only Node, but it waits those
+  # 5 minutes, so it runs here beside the other jobs rather than on the live
+  # list, which runs one file at a time.
+  hook-server-live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:live packages/core/test/hook-server-live.test.ts
+        env:
+          AGENTDA_LIVE: '1'
+
   # The Tauri shell is Rust and nothing in the TypeScript jobs compiles it, so
   # a change to its API use would otherwise surface only on someone's laptop.
   desktop-shell:

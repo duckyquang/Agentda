@@ -12,8 +12,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 // drives them. The daemon, the gate, the approval queue, the chat log and the
 // agentda server are real. The model is a stand-in on loopback that answers
 // Ollama's API the way Ollama 0.33.2 does, and the claude command one test
-// switches to is a stand-in too, so as to the model this is SYNTHETIC: it
-// calls the tools the person's words ask for.
+// switches to is a stand-in too, as are the whisper-cli and ffmpeg behind the
+// mic: ffmpeg converts nothing, and whisper-cli prints what the test says was
+// heard. So as to the model and the transcriber this is SYNTHETIC: the model
+// calls the tools the person's words ask for, and no recording is listened to.
 //
 //   AGENTDA_LIVE=1 pnpm test:live apps/daemon/test/thread-live.test.ts
 const live = process.env.AGENTDA_LIVE === '1'
@@ -99,6 +101,10 @@ async function start() {
     OLLAMA_URL: ollama,
     AGENTDA_APPROVAL_TIMEOUT_MS: '4000',
     PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`,
+    AGENTDA_VOICE: 'local',
+    AGENTDA_WHISPER_BIN: join(root, 'bin', 'whisper-cli'),
+    AGENTDA_FFMPEG_BIN: join(root, 'bin', 'ffmpeg'),
+    AGENTDA_WHISPER_MODEL: join(root, 'model.bin'),
   }
   // No key or token from this shell: test:live reads .env.local, where the
   // README puts a chat bridge's token, and with one this daemon would join
@@ -176,6 +182,13 @@ async function ask(text: string) {
 // The end of whatever turn is running, so the next test starts on a quiet bot.
 const quiet = () => until(async () => ((await d().api('GET', CHAT)).body.busy ? undefined : true), 30_000, 'quiet bot')
 
+// A recording from the panel's mic, which the stand-in whisper-cli hears as
+// whatever is written here.
+const speak = (heard: string, query: string) => {
+  writeFileSync(join(root, 'heard'), heard)
+  return d().api('POST', `/api/voice?${query}`, 'a recording')
+}
+
 beforeAll(async () => {
   if (!live) return
   root = mkdtempSync(join(tmpdir(), 'agentda-thread-'))
@@ -183,6 +196,9 @@ beforeAll(async () => {
   mkdirSync(join(root, 'bin'))
   writeFileSync(join(root, 'claude.mjs'), CLAUDE)
   writeFileSync(join(root, 'bin', 'claude'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(root, 'claude.mjs'))} "$@"\n`, { mode: 0o755 })
+  writeFileSync(join(root, 'bin', 'ffmpeg'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  writeFileSync(join(root, 'bin', 'whisper-cli'), `#!/bin/sh\ncat ${JSON.stringify(join(root, 'heard'))}\n`, { mode: 0o755 })
+  writeFileSync(join(root, 'model.bin'), '')
   await new Promise<void>((r) => model.listen(0, '127.0.0.1', r))
   ollama = `http://127.0.0.1:${(model.address() as AddressInfo).port}`
   daemon = await start()
@@ -309,7 +325,7 @@ function fold(events: any[], seq: number) {
 describe.runIf(live)('a turn under way', () => {
   // A page that loads mid-turn holds back the events that come meanwhile,
   // and keeps only those newer than what the read holds.
-  it('numbers a turn’s events from 1, names the step each tool event adds or settles, and gives a read mid-turn the number of the newest event it holds', async () => {
+  it('numbers a turn’s events from 1, names the step each tool event adds or settles, gives a read mid-turn the number of the newest event it holds, and will not start a new conversation under it', async () => {
     const asked = d().seen.length
     await d().api('POST', '/api/send', { bot: 'assistant', text: 'look up my manager' })
     await until(() => (held.length ? true : undefined), 30_000, 'the held reply')
@@ -324,6 +340,12 @@ describe.runIf(live)('a turn under way', () => {
       // the stream has caught up, its newest event is the newest one read.
       await until(() => (events().at(-1)?.seq === seq ? true : undefined), 5_000, `event ${seq} on the stream`)
       expect(body.busy).toBe(true)
+      // The reply would land in the new conversation. The page shows these
+      // words, so they don't lead with the bot's id.
+      expect(await d().api('DELETE', CHAT)).toEqual({
+        status: 409,
+        body: { error: 'a reply is still in progress: start a new conversation when it has finished' },
+      })
       expect(body.running).toEqual({
         turn,
         steps: [
@@ -430,6 +452,89 @@ describe.runIf(live)('two cards open in one thread', () => {
   }, 60_000)
 })
 
+describe.runIf(live)('the panel’s mic', () => {
+  // The route sends what was heard the way typed words go. A transcriber that
+  // sent it as well put every spoken message in the thread, and before the
+  // model, twice.
+  it('puts what was heard in the thread once, and before the model once', async () => {
+    const before = (await d().api('GET', CHAT)).body.messages.length
+    const asked = sent.length
+    expect(await speak('what is on today', 'bot=assistant&literal=1')).toEqual({ status: 200, body: { text: 'what is on today' } })
+    await quiet()
+    const added = (await d().api('GET', CHAT)).body.messages.slice(before) as any[]
+    expect(added.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['what is on today'])
+    expect(sent.slice(asked).filter((m) => JSON.stringify(m).includes('what is on today'))).toHaveLength(1)
+  }, 60_000)
+
+  // whisper.cpp writes [BLANK_AUDIO] for a recording with no speech in it.
+  it('turns away a recording with no speech in it, and logs nothing and starts no turn', async () => {
+    const before = (await d().api('GET', CHAT)).body.messages.length
+    expect(await speak(' [BLANK_AUDIO]\n', 'bot=assistant&literal=1')).toEqual({ status: 400, body: { error: 'nothing was heard in that recording' } })
+    const after = (await d().api('GET', CHAT)).body
+    expect(after.busy).toBe(false)
+    expect(after.messages).toHaveLength(before)
+  }, 60_000)
+})
+
+describe.runIf(live)('a message that answered a card', () => {
+  // The page draws it inside the turn its card is in, above the reply the
+  // answer let through. Only the daemon knows whether words answered a card.
+  it('logs a typed yes with the card it answered, before that card’s note, and says the same on the event stream', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    const from = d().seen.length
+    expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'yes', clientId: 'c-yes', card: card.id })).status).toBe(202)
+    await quiet()
+    const messages = (await d().api('GET', CHAT)).body.messages as any[]
+    expect(messages.slice(-4).map((m) => [m.role, m.text])).toEqual([
+      ['user', 'remember that my manager is Lena Park'],
+      ['user', 'yes'],
+      ['note', 'Approved — mcp__agentda__memory_write.'],
+      ['bot', 'Saved.'],
+    ])
+    const [yes, note] = messages.slice(-3)
+    expect(yes.meta).toEqual({ clientId: 'c-yes', answers: card.id })
+    expect(note.meta.approval).toBe(card.id)
+    const streamed = await until(() => {
+      const chat = d().seen.slice(from).filter((e) => e.event === 'chat').map((e) => e.data.message)
+      return chat.length >= 2 ? chat.slice(0, 2) : undefined
+    }, 5_000, 'the answer and its note on the stream')
+    expect(streamed).toEqual([yes, note])
+  }, 60_000)
+
+  it('logs words that answered no card without one: words for the model, words that are no answer, and a yes with no card open', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    const send = (body: object) => d().api('POST', '/api/send', { bot: 'assistant', ...body })
+    expect((await send({ text: 'yes', literal: true, clientId: 'c-literal' })).status).toBe(202)
+    expect((await send({ text: 'what would that write?', card: card.id })).status).toBe(202)
+    expect((await d().api('GET', CHAT)).body.pending.map((c: any) => c.id)).toEqual([card.id])
+    await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
+    await quiet()
+    expect((await send({ text: 'yes' })).status).toBe(202)
+    await quiet()
+    const said = ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.role === 'user').slice(-3)
+    expect(said.map((m) => [m.text, m.meta])).toEqual([
+      ['yes', { clientId: 'c-literal' }],
+      ['what would that write?', undefined],
+      ['yes', undefined],
+    ])
+  }, 60_000)
+
+  it('logs a spoken yes with the card it named and answered', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect(await speak('yes', `bot=assistant&card=${card.id}`)).toEqual({ status: 200, body: { text: 'yes' } })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'allow',
+      source: 'human-text',
+      by: 'desktop',
+    })
+    await quiet()
+    const [yes, note] = ((await d().api('GET', CHAT)).body.messages as any[]).slice(-3)
+    expect([yes.role, yes.text, yes.meta]).toEqual(['user', 'yes', { answers: card.id }])
+    expect(note.meta.approval).toBe(card.id)
+  }, 60_000)
+})
+
 describe.runIf(live)('the daemon stopping', () => {
   it('notes the card it denies on its way out, and every note is there after a restart', async () => {
     const card = await ask('remember that my manager is Lena Park')
@@ -442,7 +547,20 @@ describe.runIf(live)('the daemon stopping', () => {
       text: 'Denied — mcp__agentda__memory_write: daemon shutting down.',
       meta: { kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'timeout' },
     })
-    expect(after.map((n) => n.meta.source)).toEqual(['human-tap', 'human-tap', 'human-text', 'human-text', 'human-tap', 'timeout', 'human-text', 'human-tap', 'timeout'])
+    expect(after.map((n) => n.meta.source)).toEqual([
+      'human-tap',
+      'human-tap',
+      'human-text',
+      'human-text',
+      'human-tap',
+      'timeout',
+      'human-text',
+      'human-tap',
+      'human-text',
+      'human-tap',
+      'human-text',
+      'timeout',
+    ])
   }, 90_000)
 
   // It holds the turn's mcp.json, with every pack credential in it.

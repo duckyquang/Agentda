@@ -492,6 +492,7 @@ export class ControlApi {
         const literal = !card || url.searchParams.get('literal') === '1'
         // With what was heard, which the panel shows before why it was not used.
         if (this.tooLate(bot, text, { literal, card })) return void json(409, { error: TOO_LATE, text })
+        // The panel marks these words as spoken, so nothing but the mic sends message-in.
         this.emit('message-in', { bot, text })
         this.deps.send(bot, text, { ...(literal && { literal }), ...(card && { card }) })
         return void json(200, { text })

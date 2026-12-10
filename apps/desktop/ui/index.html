@@ -888,11 +888,13 @@ el('mic').onclick = async () => {
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
       body: new Blob(chunks),
     }).then(answered)
-    // What was heard is shown, especially when it was "yes" to an approval
-    // card, and then why it was not used, if it wasn't: a 409 has both.
-    if (r.text) push(to, 'me', `🎤 ${r.text}`)
-    if (r.error) push(to, 'sys', r.error)
-    render()
+    // Taken, what was heard is in the thread already, where message-in put
+    // it. Not taken, it is shown here, and then why: a 409 has both.
+    if (r.error) {
+      if (r.text) push(to, 'me', `🎤 ${r.text}`)
+      push(to, 'sys', r.error)
+      render()
+    }
   }
   recorder.start()
   el('mic').classList.add('rec')
@@ -923,7 +925,9 @@ es.addEventListener('resolved', (e) => {
   render()
 })
 es.addEventListener('message-out', (e) => { const d = JSON.parse(e.data); push(d.bot, 'bot', d.text); render() })
-es.addEventListener('message-in', (e) => { const d = JSON.parse(e.data); push(d.bot, 'me', d.text); render() })
+// Words the daemon took from the mic, shown once, where it took them: only
+// the mic's route sends this.
+es.addEventListener('message-in', (e) => { const d = JSON.parse(e.data); push(d.bot, 'me', `🎤 ${d.text}`); render() })
 es.addEventListener('activity', (e) => { onActivity(JSON.parse(e.data)); render() })
 es.addEventListener('bots', () => refresh())
 es.addEventListener('room', (e) => {

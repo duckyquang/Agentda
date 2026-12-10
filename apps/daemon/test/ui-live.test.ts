@@ -701,6 +701,24 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(sent.length).toBe(asked)
   })
 
+  // Shown when the daemon took them and again when the answer to the
+  // recording came, the words were there twice, the second time below the
+  // card's note.
+  it('shows spoken words once, marked as spoken, where the daemon took them: above the note of the card they answered', async () => {
+    holdState()
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    const shown = () => page.locator('#view .msg').allTextContents()
+    const from = (await shown()).length
+    const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/voice')
+    expect(await speak('yes')).toEqual({ bot: 'chief', card: req.id })
+    await (await answered).finished()
+    await expect(settled).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    await drawn()
+    expect((await shown()).slice(from)).toEqual(['🎤 yes', 'Approved — mcp__email__email_send.'])
+  })
+
   // Approving a note replaces the whole file, so what the file held goes.
   it('shows on a memory card what the note would be written over, as text, here and on a panel opened later', async () => {
     mkdirSync(join(dir, 'chief', 'memory'), { recursive: true })

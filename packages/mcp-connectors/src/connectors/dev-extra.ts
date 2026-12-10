@@ -291,7 +291,7 @@ export const linear: ConnectorSpec = {
     {
       name: 'issue_create',
       description: 'Create an issue in a team (get team ids from teams_list).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) =>
         gql(
           'mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url title } } }',
@@ -314,7 +314,7 @@ export const linear: ConnectorSpec = {
     {
       name: 'issue_update',
       description: 'Update an issue: title, description, state, assignee, priority, due date.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) =>
         gql(
           'mutation Update($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier url title state { name } } } }',
@@ -511,7 +511,7 @@ export const jira: ConnectorSpec = {
     {
       name: 'issue_create',
       description: 'Create an issue in a project. The description is plain text (converted to Atlassian Document Format).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'POST',
         path: '/rest/api/3/issue',
@@ -566,7 +566,7 @@ export const jira: ConnectorSpec = {
     {
       name: 'issue_transition',
       description: 'Move an issue through its workflow (e.g. to Done) using a transition id from transitions_list.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({ method: 'POST', path: `/rest/api/3/issue/${encodeURIComponent(a.key)}/transitions`, body: { transition: { id: String(a.transition_id) } } }),
       params: {
         key: { type: 'string', description: 'Issue key', required: true },
@@ -578,7 +578,7 @@ export const jira: ConnectorSpec = {
     {
       name: 'issue_assign',
       description: 'Assign an issue to a user by Atlassian accountId ("-1" assigns the project default).',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PUT',
       path: '/rest/api/3/issue/{key}/assignee',
       params: {
@@ -704,7 +704,7 @@ export const confluence: ConnectorSpec = {
     {
       name: 'page_update',
       description: 'Replace a page\'s title and body. version must be the current version + 1 (see page_get).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PUT',
         path: `/wiki/api/v2/pages/${encodeURIComponent(a.page_id)}`,
@@ -811,7 +811,7 @@ export const sentry: ConnectorSpec = {
     {
       name: 'issue_resolve',
       description: 'Mark an issue resolved (or set another status).',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PUT',
       path: '/organizations/{org}/issues/{issue_id}/',
       params: {

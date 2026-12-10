@@ -9,7 +9,8 @@
 //   read        — only reads; auto-approved
 //   write       — changes data the account can write to (a draft, a label, a new file); gated.
 //                 Not always the user's own: a folder or calendar someone shared counts too
-//   outbound    — reaches other people (sends, posts, invites, shares); gated and always-ask
+//   outbound    — reaches other people or changes what they see (sends, posts, invites,
+//                 shares, assigns); gated and always-ask
 //   destructive — deletes, refunds, merges; gated and always-ask
 export type Risk = 'read' | 'write' | 'outbound' | 'destructive'
 

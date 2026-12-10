@@ -172,7 +172,7 @@ export const outlook: ConnectorSpec = {
     {
       name: 'message_move',
       description: 'Move a message to another folder (well-known name like archive/inbox, or a folder id).',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/me/messages/{id}/move',
       params: {
@@ -454,7 +454,7 @@ export const onedrive: ConnectorSpec = {
     {
       name: 'file_upload',
       description: 'Create or overwrite a small (<4 MB) text file at a path.',
-      risk: 'write',
+      risk: 'outbound',
       params: {
         path: { type: 'string', description: 'Destination path from the drive root, including file name', required: true },
         content: { type: 'string', description: 'File contents', required: true },

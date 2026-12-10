@@ -758,7 +758,7 @@ export const gdocs: ConnectorSpec = {
     {
       name: 'text_append',
       description: 'Append text at the end of the document body. Include a leading newline to start a new paragraph.',
-      risk: 'write',
+      risk: 'outbound',
       params: {
         documentId: { type: 'string', description: 'Document id', required: true },
         text: { type: 'string', description: 'Text to append', required: true },
@@ -770,7 +770,7 @@ export const gdocs: ConnectorSpec = {
     {
       name: 'text_replace_all',
       description: 'Replace every occurrence of a string in the document.',
-      risk: 'write',
+      risk: 'outbound',
       params: {
         documentId: { type: 'string', description: 'Document id', required: true },
         find: { type: 'string', description: 'Text to find', required: true },
@@ -841,7 +841,7 @@ export const gsheets: ConnectorSpec = {
     {
       name: 'values_update',
       description: 'Write a 2-D array of values into a range (rows of cells), overwriting what is there.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PUT',
       path: '/spreadsheets/{spreadsheetId}/values/{range}',
       params: {
@@ -856,7 +856,7 @@ export const gsheets: ConnectorSpec = {
     {
       name: 'values_append',
       description: 'Append rows after the last row of the table found in the range.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/spreadsheets/{spreadsheetId}/values/{range}:append',
       params: {
@@ -970,7 +970,7 @@ export const gslides: ConnectorSpec = {
     {
       name: 'slide_add',
       description: 'Add a TITLE_AND_BODY slide with a title and body text, at the end or at insertionIndex.',
-      risk: 'write',
+      risk: 'outbound',
       params: {
         presentationId: { type: 'string', description: 'Presentation id', required: true },
         title: { type: 'string', description: 'Slide title' },

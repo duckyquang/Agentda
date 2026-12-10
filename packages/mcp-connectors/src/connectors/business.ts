@@ -384,7 +384,7 @@ export const stripe: ConnectorSpec = {
       name: 'invoice_item_create',
       description:
         'Add a line item to a customer. It lands on the given draft invoice, or stays pending until the next invoice_create for that customer.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/invoiceitems',
       bodyType: 'form',
@@ -401,7 +401,7 @@ export const stripe: ConnectorSpec = {
     {
       name: 'invoice_create',
       description: 'Create a draft invoice for a customer, pulling in their pending invoice items. Send it with invoice_send.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/invoices',
       bodyType: 'form',
@@ -560,7 +560,7 @@ export const shopify: ConnectorSpec = {
     {
       name: 'product_update',
       description: 'Update a product: title, description HTML, tags, status, vendor, product type.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PUT',
         path: `${SHOP}/products/${encodeURIComponent(a.product_id)}.json`,
@@ -711,7 +711,7 @@ export const zendesk: ConnectorSpec = {
     {
       name: 'ticket_note',
       description: 'Add an internal note to a ticket (agents only; the requester does not see it).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PUT',
         path: `/api/v2/tickets/${encodeURIComponent(a.ticket_id)}.json`,
@@ -727,7 +727,7 @@ export const zendesk: ConnectorSpec = {
     {
       name: 'ticket_update',
       description: 'Change a ticket status, priority, assignee or tags (no comment).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PUT',
         path: `/api/v2/tickets/${encodeURIComponent(a.ticket_id)}.json`,
@@ -981,7 +981,7 @@ export const mailchimp: ConnectorSpec = {
     {
       name: 'member_add',
       description: 'Add or update a subscriber in an audience (upsert by email). Only use "subscribed" with the person\'s consent.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => {
         const email = String(a.email)
         const hash = createHash('md5').update(email.toLowerCase()).digest('hex')

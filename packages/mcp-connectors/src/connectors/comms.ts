@@ -101,7 +101,7 @@ export const slack: ConnectorSpec = {
     {
       name: 'message_update',
       description: 'Edit a message the bot posted earlier.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/chat.update',
       params: {

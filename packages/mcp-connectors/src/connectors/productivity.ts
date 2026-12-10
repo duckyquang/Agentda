@@ -268,7 +268,7 @@ export const notion: ConnectorSpec = {
     {
       name: 'blocks_append',
       description: 'Append markdown-ish text to the end of a page (or block) as new blocks.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({ method: 'PATCH', path: `/blocks/${encodeURIComponent(a.block_id)}/children`, body: { children: textToNotionBlocks(a.content) } }),
       params: {
         block_id: { type: 'string', description: 'Page or block id', required: true },
@@ -280,7 +280,7 @@ export const notion: ConnectorSpec = {
     {
       name: 'page_update',
       description: 'Update page properties (Notion property-value format), e.g. {"Status":{"status":{"name":"Done"}}}.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PATCH',
       path: '/pages/{page_id}',
       params: {
@@ -355,7 +355,7 @@ export const trello: ConnectorSpec = {
     {
       name: 'card_create',
       description: 'Create a card in a list.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/cards',
       params: {
@@ -373,7 +373,7 @@ export const trello: ConnectorSpec = {
     {
       name: 'card_update',
       description: 'Update a card: rename, edit description, set due, move to another list (list_id), or archive (closed=true).',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PUT',
       path: '/cards/{card_id}',
       params: {
@@ -482,7 +482,7 @@ export const asana: ConnectorSpec = {
     {
       name: 'task_create',
       description: 'Create a task in a project (or a workspace), optionally assigned and with a due date.',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => {
         if (!a.project && !a.workspace) throw new ToolInputError('task_create: give project or workspace')
         return {
@@ -513,7 +513,7 @@ export const asana: ConnectorSpec = {
     {
       name: 'task_complete',
       description: 'Mark a task complete (or incomplete with completed=false).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({ method: 'PUT', path: `/tasks/${encodeURIComponent(a.task_gid)}`, body: { data: { completed: a.completed } } }),
       params: {
         task_gid: { type: 'string', description: 'Task gid', required: true },
@@ -597,7 +597,7 @@ export const todoist: ConnectorSpec = {
     {
       name: 'task_close',
       description: 'Complete a task (recurring tasks move to their next date).',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/tasks/{task_id}/close',
       params: { task_id: { type: 'string', description: 'Task id', required: true, in: 'path' } },
@@ -677,7 +677,7 @@ export const airtable: ConnectorSpec = {
     {
       name: 'records_create',
       description: 'Create up to 10 records. Each item is a fields object, e.g. [{"Name":"A","Status":"Open"}].',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'POST',
         path: airtablePath(a),
@@ -695,7 +695,7 @@ export const airtable: ConnectorSpec = {
     {
       name: 'records_update',
       description: 'Update up to 10 records (only the given fields change). Items: [{"id":"rec…","fields":{…}}].',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'PATCH',
         path: airtablePath(a),
@@ -813,7 +813,7 @@ export const clickup: ConnectorSpec = {
     {
       name: 'task_create',
       description: 'Create a task in a list.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'POST',
       path: '/list/{list_id}/task',
       params: {
@@ -831,7 +831,7 @@ export const clickup: ConnectorSpec = {
     {
       name: 'task_update',
       description: 'Update a task: name, description, status, priority, due date.',
-      risk: 'write',
+      risk: 'outbound',
       method: 'PUT',
       path: '/task/{task_id}',
       params: {
@@ -923,7 +923,7 @@ export const dropbox: ConnectorSpec = {
     {
       name: 'file_upload',
       description: 'Write a text file (mode add keeps existing files by renaming; overwrite replaces).',
-      risk: 'write',
+      risk: 'outbound',
       build: (a) => ({
         method: 'POST',
         path: 'https://content.dropboxapi.com/2/files/upload',

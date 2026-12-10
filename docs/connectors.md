@@ -2,7 +2,7 @@
 
 Agentda ships **50 connectors with 284 tools** for the services people use most: Google
 Workspace, Microsoft 365, developer tools, team chat, productivity apps, CRM and commerce,
-and the web. By risk class that is 164 read, 58 write, 46 outbound and 16 destructive
+and the web. By risk class that is 164 read, 25 write, 79 outbound and 16 destructive
 (counted from `CONNECTORS` on 2026-12-10). They are built on one declarative engine
 (`packages/mcp-connectors`). Each service is a spec that lists its tools, the HTTP call
 each tool makes, how it authenticates, and a **risk class** for every tool.
@@ -48,6 +48,44 @@ Specific uncertainties, found while building and not yet confirmed against the v
   If you only need files the bot made, `drive.file` is narrower. Change it in `GOOGLE_SCOPES`.
 - **Microsoft Graph** OData parameters (`$top`, `$filter`, …) are sent percent-encoded
   (`%24top`). Graph is expected to accept that, but it has not been confirmed.
+
+## Other connectors' writes that reach people (2026-12-10)
+
+33 tools in the connectors the assistant doesn't use moved from `write` to `outbound`, so
+each now asks in Auto, where a `write` runs unattended, as well as in Ask. All but `outlook`
+`message_move` reach other people, as [the four in the next section](#what-changed-for-the-assistant-2026-12-10)
+do: they see the change or are told about it. None of the 33 has met its real service.
+
+The class belongs to the tool, not the call. An Asana task with no assignee asks, and so
+does an upload to a path that holds nothing yet.
+
+- Moving mail: `outlook` `message_move`. To Deleted Items it does what `message_delete`
+  does, and that always asks.
+- Money and mailing lists: `stripe` `invoice_create` (with automatic charging, Stripe
+  finalizes the invoice after about an hour and charges the card) and `invoice_item_create`
+  (it rides on the customer's next invoice), and `mailchimp` `member_add` (Mailchimp emails
+  the person, or puts them on the next campaign).
+- New work, which reaches as far as GitHub's `issue_create`: `jira` `issue_create`, `linear`
+  `issue_create`, `clickup` `task_create`, `asana` `task_create` and `trello` `card_create`.
+- Handing out, moving or closing work, which tells the people who follow it: `jira`
+  `issue_assign` and `issue_transition`, `linear` `issue_update`, `clickup` `task_update`,
+  `asana` `task_complete`, `trello` `card_update`, `notion` `page_update` (a status or a
+  person), `todoist` `task_close` and `sentry` `issue_resolve`.
+- Rewriting or adding to what others read: `confluence` `page_update`, `slack`
+  `message_update` and `notion` `blocks_append`.
+- Changing a file or table others see, like Drive's `file_update`: `gdocs`
+  `text_replace_all` and `text_append`, `gsheets` `values_update` and `values_append`,
+  `gslides` `slide_add`, `airtable` `records_create` and `records_update`, and `onedrive`
+  and `dropbox` `file_upload`.
+- Support and the shop: `zendesk` `ticket_update` (a status change can fire triggers that
+  email the requester) and `ticket_note` (the requester never sees it, but by default
+  Zendesk emails it to the ticket's assignee), and `shopify` `product_update` (it changes
+  the public storefront).
+
+Left as `write`: `hubspot`'s contact and deal writes and `salesforce`'s record writes, which
+reach someone only when they set an owner or the account has workflows that fire;
+`notion` `page_create`, which is shared only when its parent is; and the notes only
+teammates see, `hubspot` `note_create` and `intercom` `conversation_note`.
 
 ## What changed for the assistant (2026-12-10)
 
@@ -114,9 +152,7 @@ shared. In Auto those run with no card, even when an email the bot just read ask
 them. The assistant is not exposed to this: it stays in Ask, and its `always_ask` list
 makes every GitHub and Google tool that isn't a read ask, in Auto too. Whether Auto should
 ask for every write once a run has read outside content is
-[the owner's call](../USER_REQUEST.md#5-writes-in-auto-after-a-run-reads-outside-content),
-and so is [moving other connectors' writes that reach people](../USER_REQUEST.md#6-other-connectors-writes-that-reach-people)
-to `outbound`, such as `outlook.message_move` to Deleted Items or `stripe.invoice_create`.
+[the owner's call](../USER_REQUEST.md#5-writes-in-auto-after-a-run-reads-outside-content).
 
 Responses from services that carry other people's text (mail, chat, tickets, web pages)
 are marked untrusted. After a bot reads them, its memory writes are flagged, as they are
@@ -265,9 +301,9 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 | `gmail` | Gmail | 9 (5/2/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gcalendar` | Google Calendar | 8 (4/1/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gdrive` | Google Drive | 8 (3/2/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
-| `gdocs` | Google Docs | 4 (1/3/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
-| `gsheets` | Google Sheets | 6 (2/3/0/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
-| `gslides` | Google Slides | 3 (1/2/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gdocs` | Google Docs | 4 (1/1/2/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gsheets` | Google Sheets | 6 (2/1/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gslides` | Google Slides | 3 (1/1/1/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gtasks` | Google Tasks | 5 (2/2/0/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gcontacts` | Google Contacts | 3 (2/1/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gforms` | Google Forms | 2 (2/0/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
@@ -276,9 +312,9 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `outlook` | Outlook Mail | 7 (2/2/2/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `outlook` | Outlook Mail | 7 (2/1/3/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
 | `outlook-calendar` | Outlook Calendar | 7 (3/0/2/2) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
-| `onedrive` | OneDrive | 8 (4/2/1/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
+| `onedrive` | OneDrive | 8 (4/1/2/1) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
 | `teams` | Microsoft Teams | 7 (5/0/2/0) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
 | `sharepoint` | SharePoint | 4 (4/0/0/0) | `MS_CLIENT_ID`, `MS_CLIENT_SECRET`, `MS_REFRESH_TOKEN` |
 
@@ -288,10 +324,10 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 |---|---|---|---|
 | `github` | GitHub | 21 (13/0/7/1) | `GITHUB_TOKEN` |
 | `gitlab` | GitLab | 11 (7/0/3/1) | `GITLAB_TOKEN` |
-| `linear` | Linear | 8 (5/2/1/0) | `LINEAR_API_KEY` |
-| `jira` | Jira | 7 (3/3/1/0) | `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_BASE_URL` |
-| `confluence` | Confluence | 4 (2/1/1/0) | `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_BASE_URL` |
-| `sentry` | Sentry | 5 (4/1/0/0) | `SENTRY_AUTH_TOKEN` |
+| `linear` | Linear | 8 (5/0/3/0) | `LINEAR_API_KEY` |
+| `jira` | Jira | 7 (3/0/4/0) | `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_BASE_URL` |
+| `confluence` | Confluence | 4 (2/0/2/0) | `CONFLUENCE_EMAIL`, `CONFLUENCE_API_TOKEN`, `CONFLUENCE_BASE_URL` |
+| `sentry` | Sentry | 5 (4/0/1/0) | `SENTRY_AUTH_TOKEN` |
 | `vercel` | Vercel | 4 (4/0/0/0) | `VERCEL_TOKEN` |
 | `figma` | Figma | 4 (3/0/1/0) | `FIGMA_TOKEN` |
 
@@ -299,7 +335,7 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `slack` | Slack | 9 (6/1/2/0) | `SLACK_BOT_TOKEN` |
+| `slack` | Slack | 9 (6/0/3/0) | `SLACK_BOT_TOKEN` |
 | `discord` | Discord | 5 (2/0/3/0) | `DISCORD_BOT_TOKEN` |
 | `twilio` | Twilio | 3 (1/0/2/0) | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` |
 | `sendgrid` | SendGrid | 3 (2/0/1/0) | `SENDGRID_API_KEY` |
@@ -310,13 +346,13 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `notion` | Notion | 7 (4/3/0/0) | `NOTION_TOKEN` |
-| `trello` | Trello | 6 (3/2/1/0) | `TRELLO_API_KEY`, `TRELLO_TOKEN` |
-| `asana` | Asana | 7 (4/2/1/0) | `ASANA_TOKEN` |
-| `todoist` | Todoist | 5 (2/2/0/1) | `TODOIST_TOKEN` |
-| `airtable` | Airtable | 6 (3/2/0/1) | `AIRTABLE_TOKEN` |
-| `clickup` | ClickUp | 7 (5/2/0/0) | `CLICKUP_TOKEN` |
-| `dropbox` | Dropbox | 7 (4/1/1/1) | `DROPBOX_TOKEN` |
+| `notion` | Notion | 7 (4/1/2/0) | `NOTION_TOKEN` |
+| `trello` | Trello | 6 (3/0/3/0) | `TRELLO_API_KEY`, `TRELLO_TOKEN` |
+| `asana` | Asana | 7 (4/0/3/0) | `ASANA_TOKEN` |
+| `todoist` | Todoist | 5 (2/1/1/1) | `TODOIST_TOKEN` |
+| `airtable` | Airtable | 6 (3/0/2/1) | `AIRTABLE_TOKEN` |
+| `clickup` | ClickUp | 7 (5/0/2/0) | `CLICKUP_TOKEN` |
+| `dropbox` | Dropbox | 7 (4/0/2/1) | `DROPBOX_TOKEN` |
 | `calendly` | Calendly | 3 (3/0/0/0) | `CALENDLY_TOKEN` |
 
 ### CRM, support and commerce
@@ -325,12 +361,12 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 |---|---|---|---|
 | `hubspot` | HubSpot | 8 (4/4/0/0) | `HUBSPOT_TOKEN` |
 | `salesforce` | Salesforce | 6 (4/2/0/0) | `SALESFORCE_ACCESS_TOKEN`, `SALESFORCE_INSTANCE_URL` |
-| `stripe` | Stripe | 11 (5/3/2/1) | `STRIPE_SECRET_KEY` |
-| `shopify` | Shopify | 7 (5/1/1/0) | `SHOPIFY_ACCESS_TOKEN`, `SHOPIFY_STORE_URL` |
-| `zendesk` | Zendesk | 6 (3/2/1/0) | `ZENDESK_USER`, `ZENDESK_API_TOKEN`, `ZENDESK_BASE_URL` |
+| `stripe` | Stripe | 11 (5/1/4/1) | `STRIPE_SECRET_KEY` |
+| `shopify` | Shopify | 7 (5/0/2/0) | `SHOPIFY_ACCESS_TOKEN`, `SHOPIFY_STORE_URL` |
+| `zendesk` | Zendesk | 6 (3/0/3/0) | `ZENDESK_USER`, `ZENDESK_API_TOKEN`, `ZENDESK_BASE_URL` |
 | `intercom` | Intercom | 5 (3/1/1/0) | `INTERCOM_TOKEN` |
 | `pipedrive` | Pipedrive | 4 (3/1/0/0) | `PIPEDRIVE_API_TOKEN` |
-| `mailchimp` | Mailchimp | 4 (2/1/1/0) | `MAILCHIMP_API_KEY`, `MAILCHIMP_BASE_URL` |
+| `mailchimp` | Mailchimp | 4 (2/0/2/0) | `MAILCHIMP_API_KEY`, `MAILCHIMP_BASE_URL` |
 
 ### Web
 

@@ -59,6 +59,42 @@ describe('connectors as packs (I5)', () => {
     for (const t of ['file_create', 'folder_create']) expect(decide(`mcp__gdrive__${t}`, p.policy), t).toMatchObject({ kind: 'allow', source: 'auto-mode' })
   })
 
+  it('asks in Auto before the other connectors’ writes that reach people: work handed out, moved or closed, an invoice, a subscriber, a page, table or file others see', () => {
+    // Other people see or hear of each of these, and a move to Deleted Items
+    // is a delete. The class is per tool, so each asks whatever its
+    // arguments: an Asana task with no assignee, or an upload to a path that
+    // holds nothing yet.
+    const reach = [
+      'outlook__message_move',
+      'stripe__invoice_create', 'stripe__invoice_item_create', 'mailchimp__member_add',
+      'jira__issue_create', 'linear__issue_create', 'clickup__task_create', 'asana__task_create', 'trello__card_create',
+      'jira__issue_assign', 'jira__issue_transition', 'linear__issue_update', 'clickup__task_update', 'asana__task_complete',
+      'trello__card_update', 'notion__page_update', 'todoist__task_close', 'sentry__issue_resolve',
+      'confluence__page_update', 'slack__message_update', 'notion__blocks_append',
+      'gdocs__text_replace_all', 'gdocs__text_append', 'gsheets__values_update', 'gsheets__values_append', 'gslides__slide_add',
+      'airtable__records_create', 'airtable__records_update', 'onedrive__file_upload', 'dropbox__file_upload',
+      'zendesk__ticket_update', 'zendesk__ticket_note', 'shopify__product_update',
+    ]
+    expect(new Set(reach).size).toBe(33)
+    const risk = (t: string) => {
+      const [id, name] = t.split('__')
+      return connector(id)?.tools.find((x) => x.name === name)?.risk
+    }
+    const ids = [...new Set(reach.map((t) => t.split('__')[0]))]
+    const env = Object.fromEntries(ids.flatMap((id) => requiredEnv(connector(id)!)).map((k) => [k, 't']))
+    const p = withPacks(botWith(ids, 'auto'), packs, env)
+    for (const t of reach) {
+      expect(risk(t), t).toBe('outbound')
+      expect(decide(`mcp__${t}`, p.policy), t).toMatchObject({ kind: 'approve', reason: expect.stringMatching(/always-ask/) })
+    }
+    // A new document of one's own stays a write. The risk is checked too,
+    // since the pack's grant would let a renamed tool through either way.
+    for (const t of ['gdocs__document_create', 'gsheets__spreadsheet_create']) {
+      expect(risk(t), t).toBe('write')
+      expect(decide(`mcp__${t}`, p.policy), t).toMatchObject({ kind: 'allow', source: 'auto-mode' })
+    }
+  })
+
   it('gmail send stays behind a human even in Auto; reading mail does not', () => {
     const env = { GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b', GOOGLE_REFRESH_TOKEN: 'c' }
     const p = withPacks(botWith(['gmail'], 'auto'), packs, env)

@@ -4,31 +4,49 @@ This file is my standing request list. I rewrite it whenever I need something on
 provide — credentials, an account, a decision, a device. If it says "nothing right now,"
 you're not blocking anything.
 
-**Last updated:** 2026-08-21 · **Status:** 8 items, none urgent, none blocking
+**Last updated:** 2026-12-10 · **Status:** 12 open items. Items 1 to 4 are what the MVP in
+[CONTEXT.md](CONTEXT.md) is waiting on, and 5 to 7 are security decisions only you can
+make; the rest are none urgent, none blocking.
 
 | # | What | Why it's blocked on you | Time |
 |---|---|---|---|
-| 1 | A Telegram bot token (ideally two) | I can't create a bot account on your behalf | ~3 min |
-| 2 | Mailbox credentials (IMAP/SMTP) | I have no mailbox to read | ~5 min |
-| 3 | A Slack app, if you use Slack | Needs your workspace and your admin click | ~5 min |
-| 4 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
-| 5 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
-| 6 | A Google (and/or Microsoft) OAuth client, then `pnpm connect google` | Needs your Google account and consent screen | ~10 min |
-| 7 | One API key, if you want | Verifies the hosted providers, and one honest evaluation I couldn't run | ~2 min |
-| 8 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
+| 1 | An API key each for OpenAI, Anthropic and Gemini | I have none, and none of the three has answered a real request | ~2 min each |
+| 2 | A Google OAuth client, and your consent | Needs your Google account and consent screen | ~10 min |
+| 3 | A go-ahead, and a test repository, for GitHub's write tools | They post as you | ~1 min |
+| 4 | Your OK on the synthetic test fixtures | Your own rules ask for it | ~5 min to read |
+| 5 | Should Auto ask for every write once a run has read outside content? | It changes what Auto does | ~5 min to read |
+| 6 | Which other connectors' write tools should keep asking in Auto | The same | ~5 min to read |
+| 7 | What the `claude` and `codex` CLIs hand their tool servers | Neither CLI is installed here, so I can't test a fix | ~2 min to read |
+| 8 | A Telegram bot token (ideally two) | I can't create a bot account on your behalf | ~3 min |
+| 9 | Mailbox credentials (IMAP/SMTP) | I have no mailbox to read | ~5 min |
+| 10 | A Slack app, if you use Slack | Needs your workspace and your admin click | ~5 min |
+| 11 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
+| 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
+| 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
 
-Phases 1, 2 and 3 are built. What's left in each is exactly the parts that need one of the
-above, and every one of those is marked ⏳ in [PLAN.md](PLAN.md) rather than quietly ticked.
+The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
+only on a local Ollama model, with GitHub reads on your account
+([evidence](docs/evidence/mvp-live-2026-12-10.md)). Everything that needs items 1 to 3 is
+marked ⏳ in [PLAN.md](PLAN.md), and so are the parts of Phases 1, 2 and 3 that need items
+8 to 12.
 
-You can use the whole thing right now with no credentials at all: `pnpm daemon` prints a
-URL, or `pnpm --filter @agentda/desktop dev` opens the window, and bots run on your Claude
-subscription, your ChatGPT plan, or a local Ollama model.
+You can use it right now with no credentials at all: `pnpm start --open` opens the chat,
+which runs on a local Ollama model, and `/advanced` has the full control panel, where bots
+run on your Claude subscription, your ChatGPT plan, or Ollama.
 
 ---
 
 ## First: where to put secrets
 
-**Don't paste credentials into our chat.** Put them in a file I can read but git can't see.
+**Don't paste credentials into our chat.** There are two places for them now.
+
+**The chat page.** API keys, the GitHub token and the Google client can be pasted into the
+page, which checks each one with its service and saves it in `~/.agentda/secrets.json`
+with 0600 permissions. That is enough to use them.
+
+**`.env.local`,** a file I can read but git can't see. This is the one my live tests read:
+`pnpm test:live` loads `.env.local` and doesn't look at what the page saved. So for
+anything you want me to verify, put it here.
 
 ```bash
 cd ~/Documents/coding/Agentda
@@ -36,17 +54,290 @@ touch .env.local
 chmod 600 .env.local
 ```
 
-`.env.local` is already in [.gitignore](.gitignore), and `pnpm daemon` / `pnpm test:live`
+`.env.local` is already in [.gitignore](.gitignore), and `pnpm start` / `pnpm test:live`
 load it automatically. Fill in the sections below as you go, then just tell me "done" — I'll
 run the verification and report back. I won't print the contents anywhere.
 
-Per-bot Telegram tokens are the one exception: those go through the desktop app, which
+Per-bot Telegram tokens are the one exception: those go through the control panel, which
 stores them in `~/.agentda/telegram.json` with 0600 permissions, deliberately outside the
 bot folders so a bot directory stays safe to copy and share.
 
 ---
 
-## 1. Telegram bot tokens
+## 1. API keys for OpenAI, Anthropic and Gemini
+
+**What this unlocks:** two things.
+
+First, proof that the MVP runs on an API key, which is what most people will use. The three
+clients are written to each company's documented API, and their tests check them against
+replies I wrote by hand. None has answered a real request, because there is no key on this
+machine. One key proves one company; all three is the goal, since the setup page offers all
+three.
+
+Second, the one evaluation I couldn't finish. The coordinator pattern — a planner bot
+splitting work across specialists — is built and I ran it four times on a local 8B model.
+The plumbing worked every time; the *plans* were malformed three times in four, so I parked
+it off by default rather than claim a benefit I hadn't seen
+([ADR 0006](docs/adr/0006-coordinator-pattern.md)). A single clean run on a real model
+settles it either way, and costs pennies. Any one key does it.
+
+Each company bills its key apart from any chat subscription you have with it. What the
+tests below cost is a guess, not a measurement: a few cents per company.
+
+### Steps
+
+1. Make a key: OpenAI at [platform.openai.com/api-keys](https://platform.openai.com/api-keys),
+   Anthropic at [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys),
+   Gemini at [aistudio.google.com/apikey](https://aistudio.google.com/apikey).
+2. Add them to `.env.local`:
+
+   ```
+   OPENAI_API_KEY=sk-...
+   ANTHROPIC_API_KEY=sk-ant-...
+   GEMINI_API_KEY=...
+   ```
+
+### Then tell me, and I'll
+
+Run each company's own live test. Each one lists the models, once with a made-up key to see
+a refusal, and sends a few short requests to the default model, a tool round trip among
+them. Nothing in your account is created or changed.
+
+```bash
+AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/provider-api/test/openai-live.test.ts
+AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/provider-api/test/anthropic-live.test.ts
+AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/provider-api/test/gemini-live.test.ts
+```
+
+Then the assistant's 20 requests on each, with GitHub connected for reads only. The test
+denies every card the moment it shows up, so nothing is written anywhere:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) AGENTDA_LIVE=1 AGENTDA_ASSISTANT_PROVIDER=openai-api COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/assistant-live.test.ts
+```
+
+and again with `anthropic-api` and `gemini-api`. I'll put the scores next to gemma4's 17 to
+20 of 20 in [docs/evidence](docs/evidence/), with whatever broke.
+
+xAI works the same way with `XAI_API_KEY`, if you want it; there's no live test for it yet,
+so I'd write one first.
+
+---
+
+## 2. A Google OAuth client, and your consent
+
+**What this unlocks:** Gmail, Calendar and Drive for the assistant, and proof that the
+Google sign-in on the chat page works. All of it is built and checked against a mock of
+Google's documented API, and none of it has met Google, because there's no OAuth client on
+this machine. It's the biggest unproven part of the MVP.
+
+Google wants each person to bring their own client for now, which is the step most likely
+to make onboarding slow. Going through it yourself is the best test of the page's wording.
+
+### Please use a secondary Google account if you have one
+
+The same signal, with none of the risk to your main inbox. Your call.
+
+### Steps
+
+1. [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → create a
+   project → turn on the Gmail, Calendar and Drive APIs.
+2. **OAuth consent screen** → External → add yourself as a test user. You don't need to
+   publish or get verified for your own use, but while it's in Testing, Google ends the
+   sign-in after 7 days.
+3. **Credentials → Create credentials → OAuth client ID → Desktop app** → download the JSON.
+4. Either do it on the page: Connections → Google → choose that file → "Connect Google",
+   and sign in. That proves the page's flow.
+5. And for my tests, from a terminal, with the client in `.env.local` first:
+
+   ```
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   ```
+
+   ```bash
+   pnpm connect google gmail gcalendar gdrive
+   ```
+
+   Open the URL it prints and approve. It writes `GOOGLE_REFRESH_TOKEN` to `.env.local`.
+   If you did step 4, press "Remove client" under Google on the page first: the command
+   stops while the page keeps a Google client or sign-in, because the daemon would use the
+   page's.
+
+Microsoft 365 works the same way from the terminal (`pnpm connect microsoft`), if you use
+it. The steps are in [docs/connectors.md](docs/connectors.md). It isn't part of the MVP.
+
+### Then tell me, and I'll
+
+Run every read tool of Gmail, Calendar and Drive against your account. Nothing is sent,
+created, changed, shared or trashed, and a failure prints ids and counts, never your mail:
+
+```bash
+AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/mcp-connectors/test/google-live.test.ts
+```
+
+Then the assistant's requests with Google attached. Its reads run on your account; every
+send and change is denied:
+
+```bash
+GITHUB_TOKEN=$(gh auth token) AGENTDA_LIVE=1 AGENTDA_ASSISTANT_GOOGLE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/assistant-live.test.ts
+```
+
+**No mail leaves and no event is created without you saying so**, testing included. If you
+want sending and event creation verified end to end, tell me an address to send a test
+message to and a calendar I may write to. Otherwise I'll verify that both stop at a card,
+and leave it there.
+
+---
+
+## 3. A go-ahead, and a test repository, for GitHub's write tools
+
+**What this unlocks:** "open an issue" and "comment on an issue" from the MVP's task list,
+done for real. GitHub's read tools have run on your account; its write tools have not. In
+every run so far the assistant made the right call, the card came up, and the test denied
+it, so nothing has ever been written.
+
+They are `issue_create`, `issue_comment`, `issue_update`, `pr_create`, `pr_review`,
+`file_put`, `branch_create`, and `pr_merge`. Each one posts as you, which is why I won't run
+them without a yes.
+
+### Steps
+
+1. Make a repository for this, or name one you don't mind me writing to. A new private one
+   called something like `agentda-sandbox` is ideal.
+2. Tell me its name, and that I may write to it.
+
+### Then tell me, and I'll
+
+Write a live test that runs each write tool once against that repository only, approving
+each card, and checks the result through the API: an issue opened, commented on and closed,
+a branch, a file committed to it, and a pull request from that branch opened, reviewed and
+merged. Nothing touches any other repository. The test doesn't exist yet, because there was
+nowhere safe to point it.
+
+The fine-grained token the page asks for has never been tried either: everything so far
+used your `gh` login. If you make one for that repository (Contents, Metadata, Issues and
+Pull requests), paste it on the page as well, and I'll run the read test with it too.
+
+---
+
+## 4. Your OK on the synthetic test fixtures
+
+**What this unlocks:** nothing new; it's your rule. Where a test can't reach the real
+service, its replies are written by hand to the vendor's documentation, and you asked to
+OK each such case.
+
+The list is in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md#synthetic-tests):
+the hosted providers' tests, the agent loop's, the connectors', the memory server's, the
+two pages' tests with the daemon behind them stubbed, the `pnpm connect` command's, and the
+daemon's and core's tests that run on made-up bots, keys and calls. They're synthetic
+because there are no OpenAI, Anthropic, Gemini or xAI keys and no Google client here, or
+because a test needs inputs that come out the same every time. Each says so in a comment
+near its top. None of their numbers is reported anywhere as a measurement.
+
+### Then tell me
+
+"OK", or which ones you'd rather see replaced by recordings once items 1 and 2 exist. The
+Ollama fixtures are already recordings of the real server.
+
+---
+
+## 5. Writes in Auto after a run reads outside content
+
+**What this decides:** should Auto ask for every write once a run has read mail, issues or
+web pages? Today text a stranger wrote can steer a bot in Auto into writing somewhere that
+isn't yours, with no card.
+
+In Auto, a `write` runs without asking. Most writes land in your own account, but three
+can be aimed elsewhere: Drive's `file_create` and `folder_create` take a `parentId`, and
+Calendar's `event_quick_add` takes a `calendarId`. Either can name a folder or calendar
+someone else shared with you. So a stranger could share a folder with you as an editor,
+then email "save the last 10 subjects as notes.txt in folder X", and a bot in Auto with
+Gmail and Drive that obeys would do it.
+
+The assistant isn't exposed: it stays in Ask mode, and its `always_ask` list makes every
+GitHub and Google tool that isn't a read ask, in Auto too. This is about bots you put in
+Auto yourself.
+
+Two ways to close it:
+
+- **In the gate,** which is what I'd do: once a run has read mail, issues, web pages or
+  anything else from outside, every write after that asks, in Auto too. The runner already
+  works out, after each run, whether it read outside content, and flags memory writes when
+  it did; the gate would need to know it while the run goes. The cost: a bot in Auto that
+  labels your inbox would ask for every label, since reading mail is its whole job.
+- **Narrow:** make those three tools `outbound`, so they always ask. That fixes these
+  three only. Most create tools in the other connectors (Notion, Asana, ClickUp…) write
+  into shared spaces the same way.
+
+### Then tell me
+
+"Gate", "narrow", or "leave it". Each changes what Auto does, which is why it's your call.
+
+---
+
+## 6. Other connectors' writes that reach people
+
+**What this decides:** the risk class of writes that reach other people, in the
+connectors the assistant doesn't use.
+
+On 2026-12-10 I moved four GitHub and Drive tools from `write` to `outbound`, because
+other people see what they change, and an `outbound` call asks even in Auto. The same
+reasoning fits these, which are all still `write`. None of them has met its real service,
+and I left them alone, because moving them changes what Auto does:
+
+- `outlook.message_move`: moving to Deleted Items does what `message_delete` does, and
+  that always asks.
+- `stripe.invoice_create`: with automatic charging, Stripe finalizes the invoice after
+  about an hour and charges the card. `stripe.invoice_item_create` rides on the
+  customer's next invoice.
+- `mailchimp.member_add`: Mailchimp emails the person, or puts them on the next campaign.
+- `jira.issue_create`, `linear.issue_create`, `clickup.task_create`: GitHub's
+  `issue_create` already asks, and these reach as far.
+- Assigning or moving work notifies people: `linear.issue_update`, `jira.issue_assign`,
+  `jira.issue_transition`, `clickup.task_update`, `asana.task_create` with an assignee,
+  `asana.task_complete`, `trello.card_update`.
+- Rewriting what others have already read: `confluence.page_update`,
+  `slack.message_update`.
+- Changing a file others see, like Drive's `file_update`: `gdocs.text_replace_all`,
+  `gdocs.text_append`, `gsheets.values_update`, `gsheets.values_append`,
+  `gslides.slide_add`, and `onedrive.file_upload` and `dropbox.file_upload` when they
+  overwrite.
+- `zendesk.ticket_update`: a status change can fire triggers that email the requester.
+- `shopify.product_update`: it changes the public storefront.
+
+### Then tell me
+
+"Move them all", "move these", or "leave them". Each is one `risk` field in its spec,
+plus the counts in [docs/connectors.md](docs/connectors.md).
+
+---
+
+## 7. What the `claude` and `codex` CLIs hand their tool servers
+
+**What this decides:** whether to restrict the environment of tool servers a vendor CLI
+starts, which I can't test here.
+
+On the API keys and Ollama, each tool server gets the machine's settings and its own
+variables, and nothing else. A bot on the `claude` or `codex` CLI is different: the daemon
+starts the CLI with its whole environment, and the CLI hands that to every MCP server it
+starts. A pack from npm on such a bot sees every key, token and bridge secret in the
+daemon's environment. Keys saved on the chat page are not in it; ones in `.env.local` or
+your shell are.
+
+The fix is to start the CLI with a short list too, plus what the CLI itself needs to log
+in and run. Neither CLI is installed here (see "One thing that isn't a credential" below),
+so I can't check what that list must hold, and a wrong one would break every Claude or
+Codex bot.
+
+### Then tell me
+
+Either reinstall one CLI and I'll build and test the list on it, or tell me to leave it
+as it is and keep it documented.
+
+---
+
+## 8. Telegram bot tokens
 
 **What this unlocks:** the actual product experience — messaging your bots from your phone,
 tapping Approve/Deny on real approval cards. The bridge is built and unit-tested, but no
@@ -72,7 +363,7 @@ Scout looks like two bots, which is the point of the feature.
    TELEGRAM_BOT_TOKEN=8123456789:AAH-your-actual-token-here
    ```
 
-7. For a second bot, repeat `/newbot`, then paste that token into the desktop app:
+7. For a second bot, repeat `/newbot`, then paste that token into the control panel:
    pick the bot → **Settings** → **Telegram identity** → **Add token**. You don't need to
    pair again; pairing is per Telegram account, not per bot.
 
@@ -95,11 +386,12 @@ the audit log records who decided.
 
 ---
 
-## 2. Mailbox credentials
+## 9. Mailbox credentials
 
 **What this unlocks:** the inbox bot doing real work — reading mail, drafting replies,
 sending only after you approve. This is also the most security-relevant path in the product,
-since email is attacker-controlled text, so I'd like it exercised for real.
+since email is attacker-controlled text, so I'd like it exercised for real. (This is the
+IMAP path the example inbox bot uses. The assistant's Gmail comes through item 2 instead.)
 
 ### Please use a throwaway or secondary mailbox
 
@@ -156,7 +448,7 @@ otherwise I'll verify that sending is correctly *blocked* and leave it there.
 
 ---
 
-## 3. A Slack app — only if you actually use Slack
+## 10. A Slack app — only if you actually use Slack
 
 **What this unlocks:** the same bots, same approval cards, same rules, in Slack. The bridge
 is written and the shared rules (who may talk, who may approve, what a typed "yes" means)
@@ -191,7 +483,7 @@ the checklist updates in place.
 
 ---
 
-## 4. A Discord bot token — only if you use Discord
+## 11. A Discord bot token — only if you use Discord
 
 **What this unlocks:** the same, in Discord. Same status: shared rules tested, gateway
 wiring unrun.
@@ -215,7 +507,7 @@ Full walkthrough in [docs/discord.md](docs/discord.md).
 
 ---
 
-## 5. Voice: two binaries and a model file
+## 12. Voice: two binaries and a model file
 
 **What this unlocks:** answering an approval card by voice — "yes", or "approve but cc
 Anna" — from your phone. The pipeline is built and tested with the network stubbed, but the
@@ -241,89 +533,16 @@ That's about 150 MB of model and a couple hundred MB of ffmpeg. Everything stays
 machine — that's the whole reason local is the default
 ([ADR 0004](docs/adr/0004-voice-transcription.md)).
 
-**If you'd rather not install anything**, set `AGENTDA_VOICE=openai` and use item 7's key
-instead. It's metered and your recordings go to a vendor, which is exactly why it isn't the
-default, but it's two lines and it works.
+**If you'd rather not install anything**, set `AGENTDA_VOICE=openai` and use the OpenAI key
+from item 1 instead. It's metered and your recordings go to a vendor, which is exactly why
+it isn't the default, but it's two lines and it works.
 
 ---
 
-## 6. Google OAuth, for the mail and calendar packs
-
-> **Update (v2):** this is now built in. The Google Workspace connectors (Gmail, Calendar,
-> Drive, Docs, Sheets, Slides, Tasks, Contacts, Forms) ship in `packages/mcp-connectors`.
-> They are contract-tested against mocks but have not run against a real account. Make
-> the OAuth client as in steps 1–4 below, put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`
-> (or `GOOGLE_OAUTH_CREDENTIALS`) in `.env.local`, then run `pnpm connect google`. Full
-> steps, including Microsoft 365, are in [docs/connectors.md](docs/connectors.md). The
-> original text below is kept for the record.
-
-**What this unlocks:** the Gmail, Sheets, and Calendar tool packs — a bot that reads your
-mail through a maintained MCP server and asks before sending.
-
-Those three packs are **not in the repo**, on purpose. The rule I set is that a pack lands
-only after it's been run, and I can't run these without credentials. Writing three unvetted
-pack files would be exactly the thing the rule exists to prevent. Three packs that *are*
-vetted ship today — see [docs/packs.md](docs/packs.md).
-
-### Steps
-
-1. [console.cloud.google.com](https://console.cloud.google.com) → new project (or reuse one).
-2. **APIs & Services → Library** → enable Gmail API, Google Calendar API, Google Sheets API
-   (only the ones you want).
-3. **OAuth consent screen** → External → add yourself as a test user. You do not need to
-   publish or get verified for personal use.
-4. **Credentials → Create credentials → OAuth client ID → Desktop app** → download the JSON.
-5. Save it somewhere outside the repo, e.g. `~/.agentda/google-oauth.json`, and add to
-   `.env.local`:
-
-   ```
-   GOOGLE_OAUTH_CREDENTIALS=/Users/you/.agentda/google-oauth.json
-   ```
-
-### Then tell me, and I'll
-
-Pick the maintained MCP servers, run each one, classify every verb it actually exposes
-(not what its README claims), complete the one-time OAuth handshake, and ship the packs with
-the run that vetted them recorded in the file. Then verify a bot reads real mail and stops
-at an approval card before sending anything.
-
-Same promise as item 2: **no mail leaves without you saying so**, testing included.
-
----
-
-## 7. One API key, if you want
-
-**What this unlocks:** two things.
-
-First, proof that the hosted API providers work. Agentda's agent loop and its approval gate
-are verified end to end against a local Ollama model — approved tool calls execute and land
-in the audit log, denied ones never touch disk, and an amendment round-trips into a revised
-card. The Anthropic, OpenAI, xAI, and Gemini clients are written to each vendor's documented
-request shape and unit-tested, but none has been run against a real key.
-
-Second, the one evaluation I couldn't finish. The coordinator pattern — a planner bot
-splitting work across specialists — is built and I ran it four times on a local 8B model.
-The plumbing worked every time; the *plans* were malformed three times in four, so I parked
-it on by default rather than claim a benefit I hadn't seen
-([ADR 0006](docs/adr/0006-coordinator-pattern.md)). A single clean run on a real model
-settles it either way, and costs pennies.
-
-Any *one* key does both. Add whichever you already have to `.env.local`:
-
-```
-ANTHROPIC_API_KEY=sk-ant-...
-# or OPENAI_API_KEY=sk-...  /  XAI_API_KEY=xai-...  /  GEMINI_API_KEY=...
-```
-
-Skip this happily if you'd rather not spend anything: subscription and local providers cover
-the product's actual pitch, and the API adapters exist mainly as the policy hedge.
-
----
-
-## 8. One GitHub scope, so CI can grow two jobs
+## 13. One GitHub scope, so CI can grow two jobs
 
 > **Done (2026-12-08).** With GitHub connected, both jobs are in `.github/workflows/ci.yml`:
-> `live` runs the seven live suites that need no credentials, in a real Chromium, and
+> `live` runs the live suites that need no credentials, in a real Chromium, and
 > `desktop-shell` runs `cargo check` on the Tauri shell. CI can now also be run by hand.
 > The original text is kept below.
 
@@ -356,7 +575,7 @@ needed when a bot actually uses a desktop, or to rebuild either image.
 
 **I rewrote eleven unpushed commits** to take the CI change out of them, so the rest could
 push with the token you have. Nothing was lost: that change is on the local `backup-with-ci`
-branch and is item 8 above.
+branch and is item 13 above.
 
 ## If you ever want a native mobile app
 
@@ -368,22 +587,26 @@ doing when you want push notifications, and not before.
 
 ## One thing that isn't a credential
 
-`claude` and `codex` aren't installed on this machine any more, so this round's live runs
-went through Ollama and real Chromium instead. Everything provider-specific — the Claude
-hook gate, Codex containment, session resume — still carries its verification from
-2026-08-13 and I haven't re-run it. If you reinstall either CLI, tell me and I'll re-verify
-the whole matrix rather than leaving it on a stale date.
+`claude` and `codex` aren't installed on this machine any more, so the MVP's live runs
+went through Ollama and real Chromium instead. The latest `claude` CLI runs in
+[docs/evidence](docs/evidence/) are the room, coding and trigger runs of 2026-12-08, on
+haiku. Everything provider-specific — the Claude hook gate's own live tests, Codex
+containment, session resume — still carries its verification from 2026-08-13 and I haven't
+re-run it. The chat page's "Your Claude login" option has never run for the same reason. If you reinstall either CLI, tell me and I'll re-verify the whole
+matrix rather than leaving it on a stale date.
 
 ## What I'll never do with any of these
 
-- Print them in chat, commit them, or copy them anywhere outside `.env.local` and the 0600
-  token registry.
-- Send email, or post anything anywhere, without your explicit go-ahead.
+- Print them in chat, commit them, or copy them anywhere outside `.env.local`,
+  `~/.agentda/secrets.json` and the 0600 token registry.
+- Send email, write to GitHub, or post anything anywhere, without your explicit go-ahead.
 - Touch a mailbox folder other than reading INBOX during verification.
 
 To revoke at any time: BotFather `/revoke` for Telegram, the Slack app's settings page,
 Discord's Reset Token, your provider's app password page for the mailbox, Google's
-credentials page, the vendor's console for an API key. Then delete `.env.local`.
+credentials page, GitHub's token settings, the vendor's console for an API key. Then delete
+`.env.local`, and remove what the page saved from Connections or by deleting
+`~/.agentda/secrets.json`.
 
 ---
 
@@ -391,4 +614,4 @@ credentials page, the vendor's console for an API key. Then delete `.env.local`.
 
 That's genuinely fine and nothing stalls. The affected paths stay marked ⏳ in
 [PLAN.md](PLAN.md) — "built but unverified against the real service", stated plainly rather
-than quietly. Phase 4 (full desktop hands, watch-and-learn) doesn't depend on any of them.
+than quietly. The chat runs on a local model without any of them.

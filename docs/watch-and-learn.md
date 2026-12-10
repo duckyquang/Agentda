@@ -5,7 +5,7 @@ and replays it later on a schedule — stopping for you at every step that matte
 
 ## Recording
 
-In the desktop app: pick a bot, **Record**, optionally give it a starting URL, and press
+In the control panel (`/advanced`): pick a bot, **Record**, optionally give it a starting URL, and press
 Start. A browser window opens on **that bot's own profile**, so whatever it is logged into,
 you will be too. Do the task once. Press **Stop and keep it**, give it a name and a
 schedule.

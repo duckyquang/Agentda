@@ -1,6 +1,8 @@
 # Quickstart
 
-Zero to a bot you can message on Telegram. About ten minutes, most of it waiting on downloads.
+From a clone to a first answer from the assistant, in a chat page in your browser. The
+older path, bots you message on Telegram, is [further down](#bots-on-telegram) and works as
+it did.
 
 Honest limitation first: everything runs on your machine, so bots only work while your
 machine is on and awake. Close the lid and scheduled routines don't fire (they're skipped,
@@ -8,39 +10,278 @@ not replayed). An always-on host is a later phase.
 
 ## What you need
 
-- Node 20+ and pnpm
-- One provider. Any of:
-  - **Claude Code** installed and logged in — run `claude` once and use `/login`. A Pro or
-    Max subscription pays for your bots' turns; no API key needed. This is the one with the
-    most capability behind it (see the [provider matrix](providers.md)).
-  - **Codex** logged in with `codex login`, if you're on a ChatGPT plan. Read-only, and the
-    matrix says exactly why.
-  - **[Ollama](https://ollama.com)** for a local model — costs nothing but electricity.
-  - An API key for Anthropic, OpenAI, xAI, or Gemini.
-- Optional: a Telegram bot token from [@BotFather](https://t.me/BotFather) — send
-  `/newbot`, pick a name, copy the token. Without one the daemon still runs and the desktop
-  app still works; you just talk to your bots there instead of on your phone.
+- Node 22.9 or later, and pnpm. `pnpm start` runs Node with `--env-file-if-exists`, which
+  Node added in 22.9.0. The live runs used Node 22.22.0.
+- A model for the assistant. Any one of:
+  - An API key from OpenAI, Anthropic or Gemini, or from xAI. Each company bills you for
+    what you use through its key, apart from any chat subscription you have with them.
+  - [Ollama](https://ollama.com) on this computer, with a model that can use tools. No key
+    and no cost, but slower than the hosted models. Use `gemma4`: `ollama pull gemma4`,
+    which is what the page suggests too. `gemma4:latest` passed 17 to 20 of the
+    assistant's 20 requests in each of 23 runs. `llama3.1:8b` can use tools too, but passed
+    4 to 8 in each of 17, under the test's floor of 15
+    ([evidence](evidence/mvp-live-2026-12-10.md#7-the-assistants-request-set)). On disk
+    `gemma4:latest` takes 9.6 GB (8B parameters, Q4_K_M) and `llama3.1:8b` 4.9 GB.
+  - Claude Code, installed and logged in. The page offers it only when the `claude`
+    command is installed.
+- Optional: a GitHub account, and a Google account that can use Google Cloud Console.
+  Step 3 says what each needs.
 
-## 1. Install and check
+## 1. Install and start
 
 ```bash
 git clone https://github.com/duckyquang/Agentda
 cd Agentda && pnpm install
+pnpm start --open
+```
+
+`pnpm start` and `pnpm daemon` are the same command. If there is a `.env.local` in the
+repo root, the daemon reads it first.
+
+On the first start the daemon installs one bot, the assistant, into `~/.agentda/bots`, and
+says so in a line that starts `first run: installed the assistant in`. Then it prints the
+page's address, with a token in it:
+
+```
+desktop UI at http://127.0.0.1:4599/?token=…
+```
+
+`--open` opens that link in your default browser. Without `--open`, or if the daemon says
+it could not open a browser, open the link yourself. The port is 4599 unless something
+else has it; then the daemon takes any free port and the link says which. It listens on
+127.0.0.1 only.
+
+The token is what lets the page in. It is kept in `~/.agentda/control-token`, a file only
+your user account can read, so the same link works after a restart. The page takes the
+token out of the address bar as soon as it loads and keeps it for that tab only.
+
+The daemon also prints `no chat bridge configured — running desktop-only …`. That is
+expected: the chat page needs no bridge.
+
+## 2. Choose a model
+
+The page opens on "Choose a model", step 1 of 2.
+
+**With an API key.** OpenAI, Anthropic and Gemini are listed first; xAI is under "More
+providers". Open one, follow "Get a key from …" to the company's key page, paste the key
+under "API key", and press "Check and save". Agentda asks the company which models the key
+may use, which can take up to 15 seconds, and saves the key only if the company accepts
+it. The page then says "Saved. Your assistant uses … now." and shows a Model list of the
+models the key can use, with the default below picked when it is one of them.
+
+| company | default model |
+|---|---|
+| OpenAI | `gpt-6.2-sol` |
+| Anthropic | `claude-opus-5-5` |
+| Gemini | `gemini-4-hydrogen` |
+| xAI | `grok-4` |
+
+**No key needed.** "A model on this computer" shows when Ollama is running and has a model
+pulled. Models that can't use tools are listed under "Can’t use tools" and can't be
+chosen, because the assistant needs tools to look anything up. If none of them can, the
+page says to pull one with `ollama pull gemma4` and come back. Pick a model and press
+"Use this model". "Your Claude login" shows only when the `claude` command is installed.
+
+When the assistant has a model, press "Continue".
+
+If a key is not saved, the page says why. With OpenAI as the example:
+
+| what went wrong | what the page says |
+|---|---|
+| nothing pasted | Paste your OpenAI key first: create one at https://platform.openai.com/api-keys |
+| a line break in the key | That key has a line break in it: copy it again, as one line |
+| a space or a curly quote in it | That key has a character no API key has, such as a space or a curly quote: copy it again from … |
+| the company refused it | OpenAI refused that key: check you copied all of it, or create a new one at … |
+| no answer within 15 s | OpenAI did not answer within 15 s: try again in a moment |
+| no connection | OpenAI could not be reached: check this computer is online, then try again |
+| a rate limit, quota or billing problem | OpenAI knows the key but will not serve it now (…): check its usage and billing with OpenAI |
+| the key works, but not for any chat model | OpenAI accepted that key, but it cannot use any model that chats: check which models its project may use at … |
+
+No real key has been checked on this machine, so these messages have only been seen
+against stand-ins for the companies. [providers.md](providers.md) has the detail per
+company.
+
+A key saved on the page goes into `~/.agentda/secrets.json`, a file only your user
+account can read. It is never written to the repo or put in the daemon's environment. A
+key that is already in `.env.local` or your shell shows as "The key comes from the
+environment Agentda was started with." The page can't remove that one: change it where it
+is set, then restart the daemon.
+
+## 3. Connect your services
+
+Step 2 of 2: "Your assistant only reaches what you connect here. Both are optional, and you
+can connect them later from Connections."
+
+### GitHub
+
+1. On GitHub, [create a fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+   for the repositories the assistant should see.
+2. Give it read access to Contents and Metadata. To let it open issues and pull requests,
+   also give Issues and Pull requests read and write access.
+3. Paste it under "Personal access token" and press "Connect".
+
+Agentda asks GitHub whose token it is and shows "Connected as …" with your login. The
+token is kept like an API key, as `GITHUB_TOKEN`. Reading repositories, issues and pull
+requests runs without asking. Anything that would post or change something waits for your
+approval.
+
+### Google: Gmail, Calendar and Drive
+
+Google needs an OAuth client of your own, in your own Google Cloud project. Agentda ships
+none.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create a
+   project, turn on the Gmail, Calendar and Drive APIs, and set up the OAuth consent
+   screen. While the app is in Testing, add yourself as a test user.
+2. Under Credentials, create an OAuth client ID of the type Desktop app, and download its
+   JSON file.
+3. On the page, press "Choose the JSON file" and pick it, or open "Or paste what is in it"
+   and paste it.
+4. Press "Connect Google". Google's sign-in opens in a new tab. Sign in with the account
+   to use and allow access. The page says "Waiting for you to finish signing in with
+   Google, in the other tab." and updates by itself.
+
+Then it shows "Connected as …" with your address, and for each of Gmail, Calendar and
+Drive either "Works" or "Not working:" and the reason.
+
+Things to know:
+
+- Google sends the sign-in back to `127.0.0.1` on the daemon's machine, so sign in from a
+  browser on that machine.
+- Agentda asks for the `gmail.modify`, `calendar` and `drive` scopes.
+- A sign-in waits up to 5 minutes. Pressing "Connect Google" again starts a new one and
+  drops the earlier one.
+- While the consent screen is in Testing, Google signs Agentda out after 7 days. Publish
+  the app in Google Cloud Console to stay connected.
+- "Disconnect" forgets the sign-in and keeps the client. "Remove client" forgets both.
+- From a terminal, `pnpm connect google gmail gcalendar gdrive` runs the same consent and
+  writes the client and the sign-in to `.env.local`. It needs `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET` set first. It stops while the page keeps a Google client or
+  sign-in, since the daemon would use the page's: press "Remove client" first.
+
+Press "Start chatting".
+
+## 4. Chat
+
+The empty chat says "Ask in plain words." and offers a few things to try, chosen by what is
+connected.
+
+The assistant looks things up on its own: repositories, issues and pull requests, mail,
+calendar and Drive, and its own notes. While it works, each step shows in the thread, and
+the reply appears as it is written.
+
+Anything that sends, changes or deletes stops as a card in the conversation, showing what
+exactly would happen. You can:
+
+- press Approve or Deny;
+- press "Ask for a change" and say what to change. The assistant gets that as the reason
+  the call was refused, so it can make the change and ask again with a new card;
+- type yes or no in the message box. The line above the box says which card that answers.
+
+A note the assistant saves replaces its whole file. When that file already holds
+something, the note's card shows it under "Replaces what <file> holds now:", so you can
+see what approving would drop. The note tool tells the model the same, and to read the
+file first and write back what should stay. Asked on 2026-12-10 to remember two things in
+a row, gemma4 kept both in 6 of 6 runs with that wording, and in 5 of 6, then 2 of 6, with
+the old one.
+
+A card says "No answer by … counts as Deny.": one that nobody answers is denied after 30
+minutes (`AGENTDA_APPROVAL_TIMEOUT_MS` sets another limit, in milliseconds). Each outcome
+stays in the thread, as "Approved · …", "Denied by your reply · …", "Denied automatically ·
+…" and so on. The thread, its steps and its outcomes are still there after a reload or a
+restart.
+
+Ask about a service that isn't connected and the assistant should say so, and that you can
+connect it from Connections. gemma4 did for most such requests, but asked to share a Drive
+file it asked which file instead, in 22 of 23 runs.
+
+If one of the assistant's tool servers can't start, the turn goes on with the ones that
+did. The thread gets a note such as "Could not start github, so its tools were left out
+of this turn: it stopped before it was ready.", and the assistant is told it can't reach
+that service and shouldn't guess. On 2026-12-10, with every tool server made to fail and
+three GitHub questions per run, gemma4 said GitHub couldn't be reached in 10 of 15 replies,
+and still made an answer up in 3.
+
+**Connections**, at the top of the page, shows the model, the API keys, GitHub and Google.
+"Check all now" tries each one and says what it answered. "Open the full control panel"
+goes to `/advanced`: every bot, rooms, the approvals inbox, the audit log and routines.
+
+## What this path has and hasn't proven
+
+Ran for real on an Apple M4 Pro with Ollama and `gemma4:latest`, 2026-12-09 to 2026-12-10
+([evidence](evidence/mvp-live-2026-12-10.md)):
+
+- From the printed link to a first answer: 12.1 to 19.0 s with nothing connected (four
+  runs), and 20.7 to 95.7 s with GitHub connected (five runs). Almost all of it was model
+  time, on an Ollama server other work was using too. A script clicked through, not a
+  person.
+- Approval cards answered with the buttons, by typing yes or no, and by timing out.
+- GitHub connected from the page, and its read tools on a real account, with a `gh` OAuth
+  token pasted in where the page asks for a fine-grained one.
+- On 2026-12-10: a note's card showing what the note would replace, a page reloaded
+  mid-turn drawing each step once, a tool server that would not start named in the
+  thread, and the control panel's link back to the chat.
+
+Never run against the real service: OpenAI, Anthropic, Gemini and xAI keys; the Google
+sign-in and every Gmail, Calendar and Drive tool; GitHub's write tools; a fine-grained
+GitHub token; "Your Claude login". Nobody has timed a person setting this up for the
+first time.
+
+## When something goes wrong
+
+| the page says | what to do |
+|---|---|
+| Open Agentda from its link | The page was opened without its token. Open the link the daemon printed. |
+| This link no longer works | The daemon has another token now. Open the newest link it printed. |
+| Agentda is not answering | The daemon stopped. Start it again; the page reconnects by itself. |
+| Your assistant cannot answer: Ollama is not running on this computer. Start it, or choose another model. | Start Ollama, or pick a model in Connections. |
+| Your assistant cannot answer yet: there is no OpenAI key. Add one, or choose another model. | Add the key in Connections. |
+| OpenAI refused the API key. Open Connections to check it, or add a new one. | The company refused the key during a turn. Replace it. |
+| This API key is over its rate limit or out of quota. … | Wait a minute, or check usage and billing with the company. |
+| the reply was cut off because it hit the model's length limit | Ask for less at once. A local model stops at 4,096 tokens (`OLLAMA_NUM_PREDICT`). |
+| stopped after 12 tool steps — the task may be unfinished | Ask it to carry on, or split the task. |
+| Could not start github, so its tools were left out of this turn: … | Ask again. If it keeps happening, the daemon's terminal shows what the server printed. One cause seen on macOS: a `TMPDIR` so long that the socket path tsx makes for each server passes the 103 bytes macOS allows. |
+
+## Bots on Telegram
+
+The older path: a roster of bots you message on Telegram, with the control panel in the
+browser. About ten minutes, most of it waiting on downloads.
+
+### What else you need
+
+- One provider. Any of:
+  - **Claude Code** installed and logged in: run `claude` once and use `/login`. A Pro or
+    Max subscription pays for your bots' turns; no API key needed. This is the one with the
+    most capability behind it (see the [provider matrix](providers.md)).
+  - **Codex** logged in with `codex login`, if you're on a ChatGPT plan. Read-only, and the
+    matrix says exactly why.
+  - **[Ollama](https://ollama.com)** for a local model, which costs nothing but electricity.
+  - An API key for Anthropic, OpenAI, xAI, or Gemini.
+- Optional: a Telegram bot token from [@BotFather](https://t.me/BotFather). Send
+  `/newbot`, pick a name, copy the token. Without one the daemon still runs and the pages
+  still work; you just talk to your bots there instead of on your phone.
+
+### 1. Check the Claude login
+
+```bash
 pnpm canary   # one cheap turn: proves login works and that bot turns are isolated
 ```
 
 The canary should print `canary: all good`. If it reports tools or hooks leaking in, stop
-and open an issue — that's the isolation the whole product rests on.
+and open an issue: that's the isolation the whole product rests on.
 
-## 2. Create your bots
+### 2. Create your bots
 
 Bots are folders. Copy the examples to get started:
 
 ```bash
-mkdir -p ~/.agentda
-cp -r examples/bots ~/.agentda/bots
-cp -r examples/rooms ~/.agentda/rooms   # group chats where the bots discuss together
+mkdir -p ~/.agentda/bots ~/.agentda/rooms
+cp -r examples/bots/* ~/.agentda/bots/
+cp -r examples/rooms/* ~/.agentda/rooms/   # group chats where the bots discuss together
 ```
+
+The daemon installs the assistant only into an empty bots folder. If you copy the examples
+in before the first start, add it yourself: `cp -r bots/assistant ~/.agentda/bots/`.
 
 Each bot is a directory:
 
@@ -48,22 +289,23 @@ Each bot is a directory:
 chief/
   bot.toml       what it can touch, its mode, its schedule
   prompt.md      who it is
-  memory/*.md    what it remembers — plain Markdown you can edit
+  memory/*.md    what it remembers, plain Markdown you can edit
 ```
 
 Open `~/.agentda/bots/chief/bot.toml` and set `scope` to a directory you're comfortable
 letting a bot read and write, e.g. `scope = ["~/Documents/agentda-sandbox"]`. Start with a
 sandbox folder, not your whole home directory.
 
-## 3. Start the daemon
+### 3. Start the daemon
 
 ```bash
 pnpm daemon
 ```
 
-It prints a URL for the desktop UI. Open it in a browser, or run
-`pnpm --filter @agentda/desktop dev` to get it as a proper window — that builds the Tauri
-shell, starts the daemon itself, and shuts it down again when you close it.
+It prints the link to the chat page. The control panel is at `/advanced` on the same
+address, and the chat's Connections panel links to it. Or run
+`pnpm --filter @agentda/desktop dev` to open the printed link in a window: that builds the
+Tauri shell, starts the daemon itself, and shuts it down again when you close it.
 
 No chat token is needed to start. To reach your bots from your phone, add one:
 
@@ -73,11 +315,11 @@ pnpm daemon
 ```
 
 Now it also prints a **pairing code**. DM that code to your bot on Telegram. Until you do,
-the bot answers nobody — bot usernames are public, and "a human approved" has to mean *you*.
+the bot answers nobody: bot usernames are public, and "a human approved" has to mean *you*.
 
 Then message it. Ask it something, or tell it to remember a fact and ask again tomorrow.
 
-## 3b. The desktop app
+### 3b. The control panel
 
 Everything the chat commands do, plus what a chat window cannot show:
 
@@ -88,14 +330,24 @@ Everything the chat commands do, plus what a chat window cannot show:
 - routine definitions and their run history
 - the persona editor: providers, model, hands, scope, gate lists, budgets, tool packs, and
   adding a per-bot Telegram token
-- **Screen**: a live view of a bot's browser while it works, with Take over — which puts
-  the same session in a window you drive and stops the bot touching the page until you hand
-  it back
+- **Screen**: a live view of a bot's browser while it works, with Take over, which puts
+  the same session in a window you drive and stops the bot touching the page until you
+  hand it back
 - a mic, for the same voice notes Telegram takes
+- "‹ Back to chat" in its header, since the desktop window has no back button
 
-The API it talks to is loopback-only and token-authenticated, and the token is per run.
+A yes or no typed in the panel answers the newest card it shows in that bot's own thread,
+and says so to the daemon by the card's id. If that card was answered or ran out of time
+on the way, the daemon's reason shows in the thread. With no card shown there, what you
+type goes to the bot as a message. The mic doesn't name a card yet: a spoken yes answers
+the newest open card in that bot's thread, whether the panel has drawn it or not.
 
-## 4. Commands
+The API behind both pages answers on loopback only, and only with the token. The token
+lives in `~/.agentda/control-token` and stays the same across restarts;
+`AGENTDA_API_TOKEN` hands the daemon a different one. If the daemon refuses the panel's
+token, the panel forgets it and opens the chat page, which says which link to open.
+
+### 4. Commands
 
 | Command | What it does |
 |---|---|
@@ -109,14 +361,14 @@ The API it talks to is loopback-only and token-authenticated, and the token is p
 
 You can also just answer an approval card by typing at it: `yes`, `no`, or
 `approve but use the other address`. An amendment is passed to the bot as the reason its
-call was refused, so it makes the change and asks again — you see a fresh card with the
+call was refused, so it makes the change and asks again. You see a fresh card with the
 real payload and tap once more. Anything the parser is not sure about stays an ordinary
 message rather than becoming a decision nobody made.
 
 ## Ask vs Auto
 
 **Ask** (default) blocks anything consequential on your tap: you get a card with the exact
-action — recipient, subject, body — and Approve/Deny buttons. Unanswered requests expire as
+action (recipient, subject, body) and Approve/Deny buttons. Unanswered requests expire as
 denied after 30 minutes.
 
 **Auto** runs those without asking. It is not a free-for-all: the audit log still records
@@ -124,8 +376,10 @@ every action, budgets still apply, tool grants still apply, and the bot's always
 (shell, and whatever else you add) still stops for you. `/pause` drops everything back to
 Ask instantly.
 
-Keep bots that read untrusted content — email, the web — in Ask mode. That's the whole
-defense against a crafted email talking your bot into something.
+Keep bots that read untrusted content (email, the web) in Ask mode. That's the whole
+defense against a crafted email talking your bot into something. The assistant ships in
+Ask mode, and every GitHub, Gmail, Calendar and Drive tool other than a read is on its
+always-ask list, so those keep asking even in Auto.
 
 ## Giving a bot browser hands
 
@@ -136,7 +390,7 @@ pnpm --filter @agentda/mcp-browser exec playwright install chromium
 ```
 
 By default the browser runs in the **shadow** surface: a real Chromium with no window, so
-the bot browses while you keep working — it never takes your screen or your keyboard. Set
+the bot browses while you keep working. It never takes your screen or your keyboard. Set
 `browser_surface = "on-screen"` to watch it work in a visible window instead. It is worth a
 try against a site that turns away headless browsers, but it is not a way around bot
 detection: `navigator.webdriver` is true on both surfaces, and measurement says the
@@ -148,24 +402,26 @@ can submit or buy something.
 ## Tool packs
 
 A pack is a curated pointer at an MCP server someone else maintains, with its verbs
-classified so the gate knows which ones reach the outside world. Turn one on in the desktop
-app's persona editor, or by id in `bot.toml`:
+classified so the gate knows which ones reach the outside world. Turn one on in the control
+panel's persona editor, or by id in `bot.toml`:
 
 ```toml
 packs = ["files", "thinking"]
 ```
 
 Read-only verbs run unasked; everything else is gated, including tools a pack forgot to
-mention. Three packs ship, each vetted by actually running it — see [packs](packs.md).
+mention. Three packs ship, each vetted by running it, and each of the 50
+[connectors](connectors.md) attaches the same way by its id, as the assistant's `github`,
+`gmail`, `gcalendar` and `gdrive` do. See [packs](packs.md).
 
 ## Other chat apps
 
 Telegram is not the only option, and the rules are identical on all three: same pairing,
 same approval buttons, same typed answers, same audit trail.
 
-- **Slack** — [docs/slack.md](slack.md). Socket Mode, so no public URL. The app manifest is
+- **Slack**: [docs/slack.md](slack.md). Socket Mode, so no public URL. The app manifest is
   checked into the repo.
-- **Discord** — [docs/discord.md](discord.md). Gateway plus buttons; easiest in a small
+- **Discord**: [docs/discord.md](discord.md). Gateway plus buttons; easiest in a small
   private server.
 
 Pairing is per platform: being the owner on Telegram does not make you the owner on Slack.
@@ -186,7 +442,7 @@ export AGENTDA_WHISPER_MODEL=~/.agentda/models/ggml-base.en.bin
 
 The transcript is always shown before it does anything. If you would rather not install
 anything, `AGENTDA_VOICE=openai` with an `OPENAI_API_KEY` sends the audio to a vendor
-instead — metered, off your machine, and never a silent fallback: if the local tools are
+instead: metered, off your machine, and never a silent fallback. If the local tools are
 missing, the bot tells you what is missing rather than quietly uploading your voice.
 
 ## Multi-bot
@@ -200,13 +456,13 @@ Give each bot its own BotFather token in the persona editor and they get their o
 and avatars, so a group chat with three of them looks like three bots rather than one
 account talking to itself.
 
-There is also a planner pattern — `coordinator = true` lets one bot split work across
-several in a single turn — but it is off by default and honestly unproven; the runs behind
+There is also a planner pattern: `coordinator = true` lets one bot split work across
+several in a single turn. It is off by default and honestly unproven; the runs behind
 that decision are in [ADR 0006](adr/0006-coordinator-pattern.md).
 
 ## Running it as a service
 
-macOS (launchd) — `~/Library/LaunchAgents/com.agentda.daemon.plist`:
+macOS (launchd), `~/Library/LaunchAgents/com.agentda.daemon.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -224,7 +480,7 @@ macOS (launchd) — `~/Library/LaunchAgents/com.agentda.daemon.plist`:
 
 `launchctl load ~/Library/LaunchAgents/com.agentda.daemon.plist`
 
-Linux (systemd) — `~/.config/systemd/user/agentda.service`:
+Linux (systemd), `~/.config/systemd/user/agentda.service`:
 
 ```ini
 [Unit]
@@ -252,4 +508,4 @@ can lock you out of your own subscription. Defaults are deliberately conservativ
 - `quiet_hours = { start = 23, end = 7 }` to keep routines from firing overnight
 - `AGENTDA_TURNS_PER_WINDOW` (default 60) as a global per-5-hour ceiling
 
-All counts are Agentda's own estimates — no vendor publishes real plan metering.
+All counts are Agentda's own estimates; no vendor publishes real plan metering.

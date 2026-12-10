@@ -22,12 +22,24 @@ name = "mailer"
 command = "npx"
 args = ["-y", "some-mailer-mcp", "{scope}"]
 env_required = ["MAILER_TOKEN"]
+env_optional = ["MAILER_FROM"]
 read_only = ["list_messages", "read_message"]
 outbound = ["send_message"]
 ```
 
 `{scope}` expands to the bot's own allowed directories, so one pack definition serves every
 bot without anyone editing paths into it.
+
+The three ways a server gets a variable:
+
+- `env_required`: what it can't work without. Until each one is set, the pack is not
+  attached, and the daemon says which: `mailer needs MAILER_TOKEN, so it is not attached`.
+- `env_optional`: what it reads only when set, such as where to keep its data. Each one
+  that is set goes to the server.
+- `env`: a table of fixed values, which win over both.
+
+On the API providers and Ollama, these lists are the only way a variable reaches the server.
+See [What a pack's server is handed](#what-a-packs-server-is-handed).
 
 ## Why verbs are classified
 
@@ -50,13 +62,46 @@ copy of the same id wins. A bot opts in by id:
 packs = ["files", "thinking"]
 ```
 
-or by ticking it in the desktop app's persona editor, which also shows what a pack still
-needs before it can be turned on. Credentials come from the daemon's environment, not from
-the bot directory — a bot folder is meant to be copied and shared.
+or by ticking it in the control panel's persona editor, which also shows what a pack still
+needs before it can be turned on. Credentials come from the daemon's environment
+(`.env.local` or your shell) or from what the chat page saved in `~/.agentda/secrets.json`,
+never from the bot directory: a bot folder is meant to be copied and shared.
 
 Headless runs cannot complete interactive MCP OAuth, so a pack needing OAuth is set up
 before a bot is pointed at it. `claude.ai` connectors do not work outside a claude.ai login
 and so are not usable here at all.
+
+## What a pack's server is handed
+
+On an API provider or Ollama, the daemon starts each server with two things from its
+environment, and nothing else:
+
+- The machine's settings, when set: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`
+  (the MCP SDK's defaults on macOS and Linux), `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`,
+  `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` in either case,
+  `NODE_USE_ENV_PROXY` (without it, Node's own `fetch` ignores the proxy variables),
+  `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+- The variables its pack names in `env_required` and `env_optional`, and its `env` table.
+
+Provider keys, chat-bridge tokens and other packs' credentials never reach it. A server may
+be a third-party package run with npx, and the daemon holds all of those.
+
+For someone writing a pack, that means: list every variable the server reads. One that
+isn't listed never arrives, and the server behaves as if it were unset. `memory-graph` is the
+example. It reads `MEMORY_FILE_PATH`, and before that was listed in `env_optional` the
+server never saw it and kept its graph inside npx's cache. On 2026-12-10, with it listed,
+`@modelcontextprotocol/server-memory` 1.0.0 got only `TMPDIR`, `LANG` and
+`MEMORY_FILE_PATH`, and wrote its graph to that path
+([evidence](evidence/mvp-live-2026-12-10.md#8-what-a-tool-process-is-handed)).
+
+Two things this doesn't cover yet:
+
+- npx gets the same list, so `npm_config_*` variables don't reach it. They stay off on
+  purpose, since some of them hold registry tokens. A registry or proxy set in `~/.npmrc`
+  still reaches it, since `HOME` is passed. Neither has been tried behind a proxy or a
+  private registry.
+- A bot on the `claude` or `codex` CLI is different: the CLI starts the servers, and they
+  get the CLI's full environment.
 
 ## Codex
 
@@ -81,19 +126,21 @@ the classification was written from a README rather than from the server. Tools 
 has and the pack does not mention are reported and left gated.
 
 ```bash
-AGENTDA_LIVE=1 pnpm vitest run apps/daemon/test/packs-live.test.ts
+AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/packs-live.test.ts
 ```
+
+It is on the CI live list, which passed 115 of 115 in 10 files on 2026-12-10.
 
 ## What ships today
 
-| Pack | What it is | Status |
-|---|---|---|
-| `files` | The reference filesystem server, scoped to the bot's own directories | vetted 2026-08-18 by running it |
-| `memory-graph` | Entities-and-relations memory, for bots tracking people and projects | vetted 2026-08-18 by running it |
-| `thinking` | A step-by-step scratchpad; touches nothing | vetted 2026-08-18 by running it |
+| Pack | What it is | Reads when set | Status |
+|---|---|---|---|
+| `files` | The reference filesystem server, scoped to the bot's own directories | – | vetted 2026-08-18 by running it |
+| `memory-graph` | Entities-and-relations memory, for bots tracking people and projects | `MEMORY_FILE_PATH` | vetted 2026-08-18 by running it; `MEMORY_FILE_PATH` checked live 2026-12-10 |
+| `thinking` | A step-by-step scratchpad; touches nothing | `DISABLE_THOUGHT_LOGGING` | vetted 2026-08-18 by running it |
 
-Gmail, Google Sheets, and Google Calendar are the packs Phase 3 named, and they are **not
-here**. Each needs OAuth credentials nobody on this machine has, and the rule is that a
-pack lands after it has been run — writing three unvetted files would be the opposite of
-what the rule is for. They are the first thing to land once credentials exist; see
-[USER_REQUEST.md](../USER_REQUEST.md).
+Phase 3 named Gmail, Google Sheets and Google Calendar as the first packs. They arrived as
+built-in connectors instead (`gmail`, `gsheets`, `gcalendar`), which a bot attaches by id
+like any pack; the assistant attaches `gmail`, `gcalendar` and `gdrive`. None of them has
+run against Google: there is no Google OAuth client on this machine. See
+[connectors](connectors.md#honest-status) and [USER_REQUEST.md](../USER_REQUEST.md).

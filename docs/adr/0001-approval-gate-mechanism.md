@@ -49,3 +49,28 @@ deny / allow / timeout-to-deny end to end against the real binary.
   output is not a valid allow, and the daemon's own error path returns an explicit deny.
 - Codex has no equivalent blocking hook, which is why FR-20's Codex half stays unresolved
   until its adapter lands in Phase 2 — this ADR does not change that.
+
+## Later changes
+
+- **2026-08-13: a Node client instead of curl.** `gate-<cli>.sh` runs
+  `node gate-<cli>.mjs`. Node is always there, since the daemon runs on it, and curl's
+  handling of a piped body hung a turn in testing. Every failure still prints a deny.
+- **2026-12-10: the shim no longer outlives a daemon that is gone.** It printed deny at
+  once, but its deadline timer kept it alive for the approval window plus 30 s, 30.5
+  minutes by default, and the CLI waits for its hook to exit on every gated call. Run
+  with a real daemon and a stand-in `claude` (the real CLI is not installed here): before
+  the fix the hook was still running at the run's 20 s cap; after it, it printed deny and
+  exited 0 in 392 ms. `packages/core/test/hook-server.test.ts` holds both shims to an
+  exit within 5 s.
+- **2026-12-10: an answer may take the whole approval window.** The client used `fetch`,
+  which gives up after 5 minutes with no answer. So a card answered later was already
+  lost: the shim had printed deny and the CLI had dropped the call, while the card stayed
+  open and an allow tapped then was audited as allow for a call that never ran. The client
+  now uses `node:http`, with the socket's own timeout set to the approval window plus 30 s.
+  Run with a real gate server and approval queue on the 30-minute default, the shim
+  started as a child the way the CLI starts it, and the allow given at 305 s (neither CLI
+  is installed here): before the fix the `claude` hook printed deny at 301.7 s and the
+  `codex` hook at 302.0 s; after it the `claude` hook printed allow at 305.5 s and the
+  `codex` hook printed nothing, its allow, at 305.8 s.
+  `packages/core/test/hook-server-live.test.ts` holds both to that and takes about
+  5 minutes, so it runs only with `AGENTDA_LIVE=1` and is not on the CI live list.

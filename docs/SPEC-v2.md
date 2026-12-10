@@ -112,7 +112,7 @@ Forms), Microsoft 365 (Outlook mail, Outlook calendar, OneDrive, Teams, SharePoi
 Linear, Jira, Confluence, Sentry, Vercel, Figma, Slack, Discord, Twilio, SendGrid, Zoom,
 WhatsApp, Notion, Trello, Asana, Todoist, Airtable, ClickUp, Dropbox, Calendly, HubSpot,
 Salesforce, Stripe, Shopify, Zendesk, Intercom, Pipedrive, Mailchimp, web search (Brave,
-Tavily), Wikipedia, RSS, X, and a generic HTTP fetch: 50 connectors, 282 tools.
+Tavily), Wikipedia, RSS, X, and a generic HTTP fetch: 50 connectors, 284 tools.
 
 Auth: bearer token, a custom header, basic auth, query key, and OAuth refresh-token flows
 for Google and Microsoft. `pnpm connect google` runs a loopback consent flow and stores the

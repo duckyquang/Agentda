@@ -47,7 +47,10 @@ tailnet address:
 The daemon answers only to hostnames it was told about — loopback by default. Reaching it as
 anything else needs `AGENTDA_API_HOSTS=box.your-tailnet.ts.net`, and that is a deliberate
 act, because a wildcard there is how a private daemon becomes a public one by accident.
-Every data route still needs the per-run token the daemon prints on startup.
+Every data route still needs the token in the link the daemon prints on startup
+(`docker logs agentda`). The token is kept in `/data/control-token` on the volume, so it
+stays the same across restarts and new containers. Delete that file and restart to get a
+new one, or set `AGENTDA_API_TOKEN` to choose it yourself.
 
 **Do not put this on a public interface.** The token is the only thing between the internet
 and a machine that answers approval cards.
@@ -67,3 +70,10 @@ Built and run on 2026-08-21: the daemon starts, serves its API through a publish
 port, refuses a request with no token (401), refuses one arriving under a hostname it was
 not told about (403), and shuts down gracefully on `docker stop`. Not run for a week, and
 not run against a real API key — see [USER_REQUEST.md](../../USER_REQUEST.md).
+
+Not rebuilt since. The chat page, the token kept in `/data/control-token`, the assistant
+installed on first start, and the connectors added on 2026-12-08 have never run in this
+image. The Dockerfile copies each workspace package's `package.json` before installing, and
+its list predates `packages/mcp-connectors` and `packages/mcp-code`, so whether it still
+builds is not known. `docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .`
+would tell.

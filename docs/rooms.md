@@ -80,7 +80,7 @@ a lead named that way keeps its own role and also gets the lead's job.
 
 Any member can write a line starting `NOTE:` to pin a fact to `board.md`. The board is
 shown to every member on every turn, so decisions survive even when the transcript is
-trimmed. Read it with `/room board war-room` or the Board link in the desktop app.
+trimmed. Read it with `/room board war-room` or the Board link in the control panel.
 
 ## Safety is not relaxed in a room
 
@@ -109,7 +109,8 @@ A message sent while a discussion is running is added to it as a human interject
 In a joined chat, a message that starts by addressing one bot (`@scout …`) still goes
 to that bot alone.
 
-In the desktop app, rooms are listed under the bots. Opening one shows the transcript with
+In the control panel (`/advanced` on the address the daemon prints), rooms are listed under
+the bots. Opening one shows the transcript with
 who said what in which role, a composer that posts to the room, the board, and a stop link
 while it is running. Approval cards from members show up inline.
 

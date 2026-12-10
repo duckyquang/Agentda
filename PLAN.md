@@ -270,7 +270,7 @@ weak. The definition of done, with one acceptance test per criterion, is
 - [x] Rooms ([docs](docs/rooms.md)): bots discuss in one shared transcript, in roles, under a moderated, round-robin or parallel protocol, with a shared board, hard caps, `/room stop`, and approvals that still reach a human. Run live on the `claude` CLI: three bots held a moderated discussion, the critic pushed back, and the lead concluded ([transcript](docs/evidence/room-live-transcript.md)).
 - [x] Rooms in the desktop app: transcript with speaker and role, posting, the board, a stop link, and member approval cards inline. Checked in a real browser (`ui-live.test.ts`).
 - [x] Coding hands for every provider ([docs](docs/coding.md)): 21 tools in `packages/mcp-code`, with read-before-edit, staleness checks, checkpoints and undo. Run live: an edit under Auto, then a `bash` call that waited for a human tap ([audit](docs/evidence/coding-live-audit.md)).
-- [x] Connectors ([docs](docs/connectors.md)): 50 services and 282 tools, each tool risk-classed, wired in as packs, plus `pnpm connect google|microsoft`. **Contract-tested only.** None has met a real account. That needs your credentials, and the docs list the specific uncertainties.
+- [x] Connectors ([docs](docs/connectors.md)): 50 services and 284 tools as of 2026-12-10, each tool risk-classed, wired in as packs, plus `pnpm connect google|microsoft`. **Contract-tested.** Apart from GitHub's read tools (below), none has met a real account. That needs your credentials, and the docs list the specific uncertainties.
 - [x] Triggers ([docs](docs/triggers.md)): HMAC-verified webhooks and scoped directory watches, rate-limited, with payloads fenced as untrusted. Run live ([evidence](docs/evidence/triggers-live.md)).
 - [x] Skills: `skills/<name>/SKILL.md`, listed in the briefing and loaded on demand.
 - [x] CI grows the two jobs that waited on a token scope: the credential-free live suites in a real browser, and `cargo check` on the Tauri shell.
@@ -280,3 +280,33 @@ weak. The definition of done, with one acceptance test per criterion, is
 **Not done, and why.** Apart from GitHub's read tools, no connector has been run against the
 real service, because each one needs an account. The live room, coding and trigger runs used Claude's smallest model (haiku)
 to keep them cheap. A run on a larger model is worth doing, but nothing here depends on it.
+
+## MVP: one assistant in a web chat (2026-12-08 to 2026-12-10)
+
+**Goal.** The narrow front door in [CONTEXT.md](CONTEXT.md): a person opens a page, gives it a model, connects GitHub and Google, and chats with one assistant that asks before anything that sends, changes or deletes, and says no to what it can't do. Every run behind the ticks below is in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md). All of them were on one Apple M4 Pro with a local Ollama; there is no hosted API key and no Google OAuth client on that machine.
+
+**Task checklist.**
+- [x] Chat page at `/` ([quickstart](docs/quickstart.md)): one conversation with the assistant, streamed replies, tool steps while a turn runs, approval cards inline, answered with the buttons or a typed yes or no, and a Connections panel. The old panel moved to `/advanced`. Run for real from the printed link with `gemma4:latest`, by a script.
+- [x] Setup in the browser ([ADR 0010](docs/adr/0010-browser-setup.md)): a model step, then a services step. Keys and tokens are checked with their service before they are saved, and saved in a 0600 file, never in the daemon's environment. The pages are served without the token, the token leaves the address bar on load, and every page has a CSP with a fresh nonce.
+- [x] Hosted providers ([docs](docs/providers.md)): OpenAI on the Responses API, Anthropic on Messages, Gemini, and xAI on the OpenAI-compatible API, all streaming, each key checked with the company, and each error put in words a person can act on. **Never run against a real key.**
+- [x] Ollama on its native API, with a 32,768-token context, a 4,096-token reply cap, and only models that can use tools offered. Live-verified: through `/v1`, a 5,924-token prompt was cut to its last 2,050 tokens without a word; the native API kept it whole.
+- [x] The assistant (`bots/assistant/`): installed on the first start, in Ask mode, with GitHub, Gmail, Calendar and Drive attached as packs. Its reads are auto-approved by name, everything else from those four keeps asking even in Auto, and each turn's briefing says what is connected. A 20-request set and 14 held-out requests, run live on `gemma4:latest` and `llama3.1:8b`.
+- [x] Connector changes for the assistant ([docs](docs/connectors.md#what-changed-for-the-assistant-2026-12-10)): `user_get` and `profile_get`, four tools moved from write to outbound, Gmail can't trash by label, and quick-add can't invite. Now 50 services and 284 tools: 164 read, 58 write, 46 outbound, 16 destructive. GitHub's reads live-verified again on 2026-12-10, 19 of 19.
+- [x] Tool processes get an allowlisted environment: the machine's settings and their own declared variables, nothing else. Live: the GitHub server got exactly `TMPDIR`, `LANG` and `GITHUB_TOKEN` besides the MCP SDK's defaults. Packs declare `env_optional` for what they read when set.
+- [x] Fixes after the reviews: a note's card shows what the note would replace, a tool server that won't start is named in the thread and the model is told, and a page reloaded mid-turn draws each step once. Each run for real with `gemma4:latest` on 2026-12-10.
+- [ ] Live proof of OpenAI, Anthropic and Gemini. Waits on keys.
+- [ ] Live proof of Gmail, Calendar and Drive, and of the Google sign-in from the page. Waits on a Google OAuth client.
+- [ ] Live proof of GitHub's write tools. Waits on a test repository and the owner's go-ahead.
+- [ ] A first run timed with a person, on a clean machine.
+
+**Exit criteria.** Status as of 2026-12-10, against the seven in [CONTEXT.md](CONTEXT.md#what-done-means):
+
+- ✅ Web chat: replies, steps and inline cards, run for real with a local model.
+- ⏳ Runs on an API key: built for OpenAI, Anthropic and Gemini, never run with a real key. A local model works meanwhile.
+- ✅ GitHub connected from the page, with a `gh` OAuth token. ⏳ Google from the page, never run.
+- ✅ GitHub reads end to end on a real account. ⏳ GitHub writes, and every Gmail, Calendar and Drive task.
+- ✅ Recognises the task on `gemma4:latest`: 17 to 20 of 20 in each of 23 runs, 12 or 13 of 14 held out. ⏳ On any hosted model.
+- ⏳ Says no: met on `gemma4:latest` for every refusal in the set but two. "Share the file with Dana" gets a question instead of "Drive isn't connected" in 22 of 23 runs, and after a denied note it sometimes claims the note was kept (7 of 52 such replies).
+- ⏳ Onboarding in minutes: 12.1 to 95.7 s from the printed link to a first answer, clicked by a script on a local model. No person has been timed.
+
+**Riskiest assumption.** Two. First, Google onboarding: each person makes an OAuth client in Google Cloud Console, which is the step most likely to take more than minutes, and while the app is in Testing Google signs Agentda out every 7 days. Second, model quality: the MVP leans on the model picking tools and refusing well. `gemma4:latest`, the model the page suggests pulling when Ollama has none that can use tools, clears the test's 15-of-20 floor in every run; `llama3.1:8b` fails it in every run; and no hosted model has been measured at all.

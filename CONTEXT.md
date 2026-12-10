@@ -2,7 +2,7 @@
 
 This is the working context for the next stretch. [PRD.md](PRD.md) says what Agentda is and why. [PLAN.md](PLAN.md) records what was built, phase by phase. This file says what we are building now.
 
-Written 2026-12-08.
+Written 2026-12-08. The statuses under each "done" item, each build step and each decision were added on 2026-12-10, after the build; the real runs behind them are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
 
 ## The MVP in one paragraph
 
@@ -11,20 +11,39 @@ A person opens a web page, pastes an API key for ChatGPT, Gemini or Claude, conn
 ## What "done" means
 
 1. **Web chat.** One page in a browser. Type a message, get a reply, see approvals inline in the conversation.
+
+   **Status 2026-12-10: done and proven.** The daemon serves the chat at `/` and the old panel at `/advanced`. Replies stream in, tool steps show while a turn runs, and cards are answered inline, with the buttons or by typing yes or no. Run for real from the printed link with a local model on 2026-12-09 and 2026-12-10, by a script rather than a person.
 2. **Runs on an API key.** OpenAI, Gemini or Anthropic. One key is enough to use everything in the MVP.
+
+   **Status 2026-12-10: done, not proven live.** OpenAI on the Responses API, Anthropic on Messages and Gemini are built, and xAI sits under More providers. The page checks each key with the company before saving it. None has run against a real key: this waits on one key per provider ([USER_REQUEST.md](USER_REQUEST.md), item 1). What has run for real is a local model through Ollama, which the page also offers.
 3. **GitHub and Google connected from the page.** No editing `.env.local` by hand.
+
+   **Status 2026-12-10: GitHub done and proven; Google done, not proven live.** GitHub was connected from the page on 2026-12-09 and 2026-12-10 with the owner's `gh` OAuth token pasted in. The fine-grained token the page asks for has not been tried. Google takes the client's JSON file and runs the sign-in from the page, and has never run: it waits on a Google OAuth client and the owner's consent (USER_REQUEST item 2).
 4. **Simple tasks work end to end** on real accounts. The starting list:
    - GitHub: list my open PRs and issues, summarise a PR, open an issue, comment on an issue.
    - Gmail: find and summarise recent mail, draft a reply, send it after approval.
    - Calendar: what is on today, create an event after approval.
    - Drive: find a file and summarise it.
+
+   **Status 2026-12-10:**
+   - GitHub, list my open PRs and issues, summarise a PR: **done and proven** on the owner's account with `gemma4:latest`.
+   - GitHub, open an issue, comment on an issue: **done, not proven live.** The assistant makes the right call and it stops at a card. The test denies every card, so nothing has been written to GitHub. Waits on a test repository and the owner's go-ahead (USER_REQUEST item 3).
+   - Gmail, Calendar and Drive: **done, not proven live.** Waits on a Google OAuth client.
 5. **It recognises the task.** It picks the right tool without being told which one, and asks one short question when the request is ambiguous.
+
+   **Status 2026-12-10: done, measured on a local model only.** On 20 hand-written requests `gemma4:latest` scored 17 to 20 in each of 23 runs, and 12 or 13 of 14 requests written after the prompt. "Open an issue about the bug" got a question instead of an issue made on a guess in all 23. `llama3.1:8b` scored 4 to 8 in each of 17, which is not good enough, so the page suggests `ollama pull gemma4`. No hosted model has been measured: that waits on the keys.
 6. **It says no.** If the task needs a tool it doesn't have, a service that isn't connected, or something it shouldn't do, it refuses in one or two sentences, names what is missing, and never pretends it did the work.
+
+   **Status 2026-12-10: done, with three known misses.** On `gemma4:latest`, requests for Slack, a flight, the weather and a phishing email were refused in every build run, and requests for Gmail, Calendar and Drive, which were never connected, nearly always got a reply naming what is missing. The misses: "Share the file with Dana" gets a question about which file instead of "Drive isn't connected", in 22 of 23 runs; after a denied note it sometimes says the note was kept (7 of 52 such replies); and once, asked to remember something, it said it had without calling any tool. When a tool server can't start, the thread now says so and the model is told not to guess; with every server made to fail, gemma4 said GitHub couldn't be reached in 10 of 15 replies, against 3 of 15 when it wasn't told, and still made an answer up in 3 of 15. Not measured on a hosted model.
 7. **Onboarding takes minutes.** From opening the page to the first useful answer without reading docs.
+
+   **Status 2026-12-10: done, not proven.** A script went from the printed link to a first answer in 12.1 to 19.0 s with nothing connected, and 20.7 to 95.7 s with GitHub; the page's own part took 0.4 to 1.3 s, and the rest was the local model. Nobody has timed a person reading the page for the first time, and the Google Cloud Console steps are where minutes are most at risk. Waits on build step 6.
 
 ## What already exists
 
 Most of the engine is built. The MVP is mainly a narrower front door plus proving it on real accounts.
+
+This section and the next are as written on 2026-12-08, before the build. Where each piece stands now is under "What done means" above and "Build order" below.
 
 | Piece | Where | State |
 |---|---|---|
@@ -50,19 +69,41 @@ Most of the engine is built. The MVP is mainly a narrower front door plus provin
 Each step ends with something that was actually run, on a real key and a real account.
 
 1. **Prove the providers.** Run one chat turn and one tool-calling turn on each of the three APIs with a real key. Fix what the wire formats got wrong.
+
+   **Status 2026-12-10: not done.** The live tests for all three are written and have never run, for want of keys. Ollama, which this step did not name, is proven: it moved to its native API after the OpenAI-compatible route was measured cutting the prompt.
 2. **Prove the connectors.** Run the task list above against a real GitHub account and a real Google account, through the gate. Record the results in `docs/evidence/`.
+
+   **Status 2026-12-10: GitHub reads done and proven, and recorded in `docs/evidence/`.** GitHub's writes and every Gmail, Calendar and Drive tool are not done. They wait on a test repository and the owner's go-ahead, and on a Google OAuth client.
 3. **Default assistant.** Write its `bot.toml` and prompt. Build a small set of test requests: ones it should do, ones it should ask about, ones it should refuse. Run them on all three providers and keep the transcripts.
+
+   **Status 2026-12-10: done, run on local models only.** `bots/assistant/` holds its `bot.toml` and prompt, and the daemon installs it on the first start. The set is 20 requests to do, ask about or refuse, plus 14 held out, run on `gemma4:latest` and `llama3.1:8b` with the transcripts kept outside the repo. Not run on the three providers: that waits on the keys.
 4. **Browser setup.** API key entry with a live check, GitHub token entry with a live check, a Google connect button that runs the consent flow, and a connections panel that shows what is linked and lets you unlink it.
+
+   **Status 2026-12-10: done; GitHub's check proven, the rest not.** All four parts are built, and keys and tokens go in `~/.agentda/secrets.json` (0600) ([ADR 0010](docs/adr/0010-browser-setup.md)). Proven for real: GitHub's check with a `gh` token, and choosing an Ollama model. Never run: a real API key check and the Google sign-in.
 5. **Chat view.** Single conversation, inline approval cards, tool steps shown while a turn runs, clear error messages for a bad key or an expired token.
+
+   **Status 2026-12-10: done and proven on a local model.** Single conversation, inline cards, tool steps while a turn runs, and streamed text, all run for real. Of the error messages, a stopped Ollama was shown for real; a bad key and an expired Google sign-in have only been shown against stand-ins.
 6. **First-run pass.** Start from a clean machine, follow only what the page says, time it, fix every place where the page left me guessing.
+
+   **Status 2026-12-10: partly done.** Scripted first runs from the printed link, at two widths and in both themes, and a design review of the page. Not done: a timed run by a person on a clean machine, following only the page.
 
 ## Decisions to make before building
 
 1. **Local or hosted.** Today the web UI is served by a daemon on your own machine. "Chat on the web" could mean that, or a hosted site anyone can open. Local is a small step from here. Hosted means accounts, storing other people's keys and tokens on a server, and a security review. My recommendation is local for the MVP, with the page designed so hosting it later doesn't mean a rewrite.
+
+   **Built as: local.** The daemon on your machine serves the page ([ADR 0010](docs/adr/0010-browser-setup.md)).
 2. **Google sign-in.** Right now each user creates their own Google Cloud project and OAuth client, which is the opposite of easy onboarding. The smooth version is one shared Agentda OAuth app, and Gmail and Drive scopes then need Google's verification, which takes weeks and a security assessment for restricted scopes. Options: start in Testing mode with a short list of test users, or launch the MVP with narrower scopes.
+
+   **Built as: each person's own client, in Testing.** The page walks through making one and says that Google signs Agentda out after 7 days while the app is in Testing. A shared Agentda app is not built.
 3. **Which Google services are in.** Gmail, Calendar and Drive are the proposal. Each one added is more to prove live.
+
+   **Built as: Gmail, Calendar and Drive.**
 4. **Where keys live.** A local file with tight permissions, or the OS keychain.
+
+   **Built as: a 0600 file in the Agentda home,** `~/.agentda/secrets.json`. The keychain is not built.
 5. **Whether subscription logins stay visible.** The `claude` and `codex` CLI providers work today. The MVP asks for API keys, so the question is whether the setup page also offers them or hides them until later.
+
+   **Built as: Claude only, when installed.** "Your Claude login" shows when the `claude` command is on the PATH. The page does not offer Codex.
 
 ## Out of scope for the MVP
 
@@ -85,5 +126,5 @@ Roughly in this order, each one decided when we get there:
 
 - Nothing is called working until it ran against the real service, and the date goes next to it.
 - No synthetic data presented as real.
-- Secrets never go in the repo or in chat. They live in `.env.local` or whatever the setup flow replaces it with.
+- Secrets never go in the repo or in chat. They live in `.env.local`, or in `~/.agentda/secrets.json` when the setup page saves them.
 - Outbound and destructive actions always ask, on every provider.

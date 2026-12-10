@@ -1,28 +1,40 @@
 # Connectors
 
-Agentda ships **50 connectors with 282 tools** for the services people use most: Google
+Agentda ships **50 connectors with 284 tools** for the services people use most: Google
 Workspace, Microsoft 365, developer tools, team chat, productivity apps, CRM and commerce,
-and the web. They are built on one declarative engine (`packages/mcp-connectors`). Each
-service is a spec that lists its tools, the HTTP call each tool makes, how it
-authenticates, and a **risk class** for every tool.
+and the web. By risk class that is 164 read, 58 write, 46 outbound and 16 destructive
+(counted from `CONNECTORS` on 2026-12-10). They are built on one declarative engine
+(`packages/mcp-connectors`). Each service is a spec that lists its tools, the HTTP call
+each tool makes, how it authenticates, and a **risk class** for every tool.
 
 ## Honest status
 
-Every connector is **contract-tested**, and only GitHub has been run live so far. Each tool, run with its example
-arguments against a mock of the vendor's documented API, is checked for the method, path,
-query, body and authentication it sends (`packages/mcp-connectors/test/`). Apart from GitHub
-(below), none has been run against the real service, because that needs your account. The persona editor and
+Every connector is **contract-tested**, and only GitHub's read tools have been run live.
+Each tool, run with its example arguments against a mock of the vendor's documented API,
+is checked for the method, path, query, body and authentication it sends
+(`packages/mcp-connectors/test/`). Apart from GitHub's reads (below), no tool has been run
+against the real service, because that needs your account. The persona editor and
 `/packs` say this next to every connector. Please report a connector that fails against the
 real API: the fix is usually one line in its spec.
 
-**GitHub, live (2026-12-08):** every read tool was called against `api.github.com`
-on this repository, with results checked against git itself, and a bot on the real
-`claude` CLI answered from that data while its attempt to open an issue stopped at an
-approval card. Limits: the issue and PR detail tools were only route-checked because the
-repository has no issues or PRs yet, `repos_list` could not be reached from the sandbox,
-and write tools were not run (only their gating was checked). Record:
-[evidence/github-live.md](evidence/github-live.md). Two spec fixes came out of the run:
-a new `commits_list` tool, and a note that `issues_search` needs `is:issue` or `is:pr`.
+**GitHub reads, live (2026-12-08 to 2026-12-10):** every read tool was called against
+`api.github.com` by `test/github-live.test.ts`, with the results checked against git and
+against GitHub's own answers. The last run, on 2026-12-10, passed 19 of 19 with the server
+started the way the daemon starts it. A bot on the real `claude` CLI answered from that
+data on 2026-12-08 while its attempt to open an issue stopped at an approval card, and the
+assistant on `gemma4:latest` answered GitHub questions through the chat page on
+2026-12-09. Every run used the owner's `gh` OAuth token; the fine-grained token the chat
+page asks for has not been tried. Records: [evidence/github-live.md](evidence/github-live.md)
+for the first run, and [evidence/mvp-live-2026-12-10.md](evidence/mvp-live-2026-12-10.md#1-github-connector-every-read-tool)
+for the rest.
+
+**Not run live:**
+
+- GitHub's write, outbound and destructive tools. Only their gating is checked, offline.
+  Running them needs a test repository and the owner's go-ahead.
+- Gmail, Calendar and Drive, and the Google sign-in on the chat page. There is no Google
+  OAuth client on this machine, so none of them has met Google.
+- Microsoft 365 and every other connector. Each needs an account.
 
 Specific uncertainties, found while building and not yet confirmed against the vendor:
 
@@ -37,6 +49,46 @@ Specific uncertainties, found while building and not yet confirmed against the v
 - **Microsoft Graph** OData parameters (`$top`, `$filter`, …) are sent percent-encoded
   (`%24top`). Graph is expected to accept that, but it has not been confirmed.
 
+## What changed for the assistant (2026-12-10)
+
+The web chat's assistant runs on GitHub, Gmail, Calendar and Drive, and building it changed
+those four. Only the GitHub reads among these changes have met the real service.
+
+New tools, both reads:
+
+- `github` `user_get`: the connected account's login, name and profile address. Search
+  understands `@me`, but every other tool wants a real login, so "open an issue on my repo"
+  needs this first.
+- `gmail` `profile_get`: the mailbox's own address and its message and thread counts, so a
+  reply knows which address is yours.
+
+Risk classes raised from `write` to `outbound`, because other people see the change and a
+`write` runs unattended in Auto:
+
+- `github` `issue_update` (closing or assigning notifies people), `file_put` and
+  `branch_create` (both visible to everyone with access, and both can start the
+  repository's workflows).
+- `gdrive` `file_update` (everyone the file is shared with sees the new content).
+
+Other changes:
+
+- `gmail` `message_labels_modify` refuses to add `TRASH` or `SPAM`, where Gmail deletes mail
+  after 30 days. Moving mail to the trash is left to `message_trash`, which always asks.
+- `gcalendar` `event_quick_add` always sends `sendUpdates=none`, so it never emails guests.
+  Inviting people is left to `event_create`, which always asks.
+- `gmail` `messages_list` says plainly that it returns ids only, and to read several
+  messages in one step.
+- `github` `issues_list` and `issues_search` give a 200-character excerpt of each body;
+  `issue_get` and `pr_get` give the whole of one. `issue_comments` takes `per_page`.
+- `gdrive` `files_search` drops the sort for a `fullText` search, which Drive refuses to
+  sort.
+- A number or a boolean written as a string in its exact form (`"5"`, `"true"`) is
+  accepted. In 19 live transcripts of the assistant from 2026-12-09 and 2026-12-10,
+  `llama3.1:8b` wrote a number that way in 125 of its 227 GitHub calls, and all 77 of those
+  that reached the server failed validation. `"10abc"`, `" 7 "` and `""` are still refused.
+- An expired Google sign-in says so, and says how to connect again: from the chat page or
+  with `pnpm connect google`. A consent screen left in Testing expires it every 7 days.
+
 ## Using one
 
 A connector is a **pack**, so a bot opts in the same way:
@@ -45,25 +97,96 @@ A connector is a **pack**, so a bot opts in the same way:
 packs = ["gmail", "gcalendar", "github"]
 ```
 
-You can also tick it in the desktop app's persona editor, which shows which credentials are
-still missing. The gate rules apply without change:
+You can also tick it in the control panel's persona editor, which shows which credentials
+are still missing. The gate rules apply without change:
 
 | risk | in Ask mode | in Auto mode |
 |---|---|---|
 | `read` | auto-approved | auto-approved |
 | `write` | asks | runs, audited |
-| `outbound` (sends, posts, invites, shares) | asks | **still asks** |
+| `outbound` (sends, posts, invites, shares, or changes what other people see) | asks | **still asks** |
 | `destructive` (deletes, cancels, refunds) | asks | **still asks** |
+
+`write` means data the account can write to, which is not always the person's own.
+`gdrive` `file_create` and `folder_create` take a `parentId`, and `gcalendar`
+`event_quick_add` a `calendarId`, and either can name a folder or calendar someone else
+shared. In Auto those run with no card, even when an email the bot just read asked for
+them. The assistant is not exposed to this: it stays in Ask, and its `always_ask` list
+makes every GitHub and Google tool that isn't a read ask, in Auto too. Whether Auto should
+ask for every write once a run has read outside content is
+[the owner's call](../USER_REQUEST.md#5-writes-in-auto-after-a-run-reads-outside-content),
+and so is [moving other connectors' writes that reach people](../USER_REQUEST.md#6-other-connectors-writes-that-reach-people)
+to `outbound`, such as `outlook.message_move` to Deleted Items or `stripe.invoice_create`.
 
 Responses from services that carry other people's text (mail, chat, tickets, web pages)
 are marked untrusted. After a bot reads them, its memory writes are flagged, as they are
 after browsing.
 
-Credentials come from the daemon's environment, which means `.env.local` at the repo root
-(0600) or your shell. They never come from the bot folder. Two variables help with testing
+Credentials come from two places, and never from the bot folder:
+
+- the daemon's environment: `.env.local` at the repo root (0600) or your shell;
+- for GitHub and Google, the chat page, which keeps them in `~/.agentda/secrets.json`
+  (0600). A value saved there wins over the same variable in the environment.
+
+A connector with a required variable missing is not attached, and the daemon says which:
+`gmail needs GOOGLE_REFRESH_TOKEN, so it is not attached`. Two variables help with testing
 and self-hosting: `AGENTDA_CONNECTOR_<ID>_URL` points one connector at another base URL
 (for GitHub Enterprise, a self-hosted GitLab, or a mock), and `AGENTDA_OAUTH_TOKEN_URL`
-overrides the token endpoint.
+overrides the token endpoint of the Google and Microsoft connectors.
+
+### What a connector's process is handed
+
+On an API provider or Ollama, each connector runs as its own MCP server process. The
+daemon hands it the machine's settings (`PATH`, `HOME`, `TMPDIR`, locale, proxies, CA
+certificates; the full list is in [packs](packs.md#what-a-packs-server-is-handed)) and the
+connector's own variables: the ones in the table below, and those it reads when set. Those
+are its base-URL override, for Google and Microsoft the token endpoint and a pre-minted
+access token (`GOOGLE_ACCESS_TOKEN`, `MS_ACCESS_TOKEN`), and for WhatsApp
+`WHATSAPP_PHONE_NUMBER_ID`. Nothing else: no provider key, no bridge token, no other
+connector's credentials. In the live run of 2026-12-10, the GitHub server got exactly
+`TMPDIR`, `LANG` and `GITHUB_TOKEN` besides the MCP SDK's defaults.
+
+Node's own `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1` is set. Since
+2026-12-10 that one is handed over too when it is set, but a connector behind a proxy has
+still not been tried. A bot on the `claude` or `codex` CLI is different: the CLI starts the
+servers, with its own full environment.
+
+## GitHub and Google from the chat page
+
+The chat page connects the two services the assistant uses, in step 2 of its setup or
+later from Connections. [The quickstart](quickstart.md#3-connect-your-services) walks
+through both.
+
+**GitHub** takes a fine-grained personal access token, made at
+[github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new)
+for the repositories the assistant should see. Give it read access to Contents and
+Metadata; to let it open issues and pull requests, also Issues and Pull requests with read
+and write access. The page asks GitHub whose token it is (`GET /user`) before it saves it,
+as `GITHUB_TOKEN`. A token from the environment is shown, and can't be removed from the
+page.
+
+**Google** takes your own OAuth client, then a sign-in:
+
+1. In Google Cloud Console, create a project, turn on the Gmail, Calendar and Drive APIs,
+   and set up the OAuth consent screen. While the app is in Testing, add yourself as a
+   test user.
+2. Under Credentials, create an OAuth client ID of the type Desktop app, and download its
+   JSON file.
+3. Choose that file on the page, or paste what is in it. Then press "Connect Google", and
+   sign in and allow access in the tab Google opens.
+
+The sign-in asks only for what `gmail`, `gcalendar` and `gdrive` need: the `gmail.modify`,
+`calendar` and `drive` scopes. It uses PKCE and a random state, comes back to `127.0.0.1`
+on the daemon's machine, and waits up to 5 minutes. Only one sign-in runs at a time; a new
+one drops the old. The page then checks each of the three services and shows "Works" or
+why not. "Disconnect" forgets the sign-in and keeps the client; "Remove client" forgets
+both. A sign-in made this way covers only those three: for Docs, Sheets and the rest, use
+`pnpm connect google` below, after "Remove client" on the page.
+
+The GitHub flow has run for real from the page on 2026-12-09 and 2026-12-10, with the
+owner's `gh` OAuth token pasted in: the page showed "Connected as …" and the assistant
+answered from GitHub. A fine-grained token has not been tried. The Google flow has never
+run.
 
 `http` and `rss` fetch arbitrary public URLs. They refuse private and loopback addresses,
 and they check every redirect hop again after DNS resolution, so a page cannot redirect a
@@ -71,8 +194,8 @@ bot into your LAN.
 
 ## Google Workspace and Microsoft 365: `pnpm connect`
 
-Both use OAuth with **your own** OAuth client. Agentda ships no client id and never sees a
-password.
+From a terminal, for every Google and Microsoft connector. Both use OAuth with **your own**
+OAuth client. Agentda ships no client id and never sees a password.
 
 **Google**
 
@@ -83,8 +206,12 @@ password.
 3. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env.local`. Alternatively, set
    `GOOGLE_OAUTH_CREDENTIALS=/path/to/client_secret.json` to point at the downloaded JSON.
 4. Run `pnpm connect google`, or `pnpm connect google gmail gcalendar` to ask only for those
-   scopes. Open the printed URL and approve. The redirect lands on 127.0.0.1, and
-   `GOOGLE_REFRESH_TOKEN` is written to `.env.local` with 0600 permissions.
+   scopes. Open the printed URL and approve. The redirect lands on 127.0.0.1, and the
+   client and `GOOGLE_REFRESH_TOKEN` are written to `.env.local` with 0600 permissions.
+
+While the chat page keeps a Google client or sign-in, `pnpm connect google` stops and says
+so. The daemon uses what the page saved ahead of `.env.local`, so a sign-in written
+there would never be used. Connect again on the page, or press "Remove client" there first.
 
 Google expires refresh tokens after 7 days while the consent screen is in *Testing*. Publish
 the app (it can stay unverified for your own use) to keep them.
@@ -135,9 +262,9 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `gmail` | Gmail | 8 (4/2/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gmail` | Gmail | 9 (5/2/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gcalendar` | Google Calendar | 8 (4/1/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
-| `gdrive` | Google Drive | 8 (3/3/1/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
+| `gdrive` | Google Drive | 8 (3/2/2/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gdocs` | Google Docs | 4 (1/3/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gsheets` | Google Sheets | 6 (2/3/0/1) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
 | `gslides` | Google Slides | 3 (1/2/0/0) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN` |
@@ -159,7 +286,7 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 
 | id | service | tools (read/write/outbound/destructive) | needs |
 |---|---|---|---|
-| `github` | GitHub | 20 (12/3/4/1) | `GITHUB_TOKEN` |
+| `github` | GitHub | 21 (13/0/7/1) | `GITHUB_TOKEN` |
 | `gitlab` | GitLab | 11 (7/0/3/1) | `GITLAB_TOKEN` |
 | `linear` | Linear | 8 (5/2/1/0) | `LINEAR_API_KEY` |
 | `jira` | Jira | 7 (3/3/1/0) | `JIRA_EMAIL`, `JIRA_API_TOKEN`, `JIRA_BASE_URL` |
@@ -177,7 +304,7 @@ Tool counts are broken down by risk: read / write / outbound / destructive.
 | `twilio` | Twilio | 3 (1/0/2/0) | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` |
 | `sendgrid` | SendGrid | 3 (2/0/1/0) | `SENDGRID_API_KEY` |
 | `zoom` | Zoom | 5 (3/1/0/1) | `ZOOM_ACCESS_TOKEN` |
-| `whatsapp` | WhatsApp Business | 2 (0/0/2/0) | `WHATSAPP_TOKEN` |
+| `whatsapp` | WhatsApp Business | 2 (0/0/2/0) | `WHATSAPP_TOKEN`; `WHATSAPP_PHONE_NUMBER_ID` is read when set |
 
 ### Productivity and files
 

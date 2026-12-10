@@ -11,7 +11,7 @@ Anything that sends, pays or deletes waits for your tap.
 
 [![CI](https://github.com/duckyquang/Agentda/actions/workflows/ci.yml/badge.svg)](https://github.com/duckyquang/Agentda/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-1c3d7c.svg)](LICENSE)
-![Node 20+](https://img.shields.io/badge/node-20%2B-1c3d7c.svg)
+![Node 22.9+](https://img.shields.io/badge/node-22.9%2B-1c3d7c.svg)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-6e6e73.svg)
 
 [Quickstart](#quickstart) · [What a bot can do](#what-a-bot-can-do) · [Providers](#providers) · [What has actually been run](#what-has-actually-been-run) · [Docs](docs/)
@@ -24,7 +24,7 @@ Anything that sends, pays or deletes waits for your tap.
 
 <br />
 
-Agentda runs a roster of bot personas as one local daemon. Each bot has a job, its own memory, and real tools through MCP: your mail, calendar, repos, spreadsheets, a browser. Bots work on a schedule or when you message them, hand work to each other in shared threads, and stop at an approval queue before anything consequential happens. You answer from the desktop app or from Telegram, Slack or Discord.
+Agentda runs a roster of bot personas as one local daemon. Each bot has a job, its own memory, and real tools through MCP: your mail, calendar, repos, spreadsheets, a browser. Bots work on a schedule or when you message them, hand work to each other in shared threads, and stop at an approval queue before anything consequential happens. You answer in the browser, the desktop app, or Telegram, Slack or Discord.
 
 Two rules shape everything else:
 
@@ -33,25 +33,44 @@ Two rules shape everything else:
 
 ## Quickstart
 
-You need Node 20+, pnpm, and one provider: the `claude` CLI logged in, `codex login`, Ollama, or an API key.
+The quickest way in is one assistant in a web chat. You need Node 22.9 or later, pnpm, and a model: an API key from OpenAI, Anthropic or Gemini, or [Ollama](https://ollama.com) with a model that can use tools. For Ollama the page suggests `ollama pull gemma4`, the local model that cleared the assistant's live request set; `llama3.1:8b` did not.
 
 ```bash
 git clone https://github.com/duckyquang/Agentda
 cd Agentda && pnpm install
-pnpm canary                       # one cheap turn: login works, bot turns are isolated
-
-mkdir -p ~/.agentda
-cp -r examples/bots ~/.agentda/bots
-cp -r examples/rooms ~/.agentda/rooms
-
-pnpm daemon                       # prints a URL for the desktop UI
+pnpm start --open                 # starts the daemon and opens the chat in your browser
 ```
 
-That's a working setup with no tokens. Open the URL in a browser, or run `pnpm --filter @agentda/desktop dev` for a window.
+The first start puts one bot, the assistant, in `~/.agentda/bots`. The daemon prints a link with a token in it, and `--open` opens it; without `--open`, open the link yourself. The page then takes two steps:
+
+1. **Choose a model.** Paste a key from OpenAI, Anthropic or Gemini (xAI is under More providers). Agentda checks the key with the provider before it saves it. Or pick a model Ollama runs on this computer. Models that can't use tools are listed, but can't be chosen.
+2. **Connect your services.** GitHub takes a fine-grained personal access token. Google takes an OAuth client you create in your own Google Cloud project, then a sign-in in a new tab. Both are optional.
+
+Then ask in plain words. The assistant looks things up on its own. Anything that sends, changes or deletes stops as a card in the conversation: Approve, Deny, Ask for a change, or type yes or no.
+
+Keys and tokens saved on the page go to `~/.agentda/secrets.json`, a file only your user account can read, and never into the repo. The walkthrough, screen by screen, is in [docs/quickstart.md](docs/quickstart.md).
+
+**What this path has proven, and what it hasn't.** It has run for real on a local model (gemma4 on Ollama) with GitHub reads, connected from the page with a `gh` OAuth token. OpenAI, Anthropic and Gemini keys, Google, GitHub's write tools and a fine-grained GitHub token have never met the real service. The dated runs are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
+
+### The rest of Agentda
+
+The rest is unchanged: example bots, rooms, routines, the `claude` and `codex` CLIs, chat bridges. For the canary you need the `claude` CLI logged in.
+
+```bash
+pnpm canary                       # one cheap turn: login works, bot turns are isolated
+
+mkdir -p ~/.agentda/bots ~/.agentda/rooms
+cp -r examples/bots/* ~/.agentda/bots/
+cp -r examples/rooms/* ~/.agentda/rooms/
+
+pnpm start                        # the same command as pnpm daemon
+```
+
+The full control panel is at `/advanced` on the address the daemon prints, and the chat's Connections panel links to it. `pnpm --filter @agentda/desktop dev` opens the printed link in a window. The daemon installs the assistant only into an empty bots folder; copied in first, the examples stop that, so copy `bots/assistant` in too if you want the chat page's bot.
 
 To reach your bots from chat, set `TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN` + `SLACK_APP_TOKEN`, or `DISCORD_BOT_TOKEN` in `.env.local`. The daemon prints a pairing code that you send once. Until you pair, the bot answers nobody, because bot usernames are public and "a human approved" has to mean you.
 
-`pnpm connect google` or `pnpm connect microsoft` runs the OAuth consent flow for the Workspace and 365 connectors. The full walkthrough is in [docs/quickstart.md](docs/quickstart.md).
+`pnpm connect google` or `pnpm connect microsoft` runs the OAuth consent flow from the terminal, for every Workspace and 365 connector.
 
 ## What a bot can do
 
@@ -59,7 +78,7 @@ To reach your bots from chat, set `TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN` + `SLA
 |---|---|---|
 | **Ask before acting** | Tool calls are intercepted before they run and parked until you decide. Approve, deny, or type "approve but cc Anna" and get a revised card back. Unanswered cards time out to deny. | [ADR 0001](docs/adr/0001-approval-gate-mechanism.md) |
 | **Browse in the background** | Each bot drives its own headless browser over CDP. Nothing appears on your screen and it never takes your mouse. Switch to a visible window when you want to watch, and take over the page when the bot gets stuck. | [ADR 0002](docs/adr/0002-browser-surfaces.md) |
-| **Use your tools** | 50 services and 282 tools, each classed as read, write, outbound or destructive. Reads are auto-approved. Sends and deletes keep asking even in Auto. | [connectors](docs/connectors.md) |
+| **Use your tools** | 50 services and 284 tools: 164 read, 58 write, 46 outbound, 16 destructive. Reads are auto-approved. Tools classed as reaching other people, and deletes, keep asking even in Auto. | [connectors](docs/connectors.md) |
 | **Write code** | `code = true` gives a bot read, edit, glob, grep, bash, git and todos on any provider. An edit is refused unless the file was read first and hasn't changed since, and every write is checkpointed so `undo` puts it back. | [coding](docs/coding.md) |
 | **Work in rooms** | A group chat for bots. Post once and the members discuss in one shared transcript, each in a role. Moderated, round-robin or parallel, with decisions pinned to a shared board. Room turns go through the same gate. | [rooms](docs/rooms.md) |
 | **Run on a schedule** | Cron routines per bot, with quiet hours, daily turn caps and token budgets. Webhooks and directory watches start a bot when something happens. | [triggers](docs/triggers.md) |
@@ -104,13 +123,13 @@ Five example bots ship in [examples/bots](examples/bots): a chief of staff, an i
 |---|---|---|---|
 | Claude Code (Pro/Max) | your own `claude` login | none beyond your plan | **working** |
 | Codex (ChatGPT Plus/Pro) | your own `codex login` | none beyond your plan | **working**, read-only ([why](docs/providers.md)) |
-| Ollama | none | your electricity | **working**, live-verified |
-| Anthropic API | API key | per token | built, not yet run against a real key |
-| OpenAI API | API key | per token | built, not yet run against a real key |
-| xAI API | API key | per token | built, not yet run against a real key |
-| Google Gemini API | API key | per token | built, not yet run against a real key |
+| Ollama | none | your electricity | **working**, live-verified 2026-12-10 on its native API |
+| Anthropic API | API key, from the page or `.env.local` | per token | built, not yet run against a real key |
+| OpenAI API | API key, from the page or `.env.local` | per token | built, not yet run against a real key |
+| xAI API | API key, from the page or `.env.local` | per token | built, not yet run against a real key |
+| Google Gemini API | API key, from the page or `.env.local` | per token | built, not yet run against a real key |
 
-Bots fail over between providers when one hits a limit. Adding a provider means writing one adapter.
+Bots fail over between providers when one hits a limit. Adding a provider means writing one adapter. [docs/providers.md](docs/providers.md) gives each API provider's default model, how a key is checked, and what you see when one is refused.
 
 <details>
 <summary><b>The fine print on subscription auth</b></summary>
@@ -129,7 +148,8 @@ Bot work draws down the same plan limits as your own usage. A busy bot is you be
 
 | Interface | Notes | Status |
 |---|---|---|
-| Desktop app | roster, rooms, chat with a live checklist, approvals inbox, audit log, routine history, persona editor, bot-screen preview with take-over, mic | **working**, live-verified |
+| Web chat (`/`) | one assistant, setup in the browser, approval cards inline, tool steps while a turn runs | **working** on a local model with GitHub reads, live-verified 2026-12-10. Hosted keys and Google never run |
+| Control panel (`/advanced`) | roster, rooms, chat with a live checklist, approvals inbox, audit log, routine history, persona editor, bot-screen preview with take-over, mic, and a link back to the chat. The desktop app opens the printed link in a window | **working**, live-verified |
 | Telegram | long polling, inline-keyboard approvals, owner pairing, voice notes | built, needs your token for a live run |
 | Slack | Socket Mode, so no public URL. [App manifest](examples/slack/app-manifest.yaml) checked in | built, needs a workspace for a live run |
 | Discord | gateway and buttons | built, needs a bot token for a live run |
@@ -145,12 +165,14 @@ Alpha. The rule in this repo is that nothing is called verified unless it ran ag
 - Against the `claude` CLI on 2026-08-13: gated actions block and only run on approval, denials stop the action, unanswered approvals time out to deny, Auto runs unattended while the always-ask list still blocks, memory survives a restart, a bot browses a real page with zero windows on screen, and two bots finish a task with a visible handoff and stop at the cap.
 - Against a local Ollama model and real Chromium on 2026-08-18: an approval card streams to the desktop app and runs only once approved, a typed amendment comes back as a revised card, screencast frames reach the window, take-over refuses the bot the page, and every shipped tool pack was launched and checked against what it exposes.
 - On 2026-12-08: a moderated room on a real model ([transcript](docs/evidence/room-live-transcript.md)), coding hands ([audit](docs/evidence/coding-live-audit.md)), triggers ([evidence](docs/evidence/triggers-live.md)), and the GitHub connector's read tools against the real API ([evidence](docs/evidence/github-live.md)).
+- From 2026-12-08 to 2026-12-10, the web chat on a local model ([evidence](docs/evidence/mvp-live-2026-12-10.md)): from the printed link to a first answer, approval cards answered from the page and typed answers, the assistant's request set (gemma4 passed 17 to 20 of its 20 requests in each of 23 runs), Ollama on its native API, and the GitHub connector's read tools on a real account. On 2026-12-10 also: a note's card showing what the note would replace, a page reloaded mid-turn drawing each step once, and a tool server that would not start named in the thread.
 
 **Built, never met the real service**
 
 - Telegram, Slack and Discord bridges. Each needs one token.
-- The hosted API providers. Any one key settles it.
-- Every connector other than GitHub. They are contract-tested against a mock of the vendor's documented API, and [docs/connectors.md](docs/connectors.md) says so per service.
+- The hosted API providers: OpenAI, Anthropic, Gemini and xAI. One key settles one of them.
+- GitHub's write tools, and every connector other than GitHub, Gmail, Calendar and Drive included. They are contract-tested against a mock of the vendor's documented API, and [docs/connectors.md](docs/connectors.md) says so per service.
+- Connecting Google from the page.
 - Voice transcription on real audio.
 
 **Deliberately not built**
@@ -176,10 +198,13 @@ Sources and acceptance tests are in [docs/SPEC-v2.md](docs/SPEC-v2.md).
 
 ## Going deeper
 
+- [docs/quickstart.md](docs/quickstart.md): from a clone to the first answer in the web chat, then the Telegram path.
 - [PRD.md](PRD.md): what this is and why.
+- [CONTEXT.md](CONTEXT.md): the MVP, and where each part of it stands.
 - [PLAN.md](PLAN.md): the phased build order and what each phase verified.
-- [docs/adr](docs/adr): nine decision records, including the ones that said no.
+- [docs/adr](docs/adr): ten decision records, including the ones that said no.
 - [docs/providers.md](docs/providers.md): what each provider can do, established by running it.
+- [docs/evidence](docs/evidence): the real runs, dated, with their commands.
 
 ## Contributing
 

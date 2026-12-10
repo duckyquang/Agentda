@@ -39,7 +39,8 @@ as the decision, not a join away from it. Decisions no human made — an auto-ap
 a timeout, an ungranted tool — have no name against them, because attributing those to
 somebody would be a lie.
 
-`/audit` shows it in chat, and the desktop app's audit view has a **who** column.
+`/audit` shows it in chat, and the control panel's audit view (`/advanced`) has a **who**
+column.
 
 ## What this does not do yet
 

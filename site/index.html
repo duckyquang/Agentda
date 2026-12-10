@@ -505,6 +505,8 @@ skills/
             <li><time datetime="2026-08-13">2026-08-13 · claude CLI</time><b>Background browsing.</b><span>A bot browsed a real page with zero windows on screen.</span></li>
             <li><time datetime="2026-08-18">2026-08-18 · Ollama and Chromium</time><b>The desktop app.</b><span>Cards stream in with their payload, amendments come back revised, take-over refuses the bot the page.</span></li>
             <li><time datetime="2026-12-08">2026-12-08 · Claude Haiku</time><b>Rooms, coding hands, triggers.</b><span>Plus the GitHub connector's read tools against the real API.</span></li>
+            <li><time datetime="2026-12-10">2026-12-10 · gemma4 on Ollama</time><b>The web chat.</b><span>From opening the chat to a first answer, with GitHub's read tools on a real account. Cards answered with the buttons and with a typed yes or no.</span></li>
+            <li><time datetime="2026-12-10">2026-12-10 · Chromium</time><b>The chat page in a real browser.</b><span>A script clicked through it at phone and desktop widths, in light and dark. Reloaded mid-turn, it drew each step once.</span></li>
           </ul>
         </div>
         <div class="tile reveal">
@@ -512,7 +514,8 @@ skills/
           <ul>
             <li><b>Telegram, Slack and Discord.</b><span>The bridges are written and unit-tested. None has met a real workspace.</span></li>
             <li><b>Hosted API providers.</b><span>Written to each vendor's documented request shape. No real key yet.</span></li>
-            <li><b>49 of the 50 connectors.</b><span>Contract-tested against mocks of the vendor APIs, not real accounts.</span></li>
+            <li><b>Google, from the page.</b><span>The sign-in, and Gmail, Calendar and Drive behind it. None has met Google yet.</span></li>
+            <li><b>GitHub's write tools, and the other 49 connectors.</b><span>Contract-tested against mocks of the vendor APIs, not real accounts.</span></li>
             <li><b>Your real desktop.</b><span>Not built, on purpose. OS-level work runs in a container instead.</span></li>
           </ul>
         </div>
@@ -522,23 +525,17 @@ skills/
 
   <section class="band dark start" id="start">
     <div class="wrap">
-      <h2 class="reveal">Running in about<br>ten minutes.</h2>
-      <p class="lede reveal">Most of that is downloads. No account to create and no token needed for the first run.</p>
+      <h2 class="reveal">From a clone<br>to a first answer.</h2>
+      <p class="lede reveal">Three lines open the chat in your browser, where you pick a model. With Ollama there's no account to make and no key to paste.</p>
       <div class="code reveal">
         <button class="pill quiet small copy" type="button" id="copy">Copy</button>
 <pre id="cmd">git clone https://github.com/duckyquang/Agentda
 cd Agentda &amp;&amp; pnpm install
-pnpm canary        <span class="c"># one cheap turn to check your login</span>
-
-mkdir -p ~/.agentda
-cp -r examples/bots ~/.agentda/bots
-cp -r examples/rooms ~/.agentda/rooms
-
-pnpm daemon        <span class="c"># prints a URL for the desktop app</span></pre>
+pnpm start --open   <span class="c"># starts the daemon and opens the chat</span></pre>
       </div>
       <div class="needs">
         <div class="reveal"><b>Node 22.9+ and pnpm</b><span>Nothing else to install first.</span></div>
-        <div class="reveal"><b>One provider</b><span>The <span class="mono">claude</span> CLI logged in, <span class="mono">codex login</span>, Ollama, or an API key.</span></div>
+        <div class="reveal"><b>A model</b><span>An OpenAI, Anthropic or Gemini key, or Ollama with a model that can use tools. The page suggests <span class="mono">gemma4</span>. So far only Ollama has run for real.</span></div>
         <div class="reveal"><b>A machine that stays awake</b><span>Bots run only while it's on. There's a cloud image for a box that doesn't sleep.</span></div>
       </div>
       <div class="cta" style="margin-top:48px"><a class="more" href="https://github.com/duckyquang/Agentda/blob/main/docs/quickstart.md">Read the full quickstart</a></div>

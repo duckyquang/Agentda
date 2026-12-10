@@ -77,6 +77,26 @@ explicit opt-in above.
 The chat page sets these lines for the assistant. Saving a key, or picking a model, writes
 `providers = ["<that provider>"]` and its `model` into the assistant's `bot.toml`.
 
+A chain can also be written as `[[providers]]` tables, which can say whether an entry is
+metered. Without `metered`, the four `-api` providers count as metered and the rest don't:
+
+```toml
+[[providers]]
+provider = "claude"
+
+[[providers]]
+provider = "ollama"
+metered = true
+```
+
+The control panel and the chat page leave a chain written this way as it is. A save that
+keeps the chain saves everything else in it. One that changes the chain is refused before
+anything is written, and the error names the `bot.toml` to edit by hand, or to turn into
+one `providers = [...]` line. On the chat page, saving a key that would change such a
+chain still saves the key; only the switch to it is refused. Inline tables, as in
+`providers = [{ provider = "ollama", metered = true }]`, load the same way, but any save
+from the control panel writes them back as plain names, and the `metered` marks are lost.
+
 ## API-key providers
 
 `openai-api`, `anthropic-api`, `gemini-api`, `xai-api` and `ollama` run through Agentda's

@@ -16,6 +16,9 @@ import {
   writeMemory,
 } from '../src/index'
 
+// SYNTHETIC: every bot here is made up in a temp folder, its bot.toml written
+// by hand, apart from the shipped examples copied in from examples/bots.
+
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 const tmp = (prefix: string) => {
@@ -201,6 +204,41 @@ describe('creating and editing a bot from the app', () => {
     expect(readFileSync(join(bots, 'chief', 'bot.toml'), 'utf8')).toBe(before)
     expect(readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8')).not.toBe('changed')
     expect(loadPersona(join(bots, 'chief')).id).toBe('chief')
+  })
+
+  // A chain as a person may write it by hand. No shipped bot writes these.
+  const tables = (header = '[[providers]]') =>
+    `id = "chief"\nmode = "ask"\n\n${header}\nprovider = "claude"\n\n${header}\nprovider = "ollama"\nmetered = true\n`
+
+  it('refuses to change a chain written as [[providers]] tables, and writes nothing, since a providers line above them would not load', () => {
+    // Every spelling TOML reads as the same tables.
+    for (const header of ['[[providers]]', '[[ providers ]]', '[["providers"]]', "[['providers']]"]) {
+      const bots = botsDir()
+      const p = createPersona(bots, { id: 'chief' })
+      const cfg = join(bots, 'chief', 'bot.toml')
+      writeFileSync(cfg, tables(header))
+      const prompt = readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8')
+
+      expect(() => updatePersona(loadPersona(p.dir), { providers: ['ollama'], prompt: 'changed' }), header).toThrow(
+        `${cfg} lists the providers as [[providers]] tables, which cannot be changed from here`,
+      )
+      expect(readFileSync(cfg, 'utf8'), header).toBe(tables(header))
+      expect(readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8'), header).toBe(prompt)
+      expect(loadPersona(p.dir).providers.map((x) => x.provider), header).toEqual(['claude', 'ollama'])
+    }
+  })
+
+  it('saves the rest when a chain written as tables comes back unchanged, as the panel sends it with every save', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief' })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    writeFileSync(cfg, tables())
+
+    const after = updatePersona(loadPersona(p.dir), { name: 'Chief', providers: ['claude', 'ollama'] })
+    expect(after.name).toBe('Chief')
+    expect(after.providers).toEqual([{ provider: 'claude', metered: false }, { provider: 'ollama', metered: true }])
+    // The name goes above the first table, and the tables stay as written.
+    expect(readFileSync(cfg, 'utf8')).toBe(tables().replace('[[providers]]', 'name = "Chief"\n[[providers]]'))
   })
 
   it('appends a recorded routine without disturbing a byte of what came before', () => {

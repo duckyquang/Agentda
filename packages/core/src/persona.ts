@@ -312,11 +312,24 @@ export function updatePersona(p: Persona, patch: PersonaPatch): Persona {
     if (!configKey || key === 'prompt' || value === undefined) continue
     values[configKey] = value
   }
+  // A bot.toml may list its chain as [[providers]] tables, the key quoted or
+  // not. A providers line written above them sets the key twice, and the file
+  // then fails to load, taking every bot with it on the next start. The panel
+  // sends the chain with every save, so the chain as it stands is left alone
+  // and the rest saved; only a different one is refused, before anything is
+  // written.
+  const cfg = join(p.dir, 'bot.toml')
+  if (values.providers !== undefined && /^\s*\[\[\s*(["']?)providers\1\s*\]\]/m.test(readFileSync(cfg, 'utf8'))) {
+    if (JSON.stringify(values.providers) !== JSON.stringify(p.providers.map((x) => x.provider))) {
+      throw new Error(`${cfg} lists the providers as [[providers]] tables, which cannot be changed from here: edit that file, or replace the tables with one providers = [...] line`)
+    }
+    delete values.providers
+  }
   // Validated before anything is written: a half-applied edit would leave the
   // prompt changed and the config not, or worse.
   for (const v of Object.values(values)) if (v !== null) tomlValue(v)
   if (patch.prompt !== undefined) writeFileSync(join(p.dir, 'prompt.md'), patch.prompt)
-  if (Object.keys(values).length) setConfigValues(join(p.dir, 'bot.toml'), values)
+  if (Object.keys(values).length) setConfigValues(cfg, values)
   return loadPersona(p.dir)
 }
 

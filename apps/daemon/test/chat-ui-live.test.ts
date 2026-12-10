@@ -340,7 +340,7 @@ beforeAll(async () => {
     chat: {
       read: (bot) => ({ messages: chatLog.list(bot, `desktop:${bot}`), busy, ...(running && { running: structuredClone(running) }) }),
       clear: (bot) => {
-        if (busy) throw new Error(`${bot} is in the middle of a reply: start a new conversation when it has finished`)
+        if (busy) throw new Error('a reply is still in progress: start a new conversation when it has finished')
         const cleared = chatLog.clear(bot, `desktop:${bot}`)
         api.emit('chat-cleared', { bot, cleared })
         return cleared
@@ -893,7 +893,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await page.getByRole('button', { name: 'New chat' }).click()
     const sheet = page.getByRole('dialog', { name: 'Start a new chat?' })
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
-    await sheet.getByText('Assistant is in the middle of a reply').waitFor()
+    await sheet.getByText('A reply is still in progress: start a new conversation when it has finished', { exact: true }).waitFor()
     busy = false
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
     await sheet.waitFor({ state: 'hidden' })
@@ -1432,6 +1432,22 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await expect(odd.decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
   })
 
+  // ARIA 1.2 names no plain div, so a label on one reached nobody.
+  it('reads out the label of each box on a card that scrolls, and of anything else the page labels', async () => {
+    const memory = join(dir, BOT, 'memory')
+    mkdirSync(memory, { recursive: true })
+    writeFileSync(join(memory, 'people.md'), 'Manager: Lena Park\n')
+    const { decided } = await ask('mcp__agentda__memory_write', { file: 'people.md', content: 'Manager: Lena Park\nGym: Tuesdays' })
+    const card = page.locator('article.card', { hasText: 'Gym: Tuesdays' })
+    await card.waitFor()
+    const labels = await page.locator('[aria-label]:visible').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))
+    expect(labels).toEqual(expect.arrayContaining(['Content, full text', 'What people.md holds now']))
+    const read = await page.locator('body').ariaSnapshot()
+    expect(labels.filter((label) => !read.includes(`"${label}"`))).toEqual([])
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
   // A model names its notes, and a name like this one has nowhere to wrap.
   it('wraps a long note name in what a card replaces on a phone, where it pushed the whole thread sideways', async () => {
     const memory = join(dir, BOT, 'memory')
@@ -1448,6 +1464,31 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     expect(await small.locator('#thread').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
     await card.getByRole('button', { name: 'Deny' }).click()
     await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    await phone.close()
+  })
+
+  // A server names its own tools, and a name like this one has nowhere to wrap.
+  it('wraps a long tool name on a phone, in its step, on its card and in the hint, where the step and the hint ran past the edge', async () => {
+    const tool = 'mcp__crm__getallopportunitiesforaccountincludingclosedandarchivedones'
+    const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true })
+    const small = watch(await phone.newPage())
+    await small.goto(api.url())
+    await small.locator('#chat').waitFor()
+    const sideways = () =>
+      small.evaluate(() => Math.max(...[document.documentElement, document.getElementById('thread')!].map((el) => el.scrollWidth - el.clientWidth)))
+    const t = startTurn()
+    t.act('tool', { name: tool, input: {} })
+    await small.locator('.turn').last().locator('.step', { hasText: 'Getallopportunities' }).waitFor()
+    expect(await sideways()).toBe(0)
+    const { decided } = await ask(tool, { account: 'Acme' })
+    const card = small.locator('article.card', { hasText: 'Acme' })
+    await card.waitFor()
+    await small.locator('#hint', { hasText: 'Getallopportunities' }).waitFor()
+    expect(await sideways()).toBe(0)
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    t.act('tool-done', { name: tool, ok: false })
+    t.end()
     await phone.close()
   })
 
@@ -1538,7 +1579,7 @@ describe('the chat page file', () => {
   })
 
   it('writes direction marks as escapes, in the pages and here, since one written as itself shows the code after it out of order', () => {
-    for (const file of ['../../desktop/ui/chat.html', '../../desktop/ui/index.html', 'chat-ui-live.test.ts']) {
+    for (const file of ['../../desktop/ui/chat.html', '../../desktop/ui/index.html', 'chat-ui-live.test.ts', 'ui-live.test.ts']) {
       const text = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8')
       expect(text.match(/[\u202A-\u202E\u2066-\u2069]/g), file).toBeNull()
     }

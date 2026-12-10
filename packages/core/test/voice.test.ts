@@ -35,20 +35,39 @@ async function viaCloud(transcript: string) {
 
 describe('what a recording is heard to say', () => {
   it('hears nothing in a recording with no words in it, since a tag, a full stop or an aside on its own is not something the person said', async () => {
-    for (const t of ['', '\n', '.', '…', '[BLANK_AUDIO]', ' [BLANK_AUDIO]\n', '(silence)', '[MUSIC] (applause)']) {
+    for (const t of ['', '\n', '.', '…', '♪ ♪', '[BLANK_AUDIO]', ' [BLANK_AUDIO]\n', '(silence)', '[inaudible]', '[MUSIC] (applause)', '[Speaking in foreign language]']) {
       expect(await viaWhisper(t), JSON.stringify(t)).toBe('')
       expect(await viaCloud(t), JSON.stringify(t)).toBe('')
     }
   })
 
-  it('drops what whisper marks as not speech, so a yes after a pause still reads as a yes', async () => {
-    expect(await viaWhisper(' [BLANK_AUDIO] yes\n')).toBe('yes')
-    expect(await viaWhisper(' [BLANK_AUDIO]\n yes\n')).toBe('yes')
-    expect(await viaCloud('[BLANK_AUDIO] yes')).toBe('yes')
+  it('drops a mark for silence, music or noise, so a yes after a pause still reads as a yes', async () => {
+    const heard = {
+      '[BLANK_AUDIO] yes': 'yes',
+      '[BLANK_AUDIO]\n yes': 'yes',
+      '(blank audio) yes': 'yes',
+      '[Music] yes': 'yes',
+      '(silence) yes': 'yes',
+      '[NOISE] yes': 'yes',
+      'Yes [ Silence ]': 'Yes',
+      'Yes. [BLANK_AUDIO]': 'Yes.',
+    }
+    for (const [t, text] of Object.entries(heard)) {
+      expect(await viaWhisper(` ${t}\n`), JSON.stringify(t)).toBe(text)
+      expect(await viaCloud(t), JSON.stringify(t)).toBe(text)
+    }
   })
 
-  it('keeps what was said as it was said, with an aside said next to it', async () => {
-    expect(await viaWhisper(' Yes (laughs)\n')).toBe('Yes (laughs)')
+  // [inaudible] stands for words the transcriber couldn't make out, and they
+  // may be the rest of "yes, but…".
+  it('keeps every other tag and aside as it was written, since one for words nobody made out must not make the yes next to it count', async () => {
+    for (const t of ['Yes [inaudible]', '[inaudible] yes', 'Yes [laughs]', 'Okay [sighs]', 'Yes (laughs)', '(upbeat music) yes']) {
+      expect(await viaWhisper(` ${t}\n`), t).toBe(t)
+      expect(await viaCloud(t), t).toBe(t)
+    }
+  })
+
+  it('keeps what was said as it was said', async () => {
     expect(await viaWhisper(' Remind me to call the dentist at 4.\n')).toBe('Remind me to call the dentist at 4.')
     expect(await viaCloud('Remind me to call the dentist at 4.')).toBe('Remind me to call the dentist at 4.')
   })

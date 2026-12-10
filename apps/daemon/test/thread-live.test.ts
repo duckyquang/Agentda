@@ -533,6 +533,47 @@ describe.runIf(live)('a message that answered a card', () => {
     expect([yes.role, yes.text, yes.meta]).toEqual(['user', 'yes', { answers: card.id }])
     expect(note.meta.approval).toBe(card.id)
   }, 60_000)
+
+  // [inaudible] stands for words the transcriber couldn't make out, and they
+  // may be the rest of "yes, but…".
+  it('leaves the card open when the spoken yes for it is followed by a tag for words nobody made out, and sends the words to the model', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    const before = (await d().api('GET', CHAT)).body.messages.length
+    expect(await speak(' Yes [inaudible]\n', `bot=assistant&card=${card.id}`)).toEqual({ status: 200, body: { text: 'Yes [inaudible]' } })
+    expect((await d().api('GET', CHAT)).body.pending.map((c: any) => c.id)).toEqual([card.id])
+    // Open until the tap, so the words never settled it.
+    expect((await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })).body).toEqual({ settled: true })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'deny',
+      source: 'human-tap',
+      by: 'desktop',
+    })
+    await quiet()
+    const added = ((await d().api('GET', CHAT)).body.messages as any[]).slice(before)
+    expect(added.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'Yes [inaudible]'],
+      ['note', 'Denied — mcp__agentda__memory_write.'],
+      ['bot', 'Not saved.'],
+      ['bot', 'Hello.'],
+    ])
+    expect(added[0].meta).toBeUndefined()
+  }, 60_000)
+
+  it('answers the card a spoken yes names when the transcriber marked music before it', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect(await speak(' [Music] yes\n', `bot=assistant&card=${card.id}`)).toEqual({ status: 200, body: { text: 'yes' } })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'allow',
+      source: 'human-text',
+      by: 'desktop',
+    })
+    await quiet()
+    const [yes, note] = ((await d().api('GET', CHAT)).body.messages as any[]).slice(-3)
+    expect([yes.role, yes.text, yes.meta]).toEqual(['user', 'yes', { answers: card.id }])
+    expect(note.meta.approval).toBe(card.id)
+  }, 60_000)
 })
 
 describe.runIf(live)('the daemon stopping', () => {
@@ -554,6 +595,8 @@ describe.runIf(live)('the daemon stopping', () => {
       'human-text',
       'human-tap',
       'timeout',
+      'human-text',
+      'human-tap',
       'human-text',
       'human-tap',
       'human-text',

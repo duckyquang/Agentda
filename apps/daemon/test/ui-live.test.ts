@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -76,6 +77,8 @@ const sent: { bot: string; text: string; card?: string; literal?: boolean }[] = 
 // What the stub transcriber hears in a recording, once a test lets it finish.
 let heard = ''
 let hearing = Promise.resolve()
+// What the queue sends once a card is settled, held until a test lets it go.
+let resolving = Promise.resolve()
 const patched: { bot: string; patch: PersonaPatch }[] = []
 const roomPosts: { id: string; text: string }[] = []
 const roomStops: string[] = []
@@ -87,8 +90,18 @@ const roomMsgs = [
 beforeAll(async () => {
   if (!live) return
   const db = openDb(join(dir, 'ui.db'))
-  // As the daemon has it: however a card is settled, the pages hear of it.
-  queue = new ApprovalQueue(db, { timeoutMs: 60_000, onResolved: (req, r) => api.emit('resolved', { id: req.id, decision: r.decision, source: r.source }) })
+  // As the daemon has it (apps/daemon/src/index.ts, the queue's onResolved and
+  // noteApproval): however a card is settled, one asked in a bot's own desktop
+  // thread gets its note there first, and then the pages hear it was resolved.
+  queue = new ApprovalQueue(db, {
+    timeoutMs: 60_000,
+    onResolved: async (req, r) => {
+      await resolving
+      const owner = req.chat?.match(/^desktop:(.+)$/)?.[1]
+      if (owner) api.emit('message-out', { bot: owner, text: `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}.` })
+      api.emit('resolved', { id: req.id, decision: r.decision, source: r.source })
+    },
+  })
   db.prepare(
     `INSERT INTO audit_log (bot, chat, tool, input_json, decision, source, mode, reason)
      VALUES ('chief', 'c1', 'mcp__email__email_send', '{}', 'deny', 'timeout', 'ask', 'no answer before the timeout')`,
@@ -226,6 +239,65 @@ async function speak(words: string, meanwhile = async () => {}) {
   return Object.fromEntries(new URL(req.url()).searchParams)
 }
 
+// The checklists in the open thread, top to bottom, each as its rows: the
+// mark, then the tool or the warning.
+const checklists = () =>
+  page.locator('#view .checklist').evaluateAll((els) => els.map((c) => [...c.children].map((row) => [...row.children].map((s) => s.textContent).join(' '))))
+
+// The page draws events in the order they are sent, so once this shows in
+// scout's row of the roster, everything sent before it has been drawn.
+async function drawn() {
+  const mark = `drawn ${randomUUID()}`
+  api.emit('message-out', { bot: 'scout', text: mark })
+  await page.locator('.bot[data-id="scout"] .last', { hasText: mark }).waitFor()
+}
+
+const approve = (id: string) => page.click(`[data-approve="${id}"]`)
+const deny = (id: string) => page.click(`[data-deny="${id}"]`)
+
+// Asks chief for something here, then sends the turn that answers it, its
+// events in the daemon's order (apps/daemon/src/index.ts, runTurn): 'start';
+// per tool, 'tool' as the model calls it, which is before the gate asks
+// (packages/provider-api/src/loop.ts); for a tool with an answer, the card as
+// the queue's ask sends it, then, once answered, its note and 'resolved' as
+// onResolved sends them (stubbed above); 'tool-done' as the call returns; the
+// reply's 'text', a warning if the reply was cut off, the reply; and 'end'
+// last, from runTurn's finally, unless the page is to miss it.
+async function turn(
+  words: string,
+  tools: { name: string; answer?: (card: string) => Promise<unknown> }[],
+  { warning = '', ends = true } = {},
+) {
+  // A read answered before a card is raised and drawn after it would take
+  // the card away again.
+  holdState()
+  await page.fill('#text', words)
+  await page.click('#composer button.primary')
+  await expect.poll(() => sent.at(-1)?.text, { timeout: 10_000 }).toBe(words)
+  const id = randomUUID()
+  let seq = 0
+  const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: id, seq: ++seq, ...data })
+  activity({ kind: 'start' })
+  for (const [step, { name, answer }] of tools.entries()) {
+    const input = { file: 'notes.md', content: words }
+    activity({ kind: 'tool', name, input, step })
+    let ok = true
+    if (answer) {
+      const { req, settled } = await raise('desktop:chief', input, name)
+      api.emit('approval', api.card(req))
+      await page.waitForSelector(`[data-approve="${req.id}"]`)
+      await answer(req.id)
+      ok = (await settled).decision === 'allow'
+    }
+    activity({ kind: 'tool-done', name, ok, step })
+  }
+  activity({ kind: 'text', text: 'Done.' })
+  if (warning) activity({ kind: 'warning', text: warning })
+  api.emit('message-out', { bot: 'chief', text: 'Done.' })
+  if (ends) activity({ kind: 'end' })
+  await drawn()
+}
+
 afterAll(async () => {
   await browser?.close()
   await api?.close()
@@ -256,6 +328,169 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     api.emit('activity', { bot: 'chief', kind: 'tool', name: 'mcp__browser__browser_navigate' })
     await expect.poll(() => page.locator('.checklist', { hasText: 'browser_navigate' }).count(), { timeout: 10_000 }).toBe(1)
     api.emit('activity', { bot: 'chief', kind: 'end' })
+  })
+
+  // The card's note is sent before 'resolved', so by then the checklist was no
+  // longer the thread's last item, which is where the mark looked, and the
+  // turn's next activity opened an empty one.
+  it('marks a tool ✓ in its turn’s checklist when its card is approved with the button, though the card’s note lands below the checklist first', async () => {
+    const before = (await checklists()).length
+    await turn('Remember that my dentist is Dr. Okafor.', [{ name: 'mcp__agentda__memory_write', answer: approve }])
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
+  })
+
+  it('marks a tool ✗ in its turn’s checklist when its card is denied with the button, though the card’s note lands below the checklist first', async () => {
+    const before = (await checklists()).length
+    await turn('Remember that my gym days are Tuesdays.', [{ name: 'mcp__agentda__memory_write', answer: deny }])
+    expect((await checklists()).slice(before)).toEqual([['✗ mcp__agentda__memory_write']])
+  })
+
+  it('marks a tool ✓ in its turn’s checklist when a yes typed here answers its card, though the yes lands below the checklist before the card’s note does', async () => {
+    const before = (await checklists()).length
+    await turn('Remember that my manager is Lena Park.', [
+      {
+        name: 'mcp__agentda__memory_write',
+        answer: async (card) => {
+          await page.fill('#text', 'yes')
+          await page.click('#composer button.primary')
+          await expect.poll(() => sent.at(-1), { timeout: 10_000 }).toEqual({ bot: 'chief', text: 'yes', card })
+        },
+      },
+    ])
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
+  })
+
+  it('keeps a turn’s tools and its warning in its one checklist when a card answered between them puts its note below it', async () => {
+    const before = (await checklists()).length
+    await turn(
+      'Note that Lena Park moved to Lisbon, and tell me what else you know about her.',
+      [{ name: 'mcp__agentda__memory_write', answer: approve }, { name: 'mcp__agentda__memory_read' }],
+      { warning: "the reply was cut off because it hit the model's length limit" },
+    )
+    expect((await checklists()).slice(before)).toEqual([
+      ['✓ mcp__agentda__memory_write', '· mcp__agentda__memory_read', "✗ the reply was cut off because it hit the model's length limit"],
+    ])
+  })
+
+  // Answered on the chat page, a card reaches the panel only as its note and
+  // 'resolved'.
+  it('gives the next turn a checklist of its own and leaves the last turn’s as it was, with the next card answered on the chat page', async () => {
+    const before = (await checklists()).length
+    await turn('Remember that my dentist is Dr. Okafor.', [{ name: 'mcp__agentda__memory_write', answer: approve }])
+    await turn('And that the appointment is on Friday.', [
+      {
+        name: 'mcp__agentda__memory_write',
+        // What the chat page's Deny does, through /api/approve.
+        answer: async (card) => queue.settle(card, { decision: 'deny', source: 'human-tap', by: 'desktop' }),
+      },
+    ])
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write'], ['✗ mcp__agentda__memory_write']])
+  })
+
+  it('leaves no checklist for a turn that ran no tool, though the daemon says the reply, below the checklist, before the turn ends', async () => {
+    const before = (await checklists()).length
+    await turn('What day is it?', [])
+    expect((await checklists()).slice(before)).toEqual([])
+  })
+
+  // As when the event stream drops as a turn ends, or the daemon restarts
+  // mid-turn, and the page reconnects without having heard the end.
+  it('gives a turn a checklist of its own when the end of the last one never came, and drops the last one’s if it was empty', async () => {
+    const before = (await checklists()).length
+    await turn('What do you know about Lena Park?', [{ name: 'mcp__agentda__memory_read' }], { ends: false })
+    await turn('Are you there?', [], { ends: false })
+    await turn('Remember that she moved to Lisbon.', [{ name: 'mcp__agentda__memory_write', answer: approve }])
+    expect((await checklists()).slice(before)).toEqual([['· mcp__agentda__memory_read'], ['✓ mcp__agentda__memory_write']])
+  })
+
+  // The daemon answers /api/approve before the queue sends the card's note and
+  // 'resolved'. Read first, that answer takes the card out of the panel's
+  // pending ones, and 'resolved' then found no card to mark a tool for.
+  it('marks a tool ✓ in its turn’s checklist when the answer to Approve is read before the card’s resolved event, the order the daemon sends them in', async () => {
+    let send!: () => void
+    resolving = new Promise((r) => (send = r))
+    onTestFinished(() => send())
+    const before = (await checklists()).length
+    await turn('Remember that my dentist is Dr. Okafor.', [
+      {
+        name: 'mcp__agentda__memory_write',
+        answer: async (card) => {
+          await approve(card)
+          // Gone once the panel has read the answer, with 'resolved' held.
+          await page.waitForSelector(`[data-approve="${card}"]`, { state: 'detached' })
+          send()
+        },
+      },
+    ])
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
+  })
+
+  // A CLI that runs tools in parallel says it calls both, then asks about both
+  // at once. Each card took the newest row of its tool, so both took the
+  // second, and the first kept its dot.
+  it('marks both calls of one tool that a CLI asked about at once, one approved and one denied', async () => {
+    holdState()
+    const before = (await checklists()).length
+    const name = 'mcp__agentda__memory_write'
+    const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: 'parallel', ...data })
+    activity({ kind: 'start' })
+    for (const step of [0, 1]) activity({ kind: 'tool', name, step })
+    const cards = [await raise('desktop:chief', { file: 'people.md' }, name), await raise('desktop:chief', { file: 'places.md' }, name)]
+    for (const { req } of cards) api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${cards[1].req.id}"]`)
+    await approve(cards[0].req.id)
+    await deny(cards[1].req.id)
+    for (const step of [0, 1]) activity({ kind: 'tool-done', name, ok: (await cards[step].settled).decision === 'allow', step })
+    activity({ kind: 'text', text: 'Done.' })
+    api.emit('message-out', { bot: 'chief', text: 'Done.' })
+    activity({ kind: 'end' })
+    await drawn()
+    // Both rows read the same, so which call each card took doesn't show.
+    expect((await checklists()).slice(before).map((rows) => rows.sort())).toEqual([[`✓ ${name}`, `✗ ${name}`]])
+  })
+
+  // A CLI that goes away leaves its card open, and its turn ends with the card
+  // still waiting. Answered during the next turn, the card was marked in that
+  // turn's checklist, and its own row stayed on ◷.
+  it('marks a tool in the checklist of the turn that asked, when its card is answered after that turn ended and the next began', async () => {
+    holdState()
+    const before = (await checklists()).length
+    const activity = (turn: string, data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn, ...data })
+    activity('gone', { kind: 'start' })
+    activity('gone', { kind: 'tool', name: 'mcp__agentda__memory_write', step: 0 })
+    const { req, settled } = await raise('desktop:chief', { file: 'people.md' }, 'mcp__agentda__memory_write')
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    activity('gone', { kind: 'end' })
+    activity('next', { kind: 'start' })
+    activity('next', { kind: 'tool', name: 'mcp__agentda__memory_read', step: 0 })
+    await approve(req.id)
+    await settled
+    activity('next', { kind: 'tool-done', name: 'mcp__agentda__memory_read', ok: true, step: 0 })
+    activity('next', { kind: 'text', text: 'Done.' })
+    api.emit('message-out', { bot: 'chief', text: 'Done.' })
+    activity('next', { kind: 'end' })
+    await drawn()
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write'], ['· mcp__agentda__memory_read']])
+  })
+
+  // The panel reads the state again to catch what the stream missed, and when
+  // the bots change, so it can hold a card it never heard raised.
+  it('marks a tool ✓ when its card is approved with the button, though the panel read the card from the state and never heard it raised', async () => {
+    const before = (await checklists()).length
+    const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: 'missed', ...data })
+    activity({ kind: 'start' })
+    activity({ kind: 'tool', name: 'mcp__agentda__memory_write', step: 0 })
+    const { req, settled } = await raise('desktop:chief', { file: 'people.md' }, 'mcp__agentda__memory_write')
+    api.emit('bots', { changed: null })
+    await approve(req.id)
+    await settled
+    activity({ kind: 'tool-done', name: 'mcp__agentda__memory_write', ok: true, step: 0 })
+    activity({ kind: 'text', text: 'Done.' })
+    api.emit('message-out', { bot: 'chief', text: 'Done.' })
+    activity({ kind: 'end' })
+    await drawn()
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
   })
 
   it('renders an approval card with the full payload and settles the queue on Approve', async () => {

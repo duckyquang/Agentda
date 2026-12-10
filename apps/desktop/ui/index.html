@@ -188,6 +188,8 @@ let view = 'chat'
 let detail = null          // the bot being edited, loaded on demand
 let editingNew = false
 const threads = new Map()  // botId -> [{who, text} | {checklist:[...]}]
+const lists = new Map()    // botId -> the checklist of its turn under way
+const rows = new Map()     // card id -> the checklist row it was raised for
 const frames = new Map()   // botId -> last screencast frame
 const handedOver = new Set()
 
@@ -291,33 +293,39 @@ function push(botId, who, text) {
 
 // ---- live checklist -------------------------------------------------------
 
+// Kept rather than looked for at the end of the thread: while the turn runs,
+// a card's note, the answer to it and the reply land below its checklist.
 function checklistFor(botId, create) {
-  const t = thread(botId)
-  const last = t.at(-1)
-  if (last && last.checklist && !last.closed) return last
-  if (!create) return undefined
-  const fresh = { checklist: [], closed: false }
-  t.push(fresh)
+  if (lists.has(botId) || !create) return lists.get(botId)
+  const fresh = { checklist: [] }
+  thread(botId).push(fresh)
+  lists.set(botId, fresh)
   return fresh
 }
 
 function onActivity(d) {
-  if (d.kind === 'start') return void checklistFor(d.bot, true)
+  // A turn's checklist is done when it ends, or when the next turn starts if
+  // its end never came. An empty one is noise: the reply says everything.
+  if (d.kind === 'start' || d.kind === 'end') {
+    const done = lists.get(d.bot)
+    lists.delete(d.bot)
+    if (done && !done.checklist.length) thread(d.bot).splice(thread(d.bot).indexOf(done), 1)
+    if (d.kind === 'end') return
+  }
   const list = checklistFor(d.bot, true)
   if (d.kind === 'tool') list.checklist.push({ name: d.name, status: 'run' })
   if (d.kind === 'warning') list.checklist.push({ name: d.text, status: 'deny' })
-  if (d.kind === 'end') {
-    list.closed = true
-    // An empty checklist is noise: the reply says everything.
-    if (!list.checklist.length) thread(d.bot).splice(thread(d.bot).indexOf(list), 1)
-  }
 }
 
+// The newest call of that tool no card has taken yet: a CLI that runs tools in
+// parallel asks about them all at once.
 function markTool(botId, tool, status) {
   const list = checklistFor(botId, false)
-  const row = list && [...list.checklist].reverse().find((s) => s.name === tool)
-  if (row) row.status = status
-  else if (list) list.checklist.push({ name: tool, status })
+  if (!list) return
+  let row = [...list.checklist].reverse().find((s) => s.name === tool && s.status === 'run')
+  if (!row) list.checklist.push((row = { name: tool }))
+  row.status = status
+  return row
 }
 
 // ---- approvals inbox, audit, routines -------------------------------------
@@ -881,13 +889,21 @@ const es = new EventSource(`/api/events?token=${TOKEN}`)
 es.addEventListener('approval', (e) => {
   const d = JSON.parse(e.data)
   state.pending.push(d)
-  markTool(d.bot, d.tool, 'wait')
+  const row = markTool(d.bot, d.tool, 'wait')
+  if (row) rows.set(d.id, row)
   render()
 })
+// A card's answer marks the row it was raised for, wherever that is by now.
+// Its turn may be over, and the answer to a button here or a read of the state
+// can take the card out of pending before this arrives.
 es.addEventListener('resolved', (e) => {
   const d = JSON.parse(e.data)
+  const status = d.decision === 'allow' ? 'ok' : 'deny'
+  const row = rows.get(d.id)
   const req = state.pending.find((p) => p.id === d.id)
-  if (req) markTool(req.bot, req.tool, d.decision === 'allow' ? 'ok' : 'deny')
+  if (row) row.status = status
+  else if (req) markTool(req.bot, req.tool, status)
+  rows.delete(d.id)
   state.pending = state.pending.filter((p) => p.id !== d.id)
   render()
 })

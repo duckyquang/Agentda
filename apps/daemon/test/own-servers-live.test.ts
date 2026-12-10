@@ -114,7 +114,9 @@ describe.runIf(live)('the servers Agentda runs for a bot, on the API loop', () =
     writeFileSync(join(work, 'notes.md'), 'draft\n')
 
     const agent = join(root, 'made-up-agent.sock')
-    const entry = ownServers(bot({ code: true, scope: [work] }), { ...process.env, SSH_AUTH_SOCK: agent }, repoRoot, () => '').code
+    // A GIT_SSH_COMMAND in the shell running the tests would outrank the fake
+    // ssh; an empty one is left out of the entry.
+    const entry = ownServers(bot({ code: true, scope: [work] }), { ...process.env, SSH_AUTH_SOCK: agent, GIT_SSH_COMMAND: '' }, repoRoot, () => '').code
     const { results } = await turn('code', entry, [{ tool: 'git_status' }, { tool: 'git_push' }])
     expect(results[0].isError).toBe(false)
     expect(results[0].content).toMatch(/^## /)

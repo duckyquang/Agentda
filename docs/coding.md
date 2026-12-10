@@ -42,7 +42,9 @@ scope = ["~/code/my-project"]   # the first scope entry is the workspace root
   symlink-safe check the file tools use, so `../` and symlinks pointing out are refused.
 - **No secret leakage into the shell.** `bash` runs with a minimal environment (PATH,
   HOME, a few locale variables), not the daemon's, so API keys in `.env.local` are not
-  visible to commands the model writes.
+  visible to commands the model writes. `git_push` alone gets three more when the daemon
+  has them: the ssh agent (`SSH_AUTH_SOCK`) and the ssh command you set (`GIT_SSH_COMMAND`
+  or `GIT_SSH`), so a push goes the way it would from your own terminal.
 
 State (read hashes, checkpoints, todos) lives in `<bot>/code-state/`.
 

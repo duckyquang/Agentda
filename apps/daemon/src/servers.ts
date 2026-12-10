@@ -31,10 +31,9 @@ export function ownServers(p: Persona, env: NodeJS.ProcessEnv, repoRoot: string,
         // the repository it is editing.
         AGENTDA_CODE_ROOTS: p.scope.join(':'),
         AGENTDA_CODE_STATE: join(p.dir, 'code-state'),
-        // git push over SSH asks the person's agent. Only that: mcp-code
-        // builds git's environment itself and passes nothing else on, so a
-        // GIT_SSH_COMMAND handed over here would reach no git.
-        ...pick(env, ['SSH_AUTH_SOCK']),
+        // git push over SSH: the person's agent, and the ssh command they set,
+        // if any. mcp-code hands these to that one git command and nothing else.
+        ...pick(env, ['SSH_AUTH_SOCK', 'GIT_SSH_COMMAND', 'GIT_SSH']),
       }),
     }),
     ...(p.email && {

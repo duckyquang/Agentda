@@ -676,13 +676,14 @@ export class CodeWorkspace {
     return this.git(['log', '-1', '--stat', '--no-color', '--pretty=format:%h %s'])
   }
 
-  // Push needs the user's ssh agent; that socket path is passed for this one
+  // Push needs the user's ssh agent, and the ssh command they set, if any: a
+  // key per host, a jump host, a wrapper. Those are passed for this one
   // command only. Credentials stay where git keeps them.
   async git_push(opts: { remote?: string; branch?: string } = {}): Promise<string> {
     const remote = this.refArg(opts.remote ?? 'origin', 'remote')
     const branch = opts.branch ? this.refArg(opts.branch, 'branch') : 'HEAD'
     const extraEnv: Record<string, string> = {}
-    if (process.env.SSH_AUTH_SOCK) extraEnv.SSH_AUTH_SOCK = process.env.SSH_AUTH_SOCK
+    for (const k of ['SSH_AUTH_SOCK', 'GIT_SSH_COMMAND', 'GIT_SSH']) if (process.env[k]) extraEnv[k] = process.env[k]!
     return (await this.git(['push', remote, branch], { timeoutMs: 120_000, extraEnv })) || `pushed ${branch} to ${remote}`
   }
 

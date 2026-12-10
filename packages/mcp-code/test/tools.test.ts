@@ -2,11 +2,13 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CodeWorkspace, globToRegExp, isPrivateAddress } from '../src/lib'
 
 // The coding hands, tested as plain methods: C1–C6 of the v2 spec. Each test
 // gets its own temp root; the state dir sits outside it so walks stay clean.
+// SYNTHETIC: every file, command and repository is made up in a temp folder,
+// and the ssh that git_push goes through is a stand-in.
 const made: string[] = []
 const workspaces: CodeWorkspace[] = []
 
@@ -372,6 +374,45 @@ describe('C6: git on a real temporary repository', () => {
     await expect(ws.git_push({ remote: '-x' })).rejects.toThrow(/invalid remote/)
     await expect(ws.git_commit({ message: 'nothing to commit' })).rejects.toThrow(/git commit failed/)
   })
+})
+
+describe('C6: git_push through the ssh command the daemon was given', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  // A repository with one commit, and a bare remote it reaches over ssh at
+  // loopback port 1. Nothing listens there, so the real ssh is refused and
+  // nothing leaves this machine. The stand-in writes down how it was called
+  // and runs the far end's command, its last argument, here. Git first asks an
+  // ssh it doesn't know by name, with -G, whether it is OpenSSH, and needs a
+  // yes before it passes the port.
+  function remote() {
+    const { base, root, ws } = setup()
+    // A core.sshCommand or insteadOf in this machine's own git config would win.
+    vi.stubEnv('HOME', base)
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: root }).toString().trim()
+    const bare = join(base, 'remote.git')
+    git('init', '-q', '--bare', bare)
+    git('init', '-q', '-b', 'main')
+    git('commit', '-q', '--allow-empty', '-m', 'first')
+    git('remote', 'add', 'origin', `ssh://127.0.0.1:1${bare}`)
+    const calls = join(base, 'calls')
+    const ssh = join(base, 'stand-in-ssh')
+    writeFileSync(ssh, `#!/bin/sh\necho "$*" >> '${calls}'\ncase " $* " in *" -G "*) exit 0;; esac\nfor last; do :; done\nexec sh -c "$last"\n`, { mode: 0o755 })
+    return { ws, bare, calls, ssh, head: git('rev-parse', 'HEAD') }
+  }
+
+  for (const name of ['GIT_SSH_COMMAND', 'GIT_SSH'] as const) {
+    it(`pushes through ${name}`, async () => {
+      const { ws, bare, calls, ssh, head } = remote()
+      // GIT_SSH_COMMAND is run by a shell, so its path is quoted; GIT_SSH is run as it is.
+      vi.stubEnv('GIT_SSH_COMMAND', name === 'GIT_SSH_COMMAND' ? `'${ssh}'` : undefined)
+      vi.stubEnv('GIT_SSH', name === 'GIT_SSH' ? ssh : undefined)
+      expect(await ws.git_push({ branch: 'main' })).toMatch(/main -> main/)
+      expect(readFileSync(calls, 'utf8')).toContain(`127.0.0.1 git-receive-pack '${bare}'`)
+      expect(execFileSync('git', ['--git-dir', bare, 'rev-parse', 'main']).toString().trim()).toBe(head)
+    }, 20_000)
+  }
 })
 
 describe('todos and web_fetch', () => {

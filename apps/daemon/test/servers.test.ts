@@ -38,6 +38,8 @@ const ENV = {
   HOME: '/home/ana',
   TMPDIR: '/tmp/ana',
   SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+  GIT_SSH_COMMAND: 'ssh -i /home/ana/.ssh/work_key',
+  GIT_SSH: '/usr/local/bin/plink',
   AGENTDA_DOCKER: '/usr/local/bin/podman',
   DOCKER_HOST: 'unix:///run/docker.sock',
   DOCKER_CONTEXT: 'desktop-linux',
@@ -62,6 +64,8 @@ describe('the servers Agentda runs for a bot', () => {
       AGENTDA_CODE_ROOTS: '/work/a:/work/b',
       AGENTDA_CODE_STATE: join('/bots/chief', 'code-state'),
       SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+      GIT_SSH_COMMAND: 'ssh -i /home/ana/.ssh/work_key',
+      GIT_SSH: '/usr/local/bin/plink',
     })
     expect(s.email.env).toEqual({ AGENTDA_IMAP_HOST: 'imap.example.com', AGENTDA_SMTP_PASS: 'smtp-synthetic-0001' })
     expect(s.desktop.env).toEqual({
@@ -86,7 +90,7 @@ describe('the servers Agentda runs for a bot', () => {
   })
 
   it('leaves out a variable that is not set, rather than hand over an empty one', () => {
-    const s = ownServers(bot(), { PATH: '/usr/bin', SSH_AUTH_SOCK: '' }, '/repo', () => 'u')
+    const s = ownServers(bot(), { PATH: '/usr/bin', SSH_AUTH_SOCK: '', GIT_SSH_COMMAND: '' }, '/repo', () => 'u')
     expect(Object.keys(s.code.env)).toEqual(['AGENTDA_CODE_ROOTS', 'AGENTDA_CODE_STATE'])
     expect(Object.keys(s.desktop.env)).toEqual(['AGENTDA_DESKTOP_STATE', 'AGENTDA_DESKTOP_CONTAINER'])
     expect(s.email.env).toEqual({})

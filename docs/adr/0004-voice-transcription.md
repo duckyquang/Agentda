@@ -68,3 +68,21 @@ transcribe → route). Neither `ffmpeg` nor `whisper.cpp` is installed on the de
 machine, so the local backend has **not** been run end to end against real audio, and the
 hosted backend has not been run against a real key. Both are listed in
 [USER_REQUEST.md](../../USER_REQUEST.md).
+
+## Later changes
+
+- **2026-12-10: a recording with no speech in it is nothing heard.** `whisper.cpp` marks
+  what isn't speech in square brackets, `[BLANK_AUDIO]` for silence, and a hosted
+  transcriber can hear silence as a lone full stop. Both used to go on as words, so a
+  silent voice note started a turn, and "[BLANK_AUDIO] yes" was not read as an answer to
+  the card. The bracketed marks are now dropped, and on either backend a transcript with
+  no letter or digit outside `(…)` asides counts as nothing heard, as does local whisper
+  printing nothing, which used to fail with "transcription came back empty". Telegram then
+  replies "I didn't hear anything in that voice note." and hands nothing on, and the
+  desktop mic gets "nothing was heard in that recording". Every bracketed mark goes, so
+  "Yes [inaudible]" now answers a card as a yes and shows as "Yes", though the transcriber
+  couldn't make out part of it. Whether to drop only the marks for silence and noise is
+  open ([USER_REQUEST.md](../../USER_REQUEST.md), item 14). Checked with hand-written
+  transcripts, a stubbed OpenAI and stand-in `whisper-cli` and `ffmpeg`
+  (`packages/core/test/voice.test.ts`, `apps/daemon/test/telegram.test.ts`,
+  `apps/daemon/test/thread-live.test.ts`), not on real audio.

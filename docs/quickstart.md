@@ -176,7 +176,8 @@ exactly would happen. You can:
 - press Approve or Deny;
 - press "Ask for a change" and say what to change. The assistant gets that as the reason
   the call was refused, so it can make the change and ask again with a new card;
-- type yes or no in the message box. The line above the box says which card that answers.
+- type yes or no in the message box. The line above the box says which card that answers,
+  and your answer is drawn above the reply that follows it.
 
 A note the assistant saves replaces its whole file. When that file already holds
 something, the note's card shows it under "Replaces what <file> holds now:", so you can
@@ -343,8 +344,8 @@ opening another bot also goes as a message, to the bot you started it in. What t
 heard shows in the thread as "🎤 …". If the card was answered or ran out of time on the
 way, the answer is not used: the daemon's reason shows in the thread, after what the mic
 heard, and typed words go back in the box unless another bot is open or you have typed
-something new. A recording whose transcript comes back empty, or that can't be
-transcribed, is not sent, and the thread says why.
+something new. A recording in which nothing was heard ([Voice notes](#voice-notes) says
+what counts), or one that can't be transcribed, is not sent, and the thread says why.
 
 The API behind both pages answers on loopback only, and only with the token. The token
 lives in `~/.agentda/control-token` and stays the same across restarts;
@@ -448,6 +449,13 @@ The transcript is always shown before it does anything. If you would rather not 
 anything, `AGENTDA_VOICE=openai` with an `OPENAI_API_KEY` sends the audio to a vendor
 instead: metered, off your machine, and never a silent fallback. If the local tools are
 missing, the bot tells you what is missing rather than quietly uploading your voice.
+
+Whatever whisper writes in square brackets is dropped, such as `[BLANK_AUDIO]` for silence,
+so a yes after a pause still answers a card. So would "Yes [inaudible]", where the mark
+stands for words it couldn't make out. If what is left has no letter or digit outside
+asides in parentheses, as with "(silence)" or a lone full stop, nothing was heard: on
+Telegram the bot replies "I didn't hear anything in that voice note.", the control panel's
+mic says "nothing was heard in that recording", and nothing reaches the bot.
 
 ## Multi-bot
 

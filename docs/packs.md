@@ -134,7 +134,7 @@ environment, which `test:live` fills from `.env.local` too.
 AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/packs-live.test.ts
 ```
 
-It is on the CI live list, which passed 123 of 123 in 10 files on 2026-12-10.
+It is on the CI live list, which passed 134 of 134 in 10 files on 2026-12-10.
 
 ## What ships today
 

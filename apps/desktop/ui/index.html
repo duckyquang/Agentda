@@ -827,8 +827,8 @@ el('pause').onclick = async () => {
 
 // A yes typed or spoken here is for the newest card shown for this bot's own
 // thread, the one a typed answer can reach, and names it. With none shown the
-// words are for the model: the daemon would give a yes to its newest card
-// there, which may be one this panel has not drawn yet.
+// words are for the model: the daemon would give a typed yes to its newest
+// card there, which may be one this panel has not drawn yet.
 const shownCard = (to) => state.pending.filter((p) => p.bot === to && p.chat === `desktop:${to}`).at(-1)?.id
 
 el('composer').onsubmit = async (e) => {

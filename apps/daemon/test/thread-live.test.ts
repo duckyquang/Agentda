@@ -516,6 +516,25 @@ describe.runIf(live)('the panel’s mic', () => {
     expect(after.busy).toBe(false)
     expect(after.messages).toHaveLength(before)
   }, 60_000)
+
+  // Only a panel tab opened before the mic named its cards sends neither card
+  // nor literal, and its yes must not answer a card that tab may never show.
+  it('gives the model a recording that names no card, and leaves the open card for the person to answer', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    const before = (await d().api('GET', CHAT)).body.messages.length
+    expect(await speak('yes', 'bot=assistant')).toEqual({ status: 200, body: { text: 'yes' } })
+    expect((await d().api('GET', CHAT)).body.pending.map((c: any) => c.id)).toEqual([card.id])
+    expect((await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })).body).toEqual({ settled: true })
+    await quiet()
+    const added = ((await d().api('GET', CHAT)).body.messages as any[]).slice(before)
+    expect(added.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'yes'],
+      ['note', 'Denied — mcp__agentda__memory_write.'],
+      ['bot', 'Not saved.'],
+      ['bot', 'Hello.'],
+    ])
+    expect(added[0].meta).toBeUndefined()
+  }, 60_000)
 })
 
 describe.runIf(live)('a message that answered a card', () => {
@@ -704,6 +723,7 @@ describe.runIf(live)('the daemon stopping', () => {
       'human-tap',
       'withdrawn',
       'withdrawn',
+      'human-tap',
       'human-text',
       'human-tap',
       'human-text',

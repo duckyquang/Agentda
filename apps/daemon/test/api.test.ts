@@ -913,6 +913,21 @@ describe('speaking from the panel', () => {
     expect(emit).not.toHaveBeenCalled()
     await s.api.close()
   })
+
+  // Only a panel tab opened before the mic named its cards sends neither, and
+  // a yes from it must not answer a card that tab may never have drawn.
+  describe('a recording that names no card', () => {
+    it('hands what was heard to the model, though a card is open', async () => {
+      const s = await serve({ voiceNote: async () => 'yes' })
+      const { done } = await cards(s)
+      for (const query of ['bot=chief', 'bot=chief&card=']) expect((await speak(s, query)).status).toBe(200)
+      expect(s.sent).toEqual([
+        { bot: 'chief', text: 'yes', literal: true },
+        { bot: 'chief', text: 'yes', literal: true },
+      ])
+      await done()
+    })
+  })
 })
 
 describe('the chat routes', () => {

@@ -484,9 +484,12 @@ export class ControlApi {
         }
         if (!text.trim()) return void json(400, { error: 'nothing was heard in that recording' })
         // The body is the recording, so what the panel shows goes in the
-        // address: the card a typed answer would name, or literal.
-        const literal = url.searchParams.get('literal') === '1'
+        // address: the card a typed answer would name, or literal. One that
+        // names no card is words for the bot either way: only a panel opened
+        // before the mic named its cards sends neither, and its yes would
+        // answer the newest card, drawn there or not.
         const card = url.searchParams.get('card') || undefined
+        const literal = !card || url.searchParams.get('literal') === '1'
         // With what was heard, which the panel shows before why it was not used.
         if (this.tooLate(bot, text, { literal, card })) return void json(409, { error: TOO_LATE, text })
         this.emit('message-in', { bot, text })

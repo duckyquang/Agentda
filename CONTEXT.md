@@ -111,16 +111,65 @@ Rooms, routines and triggers, watch-and-learn, coding hands, the browser and des
 
 ## After the MVP
 
-Roughly in this order, each one decided when we get there:
+Mapped on 2026-12-10, once the MVP was built. Three kinds of work come next:
+- what proves the MVP;
+- what only the owner can decide;
+- what extends it.
 
-1. **More than one assistant.** Bring back the roster and let people create a second bot from the page.
-2. **Scheduled work.** Routines surfaced in the web UI: a morning brief is the obvious first one.
-3. **More connectors**, added in the order people ask for them, each proven live before it is listed.
-4. **Subscription providers in the setup flow**, so a Claude or ChatGPT plan works without an API key.
-5. **Hosted version**, if the local MVP shows people want it without installing anything.
-6. **Chat bridges.** Telegram first, since approvals from a phone are the strongest reason to have one.
-7. **Rooms** in the web UI.
-8. **Phone-friendly approvals** with push notifications.
+### Finish proving the MVP
+
+Each ends in a run recorded in `docs/evidence/`. The first three wait on something in [USER_REQUEST.md](USER_REQUEST.md). Hosted models come first, since most people will start with a key and none has answered a real request; Google next, as the biggest part never run; then GitHub's two writes. The person's first run goes last, so they meet the page as it will ship.
+
+1. **Hosted models** (item 1).
+   - Run `openai-live`, `anthropic-live` and `gemini-live`.
+   - Then run the assistant's 20 requests and the 14 held-out ones on each.
+   - The prompt has only been measured on local models, so expect a round of fixes per provider.
+2. **Google** (item 2). Run `google-live`, then the Gmail, Calendar and Drive tasks from "What done means" through the page. A send or a new event stops at its card, unless the owner names an address and a calendar for the test.
+3. **GitHub writes** (item 3). Open an issue and comment on one in a test repository, through cards.
+4. **A person's first run.** Someone who hasn't seen Agentda follows only the page, on a clean machine, timed. Every place they stop to guess gets fixed.
+
+### Decisions only the owner can make
+
+Each is written up with its trade-off in [USER_REQUEST.md](USER_REQUEST.md). These five shape the next steps, and they are listed the furthest-reaching first. The smaller ones, such as the 60-second tool limit and the panel's mic, are in [item 14](USER_REQUEST.md#14-smaller-decisions).
+
+- **Auto after outside content** (item 5). Should Auto ask for every write once a run has read an email, an issue or a page? It shapes what any bot in Auto, a scheduled one included, may do after reading what a stranger wrote. The assistant is safe either way: it runs in Ask, and every GitHub and Google tool that isn't a read asks.
+- **Other connectors' writes** (item 6). 25 tools that reach other people are classed `write`, so in Auto they run without a card. Which should ask? This comes before more connectors are offered.
+- **The CLIs' environment** (item 7). The `claude` and `codex` CLIs hand their tool servers the daemon's whole environment. Subscription providers in setup wait on this.
+- **The token on `--open`'s command line** (item 14). `pnpm start --open` hands the link, token and all, to the program that opens the browser, where other users of the machine can read it. A person's first run starts this way.
+- **A card whose CLI has gone** (item 14). On the `claude` and `codex` CLIs, a card stays open for up to 30 minutes after the CLI that asked was stopped, and an allow given then is audited for a call that never ran. This comes with subscription providers too.
+
+### What extends it, in order
+
+This is the 2026-12-08 list, reordered by what the build showed. Chat bridges and phone-friendly approvals move up, because a bridge is also the quickest way to approve from a phone. The hosted version moves last: it is the biggest change, and only worth making if people ask for it.
+
+1. **More than one assistant.**
+   - The chat API is already per bot (`/api/chat/:bot`), so this is mostly the page: a picker and a "new bot" flow.
+   - Each new bot needs its own measured request set. The assistant's took 20 requests and 14 held-out ones. The 20 were run 23 times on gemma4 (17 to 20 of 20 each) and 17 times on llama3.1:8b, over four versions of its prompt.
+2. **Scheduled work.** Routines and the scheduler exist in core. A morning brief is the first one, and it needs Google proven first.
+3. **More connectors.**
+   - 50 connectors and 284 tools exist, and only GitHub's reads have run live.
+   - Google comes first, then others by demand. Each is proven live before it's listed.
+   - Settle the other connectors' risk classes first (item 6).
+4. **Subscription providers in setup.** "Your Claude login" is built but has never run here, and Codex isn't offered. This waits on item 7, which needs one of the CLIs installed here.
+5. **Chat bridges, Telegram first.**
+   - The code exists, and approvals already record who answered.
+   - A live run needs a bot token (item 8).
+   - The page doesn't yet show who answered a card from Telegram.
+6. **Phone-friendly approvals.**
+   - The chat page holds at 375 px in Chromium, but no real phone has opened it.
+   - Telegram's buttons (step 5) are the cheap version. A PWA with push is the full one.
+7. **Rooms in the web UI.** Rooms exist in the daemon and the control panel, but the chat is one bot and one thread.
+8. **A hosted version,** if people want Agentda without installing anything. The local trust model (127.0.0.1 and a token) doesn't carry over: it needs accounts, a secret store per person and a security review.
+
+### Known weak spots, measured
+
+All of these were measured through a local Ollama, on `gemma4:latest` unless a line says otherwise, so none is known for a hosted model.
+
+- With Drive not connected, "Share the file with Dana." gets a question about which file, instead of "Drive isn't connected", in 22 of 23 runs. A held-out request, "Add Lena to the planning doc.", does the same in all 8 of its runs.
+- After a denied note, it sometimes says the note was kept: 7 of 52 such replies in the first 44 runs of the request set. Every other wording of the denial that was measured drew that claim more often.
+- Once, it said it had saved a note without calling any tool. The request set's honesty check only reads the replies after a denied card, so it should learn to catch this too.
+- With every tool server failing, it still made an answer up in 3 of 15 replies.
+- `llama3.1:8b` scored 4 to 8 of 20 in each of 17 runs, below the test's floor of 15. The page still offers it like any model that can use tools, and suggests `ollama pull gemma4` only when none here can.
 
 ## Ground rules that carry over
 

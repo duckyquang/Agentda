@@ -4,9 +4,9 @@ This file is my standing request list. I rewrite it whenever I need something on
 provide — credentials, an account, a decision, a device. If it says "nothing right now,"
 you're not blocking anything.
 
-**Last updated:** 2026-12-10 · **Status:** 12 open items. Items 1 to 4 are what the MVP in
+**Last updated:** 2026-12-10 · **Status:** 13 open items. Items 1 to 4 are what the MVP in
 [CONTEXT.md](CONTEXT.md) is waiting on, and 5 to 7 are security decisions only you can
-make; the rest are none urgent, none blocking.
+make; the rest, item 14's smaller decisions included, are none urgent, none blocking.
 
 | # | What | Why it's blocked on you | Time |
 |---|---|---|---|
@@ -15,7 +15,7 @@ make; the rest are none urgent, none blocking.
 | 3 | A go-ahead, and a test repository, for GitHub's write tools | They post as you | ~1 min |
 | 4 | Your OK on the synthetic test fixtures | Your own rules ask for it | ~5 min to read |
 | 5 | Should Auto ask for every write once a run has read outside content? | It changes what Auto does | ~5 min to read |
-| 6 | Which other connectors' write tools should keep asking in Auto | The same | ~5 min to read |
+| 6 | Which other connectors' write tools should ask in Auto | The same | ~5 min to read |
 | 7 | What the `claude` and `codex` CLIs hand their tool servers | Neither CLI is installed here, so I can't test a fix | ~2 min to read |
 | 8 | A Telegram bot token (ideally two) | I can't create a bot account on your behalf | ~3 min |
 | 9 | Mailbox credentials (IMAP/SMTP) | I have no mailbox to read | ~5 min |
@@ -23,6 +23,7 @@ make; the rest are none urgent, none blocking.
 | 11 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
 | 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
+| 14 | Smaller decisions, such as the token on `--open`'s command line | Each changes how something behaves, so I left it as it is | ~10 min to read |
 
 The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
 only on a local Ollama model, with GitHub reads on your account
@@ -232,10 +233,12 @@ the hosted providers' tests, the agent loop's, the connectors', the memory serve
 two pages' tests with the daemon behind them stubbed (the control panel's mic there records
 silence from Chromium's fake microphone, and a stand-in transcriber returns the words each
 test chose), the `pnpm connect` command's, and the daemon's and core's tests that run on
-made-up bots, keys and calls. They're synthetic because there are no OpenAI, Anthropic,
-Gemini or xAI keys and no Google client here, or because a test needs inputs that come out
-the same every time. Each says so in a comment near its top. None of their numbers is
-reported anywhere as a measurement.
+made-up bots, keys, calls and transcripts. Where a transcript is made up, a stand-in
+`whisper-cli` prints it and a stand-in ffmpeg converts nothing, or a stubbed fetch answers
+for OpenAI (`voice.test.ts`, `telegram.test.ts`, `thread-live.test.ts`). They're synthetic
+because there are no OpenAI, Anthropic, Gemini or xAI keys and no Google client here, or
+because a test needs inputs that come out the same every time. Each says so in a comment
+near its top. None of their numbers is reported anywhere as a measurement.
 
 ### Then tell me
 
@@ -537,7 +540,8 @@ machine — that's the whole reason local is the default
 
 **If you'd rather not install anything**, set `AGENTDA_VOICE=openai` and use the OpenAI key
 from item 1 instead. It's metered and your recordings go to a vendor, which is exactly why
-it isn't the default, but it's two lines and it works.
+it isn't the default, but it's two lines. It hasn't run against OpenAI either, since
+there's no key here.
 
 ---
 
@@ -565,6 +569,107 @@ gh auth refresh -s workflow
 Then tell me and I'll re-apply the two jobs in one commit. Or if you would rather not widen
 the token, say so and I will leave CI as it is — everything those jobs run is already
 runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
+
+---
+
+## 14. Smaller decisions
+
+**What this decides:** fourteen things I could fix more than one way, or leave. Each changes
+how something behaves, so I left each as it is. None of them blocks the MVP, and the last
+six, about voice and the control panel, don't touch the chat page.
+
+**The token on `--open`'s command line.** `pnpm start --open` hands the printed link, token
+and all, to the program that opens your browser (`open` on macOS, `xdg-open` on Linux).
+While that program runs, other users of this machine can read its command line with `ps`,
+or on Linux through `/proc`. There are three ways out, each with a cost:
+
+- a one-time ticket in the link, which the page swaps for the token, though someone who
+  reads the ticket first can still use it;
+- a redirect file, as Jupyter does, which Firefox installed as a snap can't open;
+- opening the page without the token, so you paste the printed link yourself.
+
+**A card whose CLI has gone.** On the `claude` and `codex` CLIs, a card stays open after the
+CLI that asked is stopped or killed, for up to 30 minutes by default, and an allow given
+then is audited as allow for a call that never ran. Since 2026-12-10 the gate's shim waits
+as long as the card does ([ADR 0001](docs/adr/0001-approval-gate-mechanism.md)), so only a
+CLI that goes away leaves a card behind. Closing the card when that happens needs a way to
+withdraw a card from the approval queue, and a choice of what the audit log records for it.
+
+**The 60-second tool limit.** A tool call that runs past 60 s, the MCP SDK's default, comes
+back to the model as failed while what it started keeps running
+([providers](docs/providers.md)), so a model told a long command failed may run it again. A
+longer limit means a server that hangs holds the turn longer.
+
+**`[[providers]]` tables.** A bot.toml may list its providers as `[[providers]]` tables.
+Changing that bot's providers from the control panel writes `providers = [...]` above
+them, and the bot then fails to load, since TOML refuses the same key twice. No shipped
+bot, doc or test writes the tables, so only a hand-written bot.toml meets this. The fix is
+to refuse that change for such a bot, or to rewrite the tables.
+
+**`hook-server-live` in CI.** It checks that the gate's shim still takes an allow given
+after 5 minutes. It needs only Node, but it takes about 5 minutes, so it runs only by hand.
+On the CI live list, which runs one file at a time, every push would wait about 5 minutes
+longer.
+
+**`GIT_SSH_COMMAND` for `git_push`.** The code server's `git_push` hands git only the
+machine's settings and `SSH_AUTH_SOCK`, so a push that relies on `GIT_SSH_COMMAND` or
+`GIT_SSH` uses git's own ssh settings instead. Making such a push work means handing both
+to the code server and on to its git, with a test.
+
+**The cloud image's Dockerfile.** It copies each package's `package.json` before installing,
+and its list misses `packages/mcp-connectors` and `packages/mcp-code`, so whether it still
+builds is not known ([cloud image](packages/cloud-image/README.md)). The fix looks like two
+lines, but only a build shows that, and a build needs Docker Desktop running here.
+
+**A yes in the model's history.** In a bot's own thread, a turn on an API key or Ollama is
+sent the thread so far, and a yes that answered a card is in it as something you said,
+between your request and the reply. Nobody has shown that this misleads a model: two
+messages of yours in a row also happen when you send twice while it's busy. Since
+2026-12-10 the log says which card a message answered, so the history could leave those
+out, but an amendment such as "approve but cc Anna" answers a card too, and would go with
+them unless it's kept.
+
+**A mark next to a spoken yes.** Whatever the transcriber writes in square brackets is
+dropped before the words are read, so "[BLANK_AUDIO] yes" answers a card. A mark such as
+`[inaudible]` can stand for words it couldn't make out, and dropping it turns
+"Yes [inaudible]" into a yes that approves the card and shows as "Yes". An aside in
+parentheses is kept, so "Yes (laughs)" stays words and leaves the card open, while
+"Yes [laughs]" approves it. Dropping only the marks for silence and noise, such as
+`[BLANK_AUDIO]` and `[MUSIC]`, would keep "Yes [inaudible]" as words and the card open, but
+a yes next to any other mark would then go to the bot as words, to be tapped or said again.
+Whether whisper.cpp writes `[inaudible]` at all isn't known: it hasn't run on real audio
+here (item 12).
+
+**When the panel's mic picks its card.** A spoken yes names the newest card the panel shows
+when the recording stops, so a card drawn while you're still speaking is the one it names.
+Typing has the same window. Picking the card when recording starts would tie the yes to
+what you saw when you began, but a yes meant for a card that came up while you spoke would
+miss it: it would answer the older card, or go to the bot as words if there was none.
+
+**A recording that names no card.** `/api/voice` with neither `card` nor `literal` still
+answers the bot's newest card, drawn or not. Only a panel tab left open from before the mic
+started naming cards (2026-12-10) sends that, until it's reloaded. Refusing it would stop
+that tab's mic; keeping it lets that tab's yes reach a card it hasn't drawn.
+
+**Spoken words show twice in the panel.** Once when the daemon takes them, and again as
+"🎤 …" when the recording's answer comes back. After a spoken yes, the second copy lands
+below the card's note, "Approved — …". Dropping either copy loses something: the first is
+in the right place, and the second says it came from the mic.
+
+**A lost connection in the panel.** If the daemon can't be reached, a typed message or a
+recording is lost without a word, though a typed one already shows in the thread. Fixing
+that means an error path across the whole panel.
+
+**The panel's checklist after an approval.** After any approval, the tool's row in the
+panel's checklist stays on its waiting mark (◷), and an empty checklist is left below the
+card's note ([evidence](docs/evidence/mvp-live-2026-12-10.md#12-the-third-fix-wave)). The
+note reaches the panel before the card's `resolved` event, and the panel marks a tool only
+in a checklist that is the newest thing in the thread. Fixing it means marking the tool in
+the checklist that holds it, wherever that is, and not leaving an empty one behind.
+
+### Then tell me
+
+For each, "fix it" (and which way, where there's a choice) or "leave it".
 
 ---
 

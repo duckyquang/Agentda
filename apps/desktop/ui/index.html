@@ -38,9 +38,11 @@
   header { padding: 10px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   header strong { font-size: 17px; }
   header .grow { flex: 1; }
-  button { font: inherit; color: var(--ink); background: #2a2f37; border: 1px solid var(--line);
+  /* .back: the way to the chat, since the desktop window has no back button. */
+  button, .back { font: inherit; color: var(--ink); background: #2a2f37; border: 1px solid var(--line);
     padding: 6px 12px; border-radius: 8px; cursor: pointer; }
-  button:hover { background: #333944; }
+  button:hover, .back:hover { background: #333944; }
+  .back { text-decoration: none; }
   button[aria-current="true"] { background: #333944; border-color: #454c58; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #10131a; font-weight: 600; }
   button.danger { background: transparent; border-color: #59403f; color: var(--no); }
@@ -97,7 +99,7 @@
     /* Tabs scroll sideways rather than stacking: a header taller than the
        content it labels is not a header. */
     header { flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 8px 12px; }
-    header button, header .tag { flex: 0 0 auto; }
+    header button, header .tag, header .back { flex: 0 0 auto; }
     header strong { flex: 0 0 auto; }
     header .grow { display: none; }
     #view { padding: 12px; }
@@ -120,6 +122,7 @@
 </aside>
 <main>
   <header>
+    <a class="back" href="/"><span aria-hidden="true">‹</span> Back to chat</a>
     <strong id="title">—</strong>
     <button id="mode-toggle" class="tag" title="Switch between Ask and Auto"></button>
     <span class="grow"></span>
@@ -139,13 +142,40 @@
   </form>
 </main>
 <script>
-// The token comes from the URL the daemon printed, and only from there. It is
-// deliberately not baked into this file: the page is served to anything on the
-// machine that asks for it.
-const TOKEN = new URLSearchParams(location.search).get('token') || ''
+// The token is not in this file: the page is served to anything on the machine
+// that asks. It comes from ?token=, which then leaves the address so it is not
+// in the history or a bookmark, or from this tab's session, where the chat
+// page keeps it and its link here finds it. Without one there is nothing to
+// show, and the chat page says which link to open.
+const TOKEN = (() => {
+  const url = new URL(location.href)
+  const given = url.searchParams.get('token')
+  if (given !== null) {
+    url.searchParams.delete('token')
+    history.replaceState(null, '', url.pathname + url.search + url.hash)
+  }
+  try {
+    if (given) sessionStorage.setItem('agentda-token', given)
+    return given || sessionStorage.getItem('agentda-token') || ''
+  } catch {
+    return given || ''
+  }
+})()
+if (!TOKEN) location.replace('/')
+// A token the daemon refuses will not work again, and an empty roster would
+// not say so: it is forgotten, and the chat page says which link to open.
+// Nothing here goes on with the answer meanwhile.
+function answered(r) {
+  if (r.status !== 401) return r.json()
+  try {
+    sessionStorage.removeItem('agentda-token')
+  } catch {}
+  location.replace('/')
+  return new Promise(() => {})
+}
 const api = (path, opts = {}) =>
   fetch(path, { ...opts, headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...(opts.headers || {}) } })
-    .then((r) => r.json())
+    .then(answered)
 
 let state = { bots: [], pending: [], paused: false }
 let rooms = []             // from /api/rooms
@@ -163,6 +193,9 @@ const handedOver = new Set()
 
 const el = (id) => document.getElementById(id)
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+// A direction mark shows text in an order it is not in, so on a card it is
+// said in words: an address could otherwise read as one it is not.
+const plain = (s) => esc(s).replace(/[\u202A-\u202E\u2066-\u2069]/g, '(direction mark)')
 const bot = () => state.bots.find((b) => b.id === current)
 const thread = (id) => threads.get(id) || (threads.set(id, []), threads.get(id))
 
@@ -205,9 +238,10 @@ function renderChat() {
 
 function approvalCard(p, withBot = false) {
   return `<div class="card">
-    <h4>${withBot ? esc(p.bot) + ' wants' : 'Wants'} to run <code>${esc(p.tool)}</code></h4>
-    <div class="who">${esc(p.reason || '')}</div>
-    <pre>${esc(JSON.stringify(p.input, null, 2)).slice(0, 4000)}</pre>
+    <h4>${withBot ? esc(p.bot) + ' wants' : 'Wants'} to run <code>${plain(p.tool)}</code></h4>
+    <div class="who">${plain(p.reason || '')}</div>
+    <pre>${plain(JSON.stringify(p.input, null, 2))}</pre>
+    ${p.replaces ? `<div class="who">Replaces what ${plain(p.input.file)} holds now:</div><pre>${plain(p.replaces)}</pre>` : ''}
     <div class="actions">
       <button class="primary" data-approve="${p.id}">Approve</button>
       <button class="danger" data-deny="${p.id}">Deny</button>
@@ -778,12 +812,22 @@ el('composer').onsubmit = async (e) => {
     return
   }
   if (!text || !current) return
+  const to = current
+  // A yes typed here is for the newest card shown for this bot's own thread,
+  // the one a typed answer can reach, and names it. With none shown the words
+  // are for the model: the daemon would give a yes to its newest card there,
+  // which may be one this panel has not drawn yet.
+  const card = state.pending.filter((p) => p.bot === to && p.chat === `desktop:${to}`).at(-1)?.id
   el('text').value = ''
-  push(current, 'me', text)
+  push(to, 'me', text)
   render()
   // The reply arrives on the event stream: a turn can pause on an approval for
   // as long as you take to answer it.
-  await api('/api/send', { method: 'POST', body: JSON.stringify({ bot: current, text }) })
+  const r = await api('/api/send', { method: 'POST', body: JSON.stringify({ bot: to, text, ...(card ? { card } : { literal: true }) }) })
+  if (r.error) {
+    push(to, 'sys', r.error)
+    render()
+  }
 }
 
 // ---- mic ------------------------------------------------------------------
@@ -810,7 +854,7 @@ el('mic').onclick = async () => {
       method: 'POST',
       headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/octet-stream' },
       body: new Blob(chunks),
-    }).then((x) => x.json())
+    }).then(answered)
     // What was heard is shown before it does anything — especially when what
     // was heard is "yes" to an approval card.
     push(current, r.error ? 'sys' : 'me', r.error || `🎤 ${r.text}`)

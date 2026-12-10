@@ -2,13 +2,18 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, openDb, Owners } from '@agentda/core'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createBridge } from '../src/telegram'
 
 // The bridge's security rules, exercised through grammY's own update dispatch
 // with a fake token (no network: we never call bot.start()). What matters here
 // is who is allowed to talk and, above all, who is allowed to approve.
-const dir = mkdtempSync(join(tmpdir(), 'agentda-tg-'))
+
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-tg-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 let n = 0

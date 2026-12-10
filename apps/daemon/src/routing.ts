@@ -11,32 +11,27 @@ export interface Dispatch {
   // acted on. Reported rather than dropped: a planner producing stray ones is
   // the difference between a whole plan and half of one.
   ignored: number
-  // Names that looked like handoffs but match no bot the daemon knows.
-  unknown: string[]
 }
 
-const HANDOFF_LINE = /^@[\w-]+\s*[::]\s*.+$/
+const HANDOFF_LINE = /^@([\w-]+)\s*[::]\s*.+$/
 
 // Who a reply hands work to. One trailing line is the ordinary chain; a
 // coordinator may name several in one turn (FR-38). Only trailing lines ever
 // count, so nothing can smuggle a handoff into the middle of prose — including
 // text the bot is quoting back from a page or an email.
+//
+// Only another bot's name makes a line a handoff. Anyone else is a mention: a
+// reply that quotes GitHub comments is full of `@octocat: ...` lines, and
+// those are text, not work for a bot that does not exist.
 export function planDispatch(text: string, from: Persona, known: Persona[]): Dispatch {
-  const all = parseHandoffs(text)
-  const looksLikeHandoff = text.split('\n').filter((l) => HANDOFF_LINE.test(l.trim())).length
+  const bot = (name: string) => known.find((p) => p.id.toLowerCase() === name.toLowerCase() && p.id !== from.id)
+  const all = parseHandoffs(text).filter((h) => bot(h.to))
+  const addressed = text.split('\n').filter((l) => bot(HANDOFF_LINE.exec(l.trim())?.[1] ?? '')).length
   const chosen = from.coordinator ? all : all.slice(-1)
-  const targets: Dispatch['targets'] = []
-  const unknown: string[] = []
-  for (const h of chosen) {
-    const persona = known.find((p) => p.id.toLowerCase() === h.to.toLowerCase())
-    // A bot handing work to itself is a loop with extra steps.
-    if (!persona || persona.id === from.id) {
-      if (!persona) unknown.push(h.to)
-      continue
-    }
-    targets.push({ persona, note: h.note })
+  return {
+    targets: chosen.map((h) => ({ persona: bot(h.to)!, note: h.note })),
+    ignored: Math.max(0, addressed - all.length),
   }
-  return { targets, ignored: Math.max(0, looksLikeHandoff - all.length), unknown }
 }
 
 // A bridge the daemon can speak through. Kept structural so this file does not
@@ -146,6 +141,12 @@ export class Serial {
   // any bot being busy blocked every other one.
   isBusy(key: string): boolean {
     return this.chains.has(key)
+  }
+
+  // Settles when everything queued so far has finished, or after ms, whichever
+  // comes first. Shutdown uses it: it can wait a moment, not for a model.
+  idle(ms: number): Promise<unknown> {
+    return Promise.race([Promise.allSettled(this.chains.values()), new Promise((r) => setTimeout(r, ms).unref())])
   }
 }
 

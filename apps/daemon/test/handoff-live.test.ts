@@ -15,7 +15,7 @@ import {
   TurnRunner,
 } from '@agentda/core'
 import { ClaudeAdapter } from '@agentda/provider-claude'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // Two real bots passing work in one thread, with the cap that stops them
 // looping through the user's plan window. Opt-in: real claude turns.
@@ -30,7 +30,11 @@ function hasClaude() {
 }
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
-const root = mkdtempSync(join(tmpdir(), 'agentda-handoff-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-handoff-'))
+})
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 function bot(id: string, prompt: string) {

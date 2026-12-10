@@ -1,8 +1,8 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, openDb, Owners } from '@agentda/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { createBridge } from '../src/telegram'
 
 // The bug this exists for: a chat bridge delivers updates ONE AT A TIME. While
@@ -20,8 +20,13 @@ afterEach(async () => {
   stop = undefined
 })
 
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+
 function harness(onMessage: (reply: () => void) => Promise<void>) {
-  const db = openDb(join(mkdtempSync(join(tmpdir(), 'agentda-deadlock-')), 'd.db'))
+  const root = mkdtempSync(join(tmpdir(), 'agentda-deadlock-'))
+  roots.push(root)
+  const db = openDb(join(root, 'd.db'))
   const owners = new Owners(db)
   owners.claim('telegram', owners.mintCode('telegram'), 111)
   const queue = new ApprovalQueue(db, { timeoutMs: 10_000 })

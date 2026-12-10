@@ -1,0 +1,27 @@
+id = "assistant"
+name = "Assistant"
+
+# The setup page rewrites this line when an API key is saved, which is why it
+# stays on one line. "openai-api" only holds the place until then.
+providers = ["openai-api"]
+
+# Stay in Ask mode. This bot reads mail, issues and files, which is text
+# written by strangers, and it can send mail and post comments.
+mode = "ask"
+
+# A pack attaches once its service is connected and is left off until then.
+packs = ["github", "gmail", "gcalendar", "gdrive"]
+
+# These only read: its own notes and skills, and files under scope, which
+# lists nothing here. Each pack adds its own reads the same way. Full names,
+# never a wildcard: this list is checked before always_ask, so "mcp__gmail__*"
+# would let a send through.
+auto_approve = ["mcp__agentda__memory_read", "mcp__agentda__skill_list", "mcp__agentda__skill_read", "mcp__agentda__file_list", "mcp__agentda__file_read"]
+
+# Everything else keeps asking in Auto as well. A pack's own classes would let
+# its writes run unattended there: archiving mail, overwriting a Drive file,
+# committing to a repository. Here a line in an email could ask for any of
+# those. The wildcards are safe in this list, and catch a tool added later.
+# Notes are read back into every later turn, so a line planted by an email
+# would outlive the email.
+always_ask = ["Bash", "shell", "mcp__*__shell*", "mcp__*__exec*", "mcp__agentda__memory_write", "mcp__agentda__file_write", "mcp__github__*", "mcp__gmail__*", "mcp__gcalendar__*", "mcp__gdrive__*"]

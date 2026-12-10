@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { ApprovalQueue, HookServer, loadPersonas, openDb, SessionStore, TurnRunner, withPacks } from '@agentda/core'
 import { connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
 import { ClaudeAdapter } from '@agentda/provider-claude'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // The GitHub pack on a real model, through the real gate, against the real
 // GitHub API. A bot in Ask mode with packs = ["github"] is asked two read
@@ -30,7 +30,11 @@ const MODEL = process.env.AGENTDA_LIVE_MODEL ?? 'haiku'
 const [owner, repo] = (process.env.AGENTDA_LIVE_GITHUB_REPO ?? 'duckyquang/Agentda').split('/')
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
 const tsx = join(repoRoot, 'node_modules/tsx/dist/cli.mjs')
-const root = mkdtempSync(join(tmpdir(), 'agentda-gh-live-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-gh-live-'))
+})
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 // What the connector process needs to reach GitHub from a sandbox. Only names

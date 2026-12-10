@@ -1,11 +1,11 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { loadPacks, packGrants } from '@agentda/core'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 
 // Vetting, not mocking: every pack that ships is launched for real and asked
 // what tools it has. The plan's rule is that a pack lands only after it has
@@ -18,6 +18,8 @@ import { describe, expect, it } from 'vitest'
 const live = process.env.AGENTDA_LIVE === '1'
 const packsDir = join(fileURLToPath(new URL('../../..', import.meta.url)), 'packs')
 const packs = loadPacks(packsDir)
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
 describe.runIf(live)('shipped tool packs', () => {
   it('there are packs to vet at all', () => {
@@ -29,6 +31,7 @@ describe.runIf(live)('shipped tool packs', () => {
       // A scope to hand to packs that take one, so this exercises the same
       // expansion a real bot gets.
       const scope = mkdtempSync(join(tmpdir(), 'agentda-pack-'))
+      roots.push(scope)
       const grants = packGrants([pack])
 
       for (const [name, entry] of Object.entries(grants.servers)) {

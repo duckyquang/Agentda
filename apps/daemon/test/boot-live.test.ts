@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,13 +26,17 @@ function botHome(extra = '') {
   return root
 }
 
-function boot(root: string, env: Record<string, string> = {}) {
+function boot(root: string, env: Record<string, string> = {}, args: string[] = []) {
+  // No key or token from this shell: test:live reads .env.local, where the
+  // README puts a chat bridge's token, and with one every daemon here would
+  // join the real chat. What a test hands in is its own.
+  const shell = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_(KEY|TOKEN|SECRET)$|^GOOGLE_/.test(k)))
   const child = spawn(
     process.execPath,
-    [join(repoRoot, 'node_modules/tsx/dist/cli.mjs'), join(repoRoot, 'apps/daemon/src/index.ts')],
+    [join(repoRoot, 'node_modules/tsx/dist/cli.mjs'), join(repoRoot, 'apps/daemon/src/index.ts'), ...args],
     {
       cwd: repoRoot,
-      env: { ...process.env, AGENTDA_HOME: root, AGENTDA_BOTS: join(root, 'bots'), AGENTDA_API_PORT: '0', ...env },
+      env: { ...shell, AGENTDA_HOME: root, AGENTDA_BOTS: join(root, 'bots'), AGENTDA_API_PORT: '0', ...env },
       stdio: ['pipe', 'pipe', 'pipe'],
     },
   )
@@ -101,13 +105,135 @@ describe.runIf(live)('the daemon actually starts', () => {
     await d.exited
   }, 120_000)
 
-  it('exits with a message when there are no bots, rather than idling as a daemon with nothing to run', async () => {
+  it('installs the assistant on the first run, so a new home has someone to talk to, and only then', async () => {
     const root = mkdtempSync(join(tmpdir(), 'agentda-boot-empty-'))
     roots.push(root)
     mkdirSync(join(root, 'bots'), { recursive: true })
+    const first = boot(root)
+    const [, url] = await first.waitFor(/desktop UI at (\S+)/)
+    expect(first.output()).toContain(`first run: installed the assistant in ${join(root, 'bots')}`)
+    const state = async (u: string) =>
+      (await (await fetch(`${u.split('/?')[0]}/api/state`, { headers: { authorization: `Bearer ${u.split('token=')[1]}` } })).json()) as { bots: { id: string; provider: string }[] }
+    expect((await state(url)).bots).toMatchObject([{ id: 'assistant', provider: 'openai-api' }])
+    expect(existsSync(join(root, 'bots', 'assistant', 'prompt.md'))).toBe(true)
+    first.child.kill('SIGTERM')
+    expect(await first.exited).toBe(0)
+
+    // The second run finds it there and leaves it, edits and all.
+    writeFileSync(join(root, 'bots', 'assistant', 'prompt.md'), 'Edited by hand.')
+    const second = boot(root)
+    const [, again] = await second.waitFor(/desktop UI at (\S+)/)
+    expect(second.output()).not.toContain('first run')
+    expect((await state(again)).bots.map((b) => b.id)).toEqual(['assistant'])
+    expect(readFileSync(join(root, 'bots', 'assistant', 'prompt.md'), 'utf8')).toBe('Edited by hand.')
+    second.child.kill('SIGTERM')
+    await second.exited
+  }, 120_000)
+
+  it('keeps its control token across a restart, in a file only its owner can read, unless one is handed in', async () => {
+    const root = botHome()
+    const first = boot(root)
+    const [, url] = await first.waitFor(/desktop UI at (\S+)/)
+    first.child.kill('SIGTERM')
+    await first.exited
+    const token = url.split('token=')[1]
+    expect(token).toMatch(/^[0-9a-f]{48}$/)
+    expect(statSync(join(root, 'control-token')).mode & 0o777).toBe(0o600)
+
+    // Loosened by hand, or by a restore from a backup, it is tightened again.
+    chmodSync(join(root, 'control-token'), 0o644)
+    const second = boot(root)
+    const [, again] = await second.waitFor(/desktop UI at (\S+)/)
+    second.child.kill('SIGTERM')
+    await second.exited
+    // An open page keeps working through a restart only if this holds.
+    expect(again.split('token=')[1]).toBe(token)
+    expect(statSync(join(root, 'control-token')).mode & 0o777).toBe(0o600)
+
+    const handed = boot(root, { AGENTDA_API_TOKEN: 'handed-in-token' })
+    const [, mine] = await handed.waitFor(/desktop UI at (\S+)/)
+    expect(mine.endsWith('?token=handed-in-token')).toBe(true)
+    const status = (await fetch(`${mine.split('/?')[0]}/api/state`, { headers: { authorization: 'Bearer handed-in-token' } })).status
+    handed.child.kill('SIGTERM')
+    await handed.exited
+    expect(status).toBe(200)
+    // The stored one is left for the next run without it.
+    expect(readFileSync(join(root, 'control-token'), 'utf8')).toBe(token)
+  }, 120_000)
+
+  it('writes a new token into a file of its own, not into one others may already have open', async () => {
+    const root = botHome()
+    const path = join(root, 'control-token')
+    writeFileSync(path, 'not a token\n', { mode: 0o644 })
+    chmodSync(path, 0o644)
+    // Opened while the file was readable by anyone: a chmod afterwards does
+    // not take a handle back.
+    const held = openSync(path, 'r')
     const d = boot(root)
-    expect(await d.exited).toBe(1)
-    expect(d.output()).toContain('no bots found in')
+    const [, url] = await d.waitFor(/desktop UI at (\S+)/)
+    d.child.kill('SIGTERM')
+    await d.exited
+    const token = url.split('token=')[1]
+    const seen = readFileSync(held, 'utf8')
+    closeSync(held)
+    expect(seen.includes(token)).toBe(false)
+    expect(readFileSync(path, 'utf8')).toBe(token)
+    expect(statSync(path).mode & 0o777).toBe(0o600)
+  }, 120_000)
+
+  it('keeps a token handed in through the environment out of every process it starts, a bot’s own tools among them', async () => {
+    const root = botHome()
+    // A stand-in for the command --open runs, which writes down the token it
+    // inherited, if any.
+    const fake = join(root, 'fake-bin')
+    mkdirSync(fake)
+    for (const cmd of ['open', 'xdg-open']) writeFileSync(join(fake, cmd), '#!/bin/sh\necho "${AGENTDA_API_TOKEN:-none}" > "$OPENED"\n', { mode: 0o755 })
+    const opened = join(root, 'opened.txt')
+    const d = boot(root, { AGENTDA_API_TOKEN: 'handed-in-token', PATH: `${fake}:${process.env.PATH}`, OPENED: opened }, ['--open'])
+    const [, url] = await d.waitFor(/desktop UI at (\S+)/)
+    const started = Date.now()
+    while (!existsSync(opened) && Date.now() - started < 10_000) await new Promise((r) => setTimeout(r, 100))
+    const status = (await fetch(`${url.split('/?')[0]}/api/state`, { headers: { authorization: 'Bearer handed-in-token' } })).status
+    d.child.kill('SIGTERM')
+    await d.exited
+    expect(status).toBe(200)
+    expect(readFileSync(opened, 'utf8')).toBe('none\n')
+  }, 120_000)
+
+  it('opens the printed link once in the browser when started with --open', async () => {
+    const root = botHome()
+    // Stand-ins for the commands that open a browser, which write down what
+    // they were asked to open.
+    const fake = join(root, 'fake-bin')
+    mkdirSync(fake)
+    for (const cmd of ['open', 'xdg-open']) writeFileSync(join(fake, cmd), '#!/bin/sh\necho "$@" >> "$OPENED"\n', { mode: 0o755 })
+    const opened = join(root, 'opened.txt')
+    const d = boot(root, { PATH: `${fake}:${process.env.PATH}`, OPENED: opened }, ['--open'])
+    const [, url] = await d.waitFor(/desktop UI at (\S+)/)
+    const started = Date.now()
+    while (!existsSync(opened) && Date.now() - started < 10_000) await new Promise((r) => setTimeout(r, 100))
+    d.child.kill('SIGTERM')
+    await d.exited
+    expect(readFileSync(opened, 'utf8')).toBe(`${url}\n`)
+  }, 120_000)
+
+  // The chat page links to the control panel without the token, and the panel
+  // takes the one the tab keeps: every route either calls still asks for it.
+  it('serves the chat page at / and the control panel at /advanced without the token, and nothing they call', async () => {
+    const d = boot(botHome())
+    const [, url] = await d.waitFor(/desktop UI at (\S+)/)
+    const base = url.split('/?')[0]
+    const chat = await fetch(`${base}/`)
+    const advanced = await fetch(`${base}/advanced`)
+    const state = await fetch(`${base}/api/state`)
+    d.child.kill('SIGTERM')
+    await d.exited
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=[0-9a-f]+$/)
+    expect(chat.status).toBe(200)
+    expect(chat.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(advanced.status).toBe(200)
+    expect(advanced.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+    expect(state.status).toBe(401)
   }, 120_000)
 
   it('shuts down with its parent when the desktop shell asks it to', async () => {

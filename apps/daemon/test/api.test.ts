@@ -1,12 +1,19 @@
-import { request } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { Agent, request } from 'node:http'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ApprovalQueue, defaultPolicy, openDb, type Persona } from '@agentda/core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { ApprovalQueue, type ApprovalRequest, defaultPolicy, openDb, type Persona } from '@agentda/core'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ControlApi } from '../src/api'
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-api-'))
+// SYNTHETIC: the requests, bots and cards are made up. The API runs for real
+// on loopback, and nothing here reaches a model or a service.
+
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-api-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const persona = (id: string): Persona => ({
@@ -37,13 +44,13 @@ let n = 0
 async function serve(over: Partial<ConstructorParameters<typeof ControlApi>[0]> = {}) {
   const db = openDb(join(dir, `api${n++}.db`))
   const queue = new ApprovalQueue(db, {})
-  const sent: { bot: string; text: string }[] = []
+  const sent: { bot: string; text: string; literal?: boolean; clientId?: string; card?: string }[] = []
   const deps: ConstructorParameters<typeof ControlApi>[0] = {
     db,
     queue,
     personas: () => [persona('chief')],
     pending: () => [],
-    send: (bot, text) => void sent.push({ bot, text }),
+    send: (bot, text, opts) => void sent.push({ bot, text, ...opts }),
     setMode: () => {},
     pause: () => {},
     isPaused: () => false,
@@ -186,6 +193,45 @@ describe('control API', () => {
     await reader.cancel()
     await s.api.close()
   })
+
+  // A fetch-based reader gives up on a stream silent for 300 s, and what is
+  // emitted while it reconnects is lost: a wait on a card is often that long.
+  it('says something on a quiet stream every 25 s, without holding the process open, and stops when the stream does', async () => {
+    const s = await serve()
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const every = vi.spyOn(globalThis, 'setInterval')
+    try {
+      const res = await fetch(s.url('/api/events'), { headers: s.auth })
+      const reader = res.body!.getReader()
+      const dec = new TextDecoder()
+      expect(dec.decode((await reader.read()).value)).toContain(': connected')
+      const i = every.mock.calls.findIndex(([, ms]) => ms !== undefined && ms >= 25_000 && ms <= 30_000)
+      expect(i).toBeGreaterThanOrEqual(0)
+      expect((every.mock.results[i].value as NodeJS.Timeout).hasRef()).toBe(false)
+      vi.advanceTimersByTime(30_000)
+      expect(dec.decode((await reader.read()).value)).toBe(': ping\n\n')
+      await reader.cancel()
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+    } finally {
+      every.mockRestore()
+      vi.useRealTimers()
+      await s.api.close()
+    }
+  })
+
+  it('goes on quietly when an event comes after close() ended the streams but before they closed, rather than crash on the way out', async () => {
+    const s = await serve()
+    const res = await fetch(s.url('/api/events'), { headers: s.auth })
+    const reader = res.body!.getReader()
+    await reader.read()
+    const closed = s.api.close()
+    // A turn still streaming at shutdown does exactly this.
+    s.api.emit('activity', { kind: 'text', text: 'late' })
+    await closed
+    // A write after the end is reported a tick later, as an error nothing
+    // handles.
+    await new Promise((r) => setTimeout(r, 50))
+  })
 })
 
 describe('persona management over the API', () => {
@@ -275,6 +321,9 @@ describe('amendments and preview frames', () => {
     expect(res.decision).toBe('deny')
     expect(res.source).toBe('human-text')
     expect(res.reason).toContain('cc anna@example.com')
+    // Kept apart as well, for the note in the thread and the page that drew
+    // the card: they say a change was asked for, and which.
+    expect(res).toMatchObject({ by: 'desktop', amendment: 'cc anna@example.com' })
     await api2.close()
     await s.api.close()
   })
@@ -285,6 +334,34 @@ describe('amendments and preview frames', () => {
       fetch(s.url('/api/preview/chief'), { method: 'POST', headers: { authorization: `Bearer ${s.api.token}` }, body })
     expect((await post('" onerror="alert(1)')).status).toBe(400)
     expect((await post('/9j/4AAQSkZJRg==')).status).toBe(200)
+    await s.api.close()
+  })
+
+  // The page and the browser server keep their connection for the next
+  // request. Left half read, a body over the cap held it: the next request
+  // waited out the 5 s keep-alive timeout and was then reset.
+  it('reads a frame or a recording over the cap to its end, so the next request on that connection is answered', async () => {
+    const s = await serve()
+    const port = Number(new URL(s.url('/')).port)
+    const send = (agent: Agent, path: string, body?: string | Buffer) =>
+      new Promise<number | string>((resolve) => {
+        const req = request({ host: '127.0.0.1', port, path, agent, method: body ? 'POST' : 'GET', headers: s.auth }, (res) => {
+          res.resume()
+          res.on('end', () => resolve(res.statusCode ?? 0))
+        })
+        req.setTimeout(2000, () => req.destroy(new Error('no answer in 2 s')))
+        req.on('error', (err) => resolve(err.message))
+        req.end(body)
+      })
+    for (const [path, body] of [
+      ['/api/preview/chief', 'A'.repeat(4_200_000)],
+      ['/api/voice?bot=chief', Buffer.alloc(26_000_000)],
+    ] as const) {
+      const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+      expect(await send(agent, path, body), path).toBe(413)
+      expect(await send(agent, '/api/state'), path).toBe(200)
+      agent.destroy()
+    }
     await s.api.close()
   })
 
@@ -312,16 +389,28 @@ describe('amendments and preview frames', () => {
 })
 
 describe('what a credential is allowed to do', () => {
-  it('does not hand the control token to anyone who asks for the page', async () => {
+  it('serves both pages to anyone, because they are markup without the token, and keeps every route they call behind it', async () => {
     const s = await serve()
-    // The page is markup and nothing else. It used to be served with the token
-    // substituted into it, and without auth — so anything on the machine could
-    // read the secret that answers approvals.
-    const anonymous = await fetch(s.url('/'))
-    expect(anonymous.status).toBe(401)
+    // The page used to be served with the token substituted into it, and
+    // without auth, so anything on the machine could read the secret that
+    // answers approvals. Both pages are plain markup: a reload that lost its
+    // ?token= still gets a page that can say which link to open, and the
+    // chat page links to the control panel without the token in the address.
+    for (const path of ['/', '/advanced', '/index.html']) {
+      const page = await fetch(s.url(path))
+      expect(page.status, path).toBe(200)
+      expect((await page.text()).includes(s.api.token), path).toBe(false)
+    }
+    expect((await fetch(s.url('/api/state'))).status).toBe(401)
+    expect((await fetch(s.url('/api/chat/chief'))).status).toBe(401)
+    await s.api.close()
+  })
 
-    const page = await (await fetch(s.url('/'), { headers: s.auth })).text()
-    expect(page).not.toContain(s.api.token)
+  it('keeps the token it is given, so a restart does not strand the page that is open', async () => {
+    const s = await serve({ token: 'f'.repeat(48) })
+    expect(s.api.token).toBe('f'.repeat(48))
+    expect(s.api.url()).toContain(`?token=${'f'.repeat(48)}`)
+    expect((await fetch(s.url('/api/state'), { headers: { authorization: `Bearer ${'f'.repeat(48)}` } })).status).toBe(200)
     await s.api.close()
   })
 
@@ -413,6 +502,307 @@ describe('room routes (R10)', () => {
     expect((await (await fetch(s.url('/api/rooms/war/messages'), { headers: s.auth })).json()).messages[0].text).toBe('hi')
     expect((await (await fetch(s.url('/api/rooms/war/board'), { headers: s.auth })).json()).board).toBe('- decided')
     expect((await (await fetch(s.url('/api/rooms/war/stop'), { method: 'POST', headers: s.auth, body: '{}' })).json()).stopped).toBe(true)
+    await s.api.close()
+  })
+
+  it('answers 413 for a body over the size cap, as every other route does, and posts or creates nothing', async () => {
+    const done: string[] = []
+    const s = await serve({
+      rooms: {
+        list: () => [],
+        messages: () => [],
+        board: () => '',
+        post: (id) => (done.push(`post ${id}`), 'disc-1'),
+        stop: () => true,
+        create: (spec) => (done.push(`create ${spec.id}`), { id: spec.id }) as any,
+      },
+    })
+    for (const [path, body] of [
+      ['/api/rooms/war/post', { text: 'x'.repeat(1_200_000) }],
+      ['/api/rooms', { id: 'war', goal: 'x'.repeat(1_200_000) }],
+    ] as const) {
+      const res = await fetch(s.url(path), { method: 'POST', headers: s.auth, body: JSON.stringify(body) })
+      expect(res.status, path).toBe(413)
+      expect((await res.json()).error, path).toMatch(/too long/)
+    }
+    expect(done).toEqual([])
+    await s.api.close()
+  })
+})
+
+describe('the pages and what they are sent with', () => {
+  const nonceOf = (csp: string) => /script-src 'nonce-([^']+)'/.exec(csp)?.[1]
+
+  it('lets each page run only its own script and style, with a nonce that changes every time', async () => {
+    const s = await serve()
+    const first = await fetch(s.url('/advanced'), { headers: s.auth })
+    const csp = first.headers.get('content-security-policy') ?? ''
+    const nonce = nonceOf(csp)!
+    expect(nonce).toBeTruthy()
+    expect(csp).toContain(`style-src 'nonce-${nonce}'`)
+    expect(csp).toContain("default-src 'none'")
+    expect(csp).toContain("frame-ancestors 'none'")
+    expect(csp).toContain("connect-src 'self'")
+    // Every script and style tag the page has carries it, and nothing else
+    // in the page can run.
+    const html = await first.text()
+    const tags = html.match(/<(script|style)(?=[\s>])[^>]*>/gi) ?? []
+    expect(tags.length).toBeGreaterThanOrEqual(2)
+    for (const t of tags) expect(t).toContain(`nonce="${nonce}"`)
+
+    const again = nonceOf((await fetch(s.url('/advanced'), { headers: s.auth })).headers.get('content-security-policy') ?? '')
+    expect(again).not.toBe(nonce)
+    await s.api.close()
+  })
+
+  it('sends both pages uncached, unframed, unsniffed and without a referrer, since the address carries the token', async () => {
+    const s = await serve()
+    for (const res of [await fetch(s.url('/')), await fetch(s.url('/advanced'), { headers: s.auth })]) {
+      expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+      expect(res.headers.get('referrer-policy')).toBe('no-referrer')
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(res.headers.get('cache-control')).toBe('no-store')
+      expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'")
+      await res.text()
+    }
+    await s.api.close()
+  })
+
+  it('still answers the old address of the control panel, for a bookmark made before the chat page', async () => {
+    const s = await serve()
+    const res = await fetch(s.url('/index.html'), { headers: s.auth })
+    expect(res.status).toBe(200)
+    expect(await res.text()).toContain('<title>')
+    await s.api.close()
+  })
+})
+
+describe('sending from the chat page', () => {
+  const post = (s: Awaited<ReturnType<typeof serve>>, body: unknown) =>
+    fetch(s.url('/api/send'), { method: 'POST', headers: s.auth, body: JSON.stringify(body) })
+
+  it('passes literal and the page’s own id for the message through to the daemon', async () => {
+    const s = await serve()
+    expect((await post(s, { bot: 'chief', text: 'no', literal: true, clientId: 'c-1' })).status).toBe(202)
+    // Only a real true counts: "literal": "false" must not skip the card.
+    expect((await post(s, { bot: 'chief', text: 'yes', literal: 'false' })).status).toBe(202)
+    expect(s.sent).toEqual([
+      { bot: 'chief', text: 'no', literal: true, clientId: 'c-1' },
+      { bot: 'chief', text: 'yes' },
+    ])
+    await s.api.close()
+  })
+
+  // The page sends the card the person was reading along with what they typed.
+  it('turns a yes for a card that has closed since away in words, and neither logs it nor hands it to the model', async () => {
+    const s = await serve()
+    const grants = { ...defaultPolicy(), grants: ['*'] }
+    const here = s.queue.request({ bot: 'chief', chat: 'desktop:chief', tool: 'mcp__x__send', input: {} }, grants)
+    const there = s.queue.request({ bot: 'scout', chat: 'desktop:scout', tool: 'mcp__x__send', input: {} }, grants)
+    await new Promise((r) => setImmediate(r))
+    const [open] = s.queue.open({ chat: 'desktop:chief' })
+    const [elsewhere] = s.queue.open({ chat: 'desktop:scout' })
+    // A card answered already, and one open but in another thread: a card is
+    // open here, and it is not the one the person read.
+    for (const card of ['answered-already', elsewhere.id]) {
+      const refused = await post(s, { bot: 'chief', text: 'yes', card })
+      expect(refused.status).toBe(409)
+      expect((await refused.json()).error).toBe('that card was answered or ran out of time before this reached it, so this answer was not used')
+    }
+    expect(s.sent).toEqual([])
+    expect(s.queue.open()).toHaveLength(2)
+
+    expect((await post(s, { bot: 'chief', text: 'yes', card: open.id })).status).toBe(202)
+    // Words that are no answer, and words the page says are for the model, go
+    // on whatever card they name.
+    expect((await post(s, { bot: 'chief', text: 'what would it send?', card: 'answered-already' })).status).toBe(202)
+    expect((await post(s, { bot: 'chief', text: 'no', literal: true, card: 'answered-already' })).status).toBe(202)
+    expect(s.sent).toEqual([
+      { bot: 'chief', text: 'yes', card: open.id },
+      { bot: 'chief', text: 'what would it send?', card: 'answered-already' },
+      { bot: 'chief', text: 'no', literal: true, card: 'answered-already' },
+    ])
+    s.queue.denyAll()
+    await Promise.all([here, there])
+    await s.api.close()
+  })
+
+  it('reads a body of JSON null as an empty one, as it reads one that is not JSON, rather than fail with a server error', async () => {
+    const s = await serve()
+    const raw = (path: string) => fetch(s.url(path), { method: 'POST', headers: s.auth, body: 'null' })
+    const send = await raw('/api/send')
+    expect(send.status).toBe(404)
+    expect((await send.json()).error).toBe('no bot called ')
+    expect(await (await raw('/api/approve')).json()).toEqual({ settled: false })
+    expect(s.sent).toEqual([])
+    await s.api.close()
+  })
+
+  it('caps the client id, since it is stored with the message and echoed back', async () => {
+    const s = await serve()
+    await post(s, { bot: 'chief', text: 'hi', clientId: 'x'.repeat(5000) })
+    expect(s.sent[0].clientId).toHaveLength(200)
+    await s.api.close()
+  })
+
+  it('refuses an empty message and a bot that does not exist, instead of accepting work that goes nowhere', async () => {
+    const s = await serve()
+    const empty = await post(s, { bot: 'chief', text: '   ' })
+    expect(empty.status).toBe(400)
+    expect((await empty.json()).error).toMatch(/type a message/)
+    const nobody = await post(s, { bot: 'nobody', text: 'hi' })
+    expect(nobody.status).toBe(404)
+    expect(s.sent).toEqual([])
+    await s.api.close()
+  })
+
+  // A pasted log file is the likely way here. Cut off at the cap, the body
+  // used to parse as nothing, and the page said there was no such bot.
+  it('says a message is too long, rather than that there is none', async () => {
+    const s = await serve()
+    const res = await post(s, { bot: 'chief', text: 'x'.repeat(1_200_000) })
+    expect(res.status).toBe(413)
+    expect((await res.json()).error).toMatch(/too long/)
+    expect(s.sent).toEqual([])
+    // Just under the cap still goes through.
+    expect((await post(s, { bot: 'chief', text: 'x'.repeat(900_000) })).status).toBe(202)
+    await s.api.close()
+  })
+
+  // A long body arrives in pieces, and a character can be split between two.
+  it('passes a long message on with every character intact', async () => {
+    const s = await serve()
+    const text = '😀'.repeat(100_000)
+    expect((await post(s, { bot: 'chief', text })).status).toBe(202)
+    expect(s.sent[0].text.split('\uFFFD').length - 1).toBe(0)
+    expect(s.sent[0].text).toBe(text)
+    await s.api.close()
+  })
+})
+
+describe('the chat routes', () => {
+  const message = { id: 1, bot: 'chief', chat: 'desktop:chief', role: 'user' as const, text: 'hi', ts: 1, meta: { clientId: 'c-1' } }
+
+  it('reads a bot’s thread with whether it is busy and the cards a reply typed there would answer', async () => {
+    const card = (id: string, bot: string, chat: string) => ({ id, bot, chat, tool: 'mcp__github__issue_create', input: {}, reason: 'outbound', expiresAt: 5 })
+    // Its own card here; another bot's, raised answering a handoff in this
+    // thread; and its own from a Telegram chat, which belongs over there.
+    const cards = [card('a1', 'chief', 'desktop:chief'), card('a2', 'scout', 'desktop:chief'), card('a3', 'chief', '42')]
+    const s = await serve({ pending: () => cards, chat: { read: () => ({ messages: [message], busy: true }), clear: () => 0 } })
+    const res = await fetch(s.url('/api/chat/chief'), { headers: s.auth })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ messages: [message], busy: true, pending: cards.slice(0, 2) })
+    expect((await fetch(s.url('/api/chat/chief'))).status).toBe(401)
+    expect((await fetch(s.url('/api/chat/nobody'), { headers: s.auth })).status).toBe(404)
+    await s.api.close()
+  })
+
+  it('clears a thread, and says why not while the bot is still replying', async () => {
+    let busy = false
+    const s = await serve({
+      chat: {
+        read: () => ({ messages: [], busy }),
+        clear: () => {
+          if (busy) throw new Error('chief is in the middle of a reply: start a new conversation when it has finished')
+          return 3
+        },
+      },
+    })
+    const del = () => fetch(s.url('/api/chat/chief'), { method: 'DELETE', headers: s.auth })
+    expect(await (await del()).json()).toEqual({ cleared: 3 })
+    busy = true
+    const refused = await del()
+    expect(refused.status).toBe(409)
+    expect((await refused.json()).error).toMatch(/middle of a reply/)
+    await s.api.close()
+  })
+})
+
+// memory_write replaces the whole file. A card that showed only the new text
+// let a person approve "Dentist: Dr. Okafor" over "Manager: Lena Park" without
+// seeing that the manager would go.
+describe('what a memory card says it replaces', () => {
+  const memory = () => join(dir, 'chief', 'memory')
+  const note = (file: string, text: string) => {
+    mkdirSync(memory(), { recursive: true })
+    writeFileSync(join(memory(), file), text)
+  }
+  const card = (input: unknown, over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
+    id: 'c1',
+    bot: 'chief',
+    chat: 'desktop:chief',
+    tool: 'mcp__agentda__memory_write',
+    input,
+    reason: 'always-ask tool — requires approval even in auto',
+    expiresAt: 5,
+    ...over,
+  })
+
+  it('carries what the file holds now on the event and in both reads, read when the card is built so a reload sees the file as it is then', async () => {
+    note('people.md', 'Manager: Lena Park')
+    const open = card({ file: 'people.md', content: 'Dentist: Dr. Okafor' })
+    const s = await serve({ pending: () => [open], chat: { read: () => ({ messages: [], busy: true }), clear: () => 0 } })
+    const thread = async () => (await (await fetch(s.url('/api/chat/chief'), { headers: s.auth })).json()).pending
+    const state = async () => (await (await fetch(s.url('/api/state'), { headers: s.auth })).json()).pending
+    // The approval event is this same card: the daemon emits api.card(req).
+    expect(s.api.card(open)).toEqual({ ...open, replaces: 'Manager: Lena Park' })
+    expect(await thread()).toEqual([{ ...open, replaces: 'Manager: Lena Park' }])
+    expect(await state()).toEqual([{ ...open, replaces: 'Manager: Lena Park' }])
+    note('people.md', 'Manager: Lena Park\nGym: Tuesdays')
+    expect((await thread())[0].replaces).toBe('Manager: Lena Park\nGym: Tuesdays')
+    await s.api.close()
+  })
+
+  it('carries nothing for a file that is not there or is empty, since writing it then loses nothing', async () => {
+    note('empty.md', '')
+    const s = await serve()
+    for (const file of ['nobody-wrote-this.md', 'empty.md', 'empty']) {
+      const open = card({ file, content: 'Dentist: Dr. Okafor' })
+      expect(s.api.card(open), file).toEqual(open)
+    }
+    await s.api.close()
+  })
+
+  it('cuts a file over 2,000 characters there and says it was cut, and never through the middle of a character', async () => {
+    const s = await serve()
+    const replaces = (text: string) => {
+      note('long.md', text)
+      return s.api.card(card({ file: 'long.md', content: 'x' })).replaces
+    }
+    expect(replaces('a'.repeat(2000))).toBe('a'.repeat(2000))
+    expect(replaces('a'.repeat(2001))).toBe(`${'a'.repeat(2000)}…`)
+    // Each of these is two UTF-16 units: cut by units, the last one would
+    // show as a broken glyph, and half as many would be kept.
+    expect(replaces('😀'.repeat(2001))).toBe(`${'😀'.repeat(2000)}…`)
+    await s.api.close()
+  })
+
+  it('reads nothing outside the memory folder for a name the agentda server refuses, and nothing for a call that names no file', async () => {
+    note('people.md', 'Manager: Lena Park')
+    // What a name the server would refuse points at, were it read anyway.
+    writeFileSync(join(dir, 'chief', 'bot.md'), 'outside the memory folder')
+    writeFileSync(join(dir, 'x.md'), 'outside the bot')
+    // What a missing file, turned into a name, would find.
+    note('undefined.md', 'not this one either')
+    const s = await serve()
+    const refused = ['../bot.md', '../../x.md', join(dir, 'x.md'), 'sub/people.md', '..', '']
+    for (const file of refused) expect(s.api.card(card({ file, content: 'x' })).replaces, file).toBeUndefined()
+    // Only a string is a name. An array of one would turn into one.
+    for (const input of [{ content: 'x' }, { file: ['people.md'], content: 'x' }, null, 'people.md']) {
+      expect(s.api.card(card(input)).replaces, JSON.stringify(input)).toBeUndefined()
+    }
+    await s.api.close()
+  })
+
+  it('carries nothing for another tool, another bot’s folder, or a file that will not read, and never fails the card for it', async () => {
+    note('people.md', 'Manager: Lena Park')
+    mkdirSync(join(memory(), 'folder.md'), { recursive: true })
+    const s = await serve()
+    expect(s.api.card(card({ file: 'people.md' }, { tool: 'mcp__agentda__file_write' })).replaces).toBeUndefined()
+    expect(s.api.card(card({ file: 'people.md' }, { tool: 'mcp__notes__memory_write' })).replaces).toBeUndefined()
+    // A bot that is not loaded has no folder to look in.
+    expect(s.api.card(card({ file: 'people.md' }, { bot: 'scout' })).replaces).toBeUndefined()
+    expect(s.api.card(card({ file: 'folder.md', content: 'x' }))).toEqual(card({ file: 'folder.md', content: 'x' }))
     await s.api.close()
   })
 })

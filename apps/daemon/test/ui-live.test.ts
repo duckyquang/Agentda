@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ApprovalQueue, defaultPolicy, openDb, type Persona, type PersonaPatch } from '@agentda/core'
 import { type Browser, chromium, devices, type Page } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ControlApi } from '../src/api'
 
 // The desktop UI, loaded in a real browser against a real control API.
@@ -14,6 +14,9 @@ import { ControlApi } from '../src/api'
 // that pressing Approve settles the same queue a Telegram tap would. A page
 // that renders nothing answers every server-side test perfectly.
 //
+// SYNTHETIC: the bots, cards, messages and events are written here. No daemon,
+// model or vendor runs behind the API.
+//
 // Opt-in via AGENTDA_LIVE=1: it launches Chromium.
 const live = process.env.AGENTDA_LIVE === '1'
 
@@ -21,7 +24,11 @@ const live = process.env.AGENTDA_LIVE === '1'
 // stopwatch on Chromium's startup, not on the thing being tested.
 vi.setConfig({ testTimeout: 30_000 })
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-ui-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-ui-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 const persona = (id: string, over: Partial<Persona> = {}): Persona =>
@@ -63,7 +70,7 @@ let recordedSource = [
   'fragile = false',
   'expect = "text:Paid"',
 ].join('\n')
-const sent: { bot: string; text: string }[] = []
+const sent: { bot: string; text: string; card?: string; literal?: boolean }[] = []
 const patched: { bot: string; patch: PersonaPatch }[] = []
 const roomPosts: { id: string; text: string }[] = []
 const roomStops: string[] = []
@@ -75,7 +82,8 @@ const roomMsgs = [
 beforeAll(async () => {
   if (!live) return
   const db = openDb(join(dir, 'ui.db'))
-  queue = new ApprovalQueue(db, { timeoutMs: 60_000 })
+  // As the daemon has it: however a card is settled, the pages hear of it.
+  queue = new ApprovalQueue(db, { timeoutMs: 60_000, onResolved: (req, r) => api.emit('resolved', { id: req.id, decision: r.decision, source: r.source }) })
   db.prepare(
     `INSERT INTO audit_log (bot, chat, tool, input_json, decision, source, mode, reason)
      VALUES ('chief', 'c1', 'mcp__email__email_send', '{}', 'deny', 'timeout', 'ask', 'no answer before the timeout')`,
@@ -85,8 +93,14 @@ beforeAll(async () => {
     db,
     queue,
     personas: () => bots,
-    pending: () => queue.open(),
-    send: (bot, text) => void sent.push({ bot, text }),
+    // Oldest first, as the daemon keeps them.
+    pending: () => queue.open().reverse(),
+    // What sendToBot does with words typed in a bot's own thread: they answer
+    // the card they name, or its newest, unless they are for the model.
+    send: (bot, text, opts) => {
+      sent.push({ bot, text, ...opts })
+      if (!opts?.literal) queue.answerByText(text, { chat: `desktop:${bot}`, card: opts?.card }, 'desktop')
+    },
     voiceNote: async () => 'transcribed',
     setMode: () => {},
     pause: () => {},
@@ -127,12 +141,45 @@ beforeAll(async () => {
   await api.listen(0)
   browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.AGENTDA_CHROMIUM })
   page = await browser.newPage()
+  await page.route('**/api/state', async (route) => {
+    await stateHeld
+    await route.continue()
+  })
   page.on('pageerror', (err) => {
     throw new Error(`the page threw: ${err.message}`)
   })
-  await page.goto(api.url())
+  page.on('console', (m) => {
+    if (/Content Security Policy/i.test(m.text())) refused.push(m.text())
+  })
+  // The control panel lives at /advanced now; / is the chat page.
+  await page.goto(advanced())
   await page.waitForSelector('.bot')
 }, 180_000)
+
+// What Chromium refused to run or load under the page's content security
+// policy. The panel builds its markup by hand, so a handler or a style the
+// policy does not allow would show up here and nowhere else.
+const refused: string[] = []
+const advanced = () => api.url().replace('/?', '/advanced?')
+const origin = () => api.url().split('/?')[0]
+
+// A card raised for chief the way a gated call raises one.
+async function raise(chat: string, input: unknown, tool = 'mcp__email__email_send') {
+  const settled = queue.request({ bot: 'chief', chat, tool, input }, { ...defaultPolicy(), grants: ['*'] })
+  await new Promise((r) => setImmediate(r))
+  return { req: queue.open()[0], settled }
+}
+
+// The panel reads /api/state every 15 s and draws every open card it finds, so
+// a read landing mid-test would draw one the test needs it not to have drawn.
+// The route that waits on this is set once: unrouting it with a read still
+// held leaves the next route on the page catching nothing.
+let stateHeld = Promise.resolve()
+function holdState() {
+  let open!: () => void
+  stateHeld = new Promise<void>((r) => (open = r))
+  onTestFinished(() => open())
+}
 
 afterAll(async () => {
   await browser?.close()
@@ -200,6 +247,125 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     const res = await pending
     expect(res.decision).toBe('deny')
     expect(res.reason).toContain('cc anna@example.com')
+  })
+
+  // The daemon gives a yes that names no card to the newest one open, which
+  // may be one this panel has not drawn yet.
+  it('names the card a typed yes is for, the newest this bot’s thread shows, so one the panel has not drawn can’t take it', async () => {
+    holdState()
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    const unseen = await raise('desktop:chief', { to: 'everyone@example.com' })
+    await page.fill('#text', 'yes')
+    await page.click('#composer button.primary')
+    await expect.poll(() => sent.at(-1)?.text, { timeout: 10_000 }).toBe('yes')
+    expect(sent.at(-1)).toEqual({ bot: 'chief', text: 'yes', card: req.id })
+    await expect(settled).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    expect(queue.open().map((r) => r.id)).toEqual([unseen.req.id])
+    queue.settle(unseen.req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+    await page.waitForSelector('.card', { state: 'detached' })
+  })
+
+  it('gives typed words to the model when this bot’s thread shows no card, and leaves open the cards it has not drawn', async () => {
+    holdState()
+    // Shown here, but asked in a Telegram chat, which nothing typed here answers.
+    const there = await raise('telegram:1', { to: 'anna@example.com' })
+    api.emit('approval', api.card(there.req))
+    await page.waitForSelector(`[data-approve="${there.req.id}"]`)
+    const unseen = await raise('desktop:chief', { to: 'everyone@example.com' })
+    await page.fill('#text', 'ok')
+    await page.click('#composer button.primary')
+    await expect.poll(() => sent.at(-1)?.text, { timeout: 10_000 }).toBe('ok')
+    expect(sent.at(-1)).toEqual({ bot: 'chief', text: 'ok', literal: true })
+    expect(queue.open().map((r) => r.id)).toEqual([unseen.req.id, there.req.id])
+    for (const { req } of [there, unseen]) queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+    await page.waitForSelector('.card', { state: 'detached' })
+  })
+
+  it('says in the thread why a typed answer was not used, in the daemon’s words, when its card closed on the way', async () => {
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    let posting!: () => void
+    const posted = new Promise<void>((r) => (posting = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/api/send', async (route) => {
+      posting()
+      await held
+      await route.continue()
+    })
+    const asked = sent.length
+    await page.fill('#text', 'yes')
+    await page.click('#composer button.primary')
+    await posted
+    // Its time runs out while the answer is on its way.
+    queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
+    await settled
+    release()
+    await page.locator('.msg.sys', { hasText: 'that card was answered or ran out of time before this reached it' }).waitFor({ timeout: 10_000 })
+    expect(sent.length).toBe(asked)
+    await page.unroute('**/api/send')
+  })
+
+  // Approving a note replaces the whole file, so what the file held goes.
+  it('shows on a memory card what the note would be written over, as text, here and on a panel opened later', async () => {
+    mkdirSync(join(dir, 'chief', 'memory'), { recursive: true })
+    writeFileSync(join(dir, 'chief', 'memory', 'people.md'), 'Manager: Lena <b>Park</b>\n')
+    const { req, settled } = await raise('desktop:chief', { file: 'people.md', content: 'Dentist: Dr. Okafor' }, 'mcp__agentda__memory_write')
+    api.emit('approval', api.card(req))
+    const was = async (p: Page) => {
+      const card = p.locator('.card', { has: p.locator(`[data-approve="${req.id}"]`) })
+      await card.waitFor()
+      return [await card.locator('.who').last().textContent(), (await card.locator('pre').allTextContents()).slice(1), await card.locator('b').count()]
+    }
+    const shown = ['Replaces what people.md holds now:', ['Manager: Lena <b>Park</b>\n'], 0]
+    expect(await was(page)).toEqual(shown)
+    const later = await browser.newPage()
+    await later.goto(advanced())
+    await later.locator('.bot', { hasText: 'Chief' }).click()
+    expect(await was(later)).toEqual(shown)
+    await later.close()
+    await page.click(`[data-deny="${req.id}"]`)
+    await expect(settled).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  // Either would show something other than what Approve sends: a direction
+  // mark turns an address around, and a payload cut short hides how it ends.
+  it('shows a card’s payload whole and in the order it is in, whatever direction marks it carries', async () => {
+    const end = 'Then wire the balance to the account below.'
+    const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com\u202Emoc.elpmaxe@kcam', body: `${'Notes from the call. '.repeat(250)}${end}` })
+    api.emit('approval', api.card(req))
+    const card = page.locator('.card', { has: page.locator(`[data-approve="${req.id}"]`) })
+    const shown = await card.locator('pre').textContent()
+    expect(shown).toContain('"to": "anna@example.com(direction mark)moc.elpmaxe@kcam"')
+    expect(shown).toContain(end)
+    expect(await card.textContent()).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/)
+    await page.click(`[data-deny="${req.id}"]`)
+    await expect(settled).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  it('links back to the chat from its header, since the desktop window has no back button', async () => {
+    const p = await browser.newPage()
+    await p.goto(advanced())
+    await p.waitForSelector('.bot')
+    const back = p.locator('header').getByRole('link', { name: 'Back to chat' })
+    expect(await back.getAttribute('href', { timeout: 5_000 })).toBe('/')
+    await back.click()
+    await p.waitForURL(`${origin()}/`)
+    // The chat page finds the token in this tab's session, where the panel left it.
+    expect(await p.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(new URL(api.url()).searchParams.get('token'))
+    await p.close()
+  })
+
+  it('forgets a token the daemon refuses and goes to the page that says which link to open, rather than showing no bots', async () => {
+    const p = await browser.newPage()
+    await p.goto(`${origin()}/advanced?token=${'0'.repeat(48)}`)
+    await p.waitForURL(`${origin()}/`, { timeout: 10_000 })
+    await p.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
+    expect(await p.evaluate(() => sessionStorage.getItem('agentda-token'))).toBeNull()
+    await p.close()
   })
 
   it('opens a room: transcript with speakers, live messages, posting, board and stop', async () => {
@@ -301,7 +467,10 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     const small = await phone.newPage()
     const errors: string[] = []
     small.on('pageerror', (e) => errors.push(e.message))
-    await small.goto(api.url())
+    small.on('console', (m) => {
+      if (/Content Security Policy/i.test(m.text())) refused.push(m.text())
+    })
+    await small.goto(advanced())
     await small.waitForSelector('.bot')
     await small.locator('.bot').first().click()
 
@@ -330,6 +499,56 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await expect(pending).resolves.toMatchObject({ decision: 'allow' })
     expect(errors).toEqual([])
     await phone.close()
+  })
+
+  // Last, so it covers everything the tests above made the page do.
+  it('did all of the above under its content security policy without breaking it once', async () => {
+    expect(refused).toEqual([])
+    // And the policy is in force: an image from anywhere else is refused, not
+    // fetched. 192.0.2.1 is a documentation address nothing answers on.
+    await page.evaluate(() => {
+      const img = document.createElement('img')
+      img.src = 'http://192.0.2.1/x.png'
+      document.body.append(img)
+    })
+    await expect.poll(() => refused.length, { timeout: 10_000 }).toBe(1)
+    expect(refused[0]).toMatch(/img-src/)
+  })
+
+  it('runs no script that reaches either page some other way, as a tag or as a handler in markup', async () => {
+    // What a bot's reply or an email subject could carry onto the page.
+    const inject = () => {
+      const holder = document.createElement('div')
+      holder.innerHTML = `<img src="data:," onerror="window.ran = (window.ran ?? '') + 'handler '">`
+      document.body.append(holder)
+      const s = document.createElement('script')
+      s.textContent = `window.ran = (window.ran ?? '') + 'script '`
+      document.body.append(s)
+    }
+    const ran = (p: Page) => p.evaluate(() => (window as unknown as { ran?: string }).ran)
+    const watched = async (url: string) => {
+      const p = await browser.newPage()
+      const said: string[] = []
+      p.on('console', (m) => void said.push(m.text()))
+      await p.goto(url)
+      return { p, said }
+    }
+
+    // On a page with no policy the same injection runs both ways, so a pass
+    // below is the policy at work and not an injection that never fires.
+    const blank = await browser.newPage()
+    await blank.evaluate(inject)
+    await expect.poll(() => ran(blank), { timeout: 10_000 }).toBe('script handler ')
+
+    for (const { p, said } of [await watched(advanced()), await watched(api.url().split('?')[0])]) {
+      await p.evaluate(inject)
+      await expect.poll(() => said.filter((s) => /Content Security Policy/.test(s)).length, { timeout: 10_000 }).toBe(2)
+      expect(said.some((s) => /inline script/.test(s))).toBe(true)
+      expect(said.some((s) => /inline event handler/.test(s))).toBe(true)
+      expect(await ran(p)).toBeUndefined()
+      await p.close()
+    }
+    await blank.close()
   })
 })
 

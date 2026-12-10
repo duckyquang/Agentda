@@ -3,22 +3,49 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { amendmentReason } from '@agentda/core'
-import type { ApprovalQueue, ApprovalRequest, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec } from '@agentda/core'
+import { amendmentReason, parseApprovalReply, safeMemoryName } from '@agentda/core'
+import type { ApprovalQueue, ApprovalRequest, ChatMessage, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec } from '@agentda/core'
+import type { Setup } from './setup'
+
+// An open approval as a page is shown it. replaces: what the memory file a
+// memory_write would replace holds now.
+export type Card = ApprovalRequest & { replaces?: string }
 
 // Loopback-only control API for the desktop app.
 //
-// Bound to 127.0.0.1 and gated on a per-run bearer token: anything else on the
-// machine could otherwise read the audit log and, worse, answer approvals.
-// Same reasoning as the gate's own server.
+// Bound to 127.0.0.1 and gated on a bearer token: anything else on the machine
+// could otherwise read the audit log and, worse, answer approvals. Same
+// reasoning as the gate's own server.
 export interface ApiDeps {
+  // The daemon keeps one across restarts, so an open page and the link it
+  // printed keep working. Without one the API makes its own for this run.
+  token?: string
   db: Db
   queue: ApprovalQueue
   personas: () => Persona[]
   pending: () => ApprovalRequest[]
   // Fire-and-forget: a turn can wait minutes on a human, so the reply comes
   // back over the event stream rather than holding an HTTP request open.
-  send: (botId: string, text: string) => void
+  // literal: the text goes to the model even when it reads like an answer to
+  // an open approval card. clientId comes back on the logged message, so the
+  // page can match it to the one it drew before the server answered. card:
+  // the card the person was reading, which a typed answer is for.
+  send: (botId: string, text: string, opts?: { literal?: boolean; clientId?: string; card?: string }) => void
+  // The setup page's routes. Optional so a client built before it constructs.
+  setup?: Setup
+  // A bot's desktop thread as the daemon logged it. busy: a turn of this bot
+  // runs or waits, in any chat. running: the turn under way in this thread,
+  // if any, with its tool steps, the text streamed so far, and the seq of the
+  // newest of its activity events these hold. clear() starts a new
+  // conversation and throws while a turn is running.
+  chat?: {
+    read: (botId: string) => {
+      messages: ChatMessage[]
+      busy: boolean
+      running?: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number }
+    }
+    clear: (botId: string) => number
+  }
   // A voice note from the desktop mic. Same destination as typed text once it
   // has been transcribed — including answering an open approval card.
   voiceNote: (botId: string, audio: Buffer) => Promise<string>
@@ -82,8 +109,28 @@ const ALLOWED_HOSTS = [
     .filter(Boolean),
 ]
 
+// The pages run their own script and style and nothing else. Each response
+// gets a fresh nonce, written onto the page's own <script> and <style> tags,
+// so markup that ends up in the page some other way (a bot's reply, an email
+// subject) cannot run, and nothing loads from anywhere but here.
+const csp = (nonce: string) =>
+  [
+    "default-src 'none'",
+    `script-src 'nonce-${nonce}'`,
+    `style-src 'nonce-${nonce}'`,
+    // Both pages put style="" on elements they build. An attribute cannot
+    // carry a nonce, and styling cannot reach anything img-src forbids.
+    "style-src-attr 'unsafe-inline'",
+    // The bot-screen preview is a data: JPEG.
+    "img-src 'self' data:",
+    "connect-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ')
+
 export class ControlApi {
-  readonly token = randomBytes(24).toString('hex')
+  readonly token: string
   // A separate, narrower secret per bot, handed to that bot's browser server so
   // it can post frames. It is NOT the control token: the browser server is a
   // subprocess of the provider CLI running the bot's own turn, so a bot that
@@ -101,10 +148,14 @@ export class ControlApi {
   private browserControl = new Map<string, BrowserControl>()
 
   constructor(private deps: ApiDeps) {
+    this.token = deps.token ?? randomBytes(24).toString('hex')
     this.server = createServer((req, res) => void this.handle(req, res).catch((err) => {
       // A thrown handler must answer the request and leave the daemon standing.
+      // Only a body over the cap has a status of its own: any other an error
+      // carries came from somewhere else, and a vendor's 401 passed on would
+      // lock the page out.
       try {
-        if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' })
+        if (!res.headersSent) res.writeHead((err as { status?: number }).status === 413 ? 413 : 500, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: (err as Error).message }))
       } catch {
         // client already gone
@@ -161,6 +212,16 @@ export class ControlApi {
       // here is a red console error on every page load for nothing.
       if (req.method === 'GET' && url.pathname === '/favicon.ico') return void res.writeHead(204).end()
 
+      // Both pages are served without the token. Each is markup and script
+      // with nothing secret in it: the token is in the link the daemon
+      // printed, never in a page, and every route a page calls still asks for
+      // it. Served openly, a bookmark or a reload that lost its ?token= gets a
+      // page that can say which link to open, where a 401 would be a blank
+      // window, and the control panel needs no token in its address: it reads
+      // the one the chat page keeps for the tab.
+      if (req.method === 'GET' && url.pathname === '/') return this.page(res, 'chat.html')
+      if (req.method === 'GET' && (url.pathname === '/advanced' || url.pathname === '/index.html')) return this.page(res, 'index.html')
+
       // EventSource cannot set headers, so the stream authenticates by query
       // param. Same secret either way.
       const presented = req.headers.authorization?.replace(/^Bearer /, '') ?? url.searchParams.get('token')
@@ -174,17 +235,59 @@ export class ControlApi {
 
       if (!scoped && presented !== this.token) return void json(401, { error: 'unauthorized' })
 
-      // The page itself is markup and carries no secret — the token comes from
-      // the URL the daemon printed. Serving it without a token used to hand the
-      // control secret to anything on the machine that asked for the page.
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      // Connecting a model and services from the page. Before the shared POST
+      // block below, which reads the body for routes that all want it.
+      if (url.pathname === '/api/setup' || url.pathname.startsWith('/api/setup/')) {
+        const setup = this.deps.setup
+        if (!setup) return void json(404, { error: 'not found' })
+        const path = url.pathname.slice('/api/setup'.length)
+        const keyRoute = /^\/provider\/([\w-]+)$/.exec(path)
         try {
-          return void res
-            .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-            .end(readFileSync(join(UI_DIR, 'index.html'), 'utf8'))
-        } catch {
-          return void res.writeHead(404).end('desktop UI not found')
+          if (req.method === 'GET' && path === '') return void json(200, await setup.status())
+          if (req.method === 'POST' && path === '/check') return void json(200, await setup.check())
+          if (req.method === 'POST' && path === '/provider') {
+            const body = await readBody(req)
+            return void json(200, await setup.saveKey(String(body.provider ?? ''), String(body.key ?? '')))
+          }
+          if (req.method === 'POST' && path === '/use') {
+            const body = await readBody(req)
+            return void json(200, await setup.use(String(body.provider ?? ''), body.model ? String(body.model) : undefined))
+          }
+          if (req.method === 'DELETE' && keyRoute) return void json(200, setup.removeKey(keyRoute[1]))
+          if (req.method === 'POST' && path === '/github') return void json(200, await setup.connectGithub(String((await readBody(req)).token ?? '')))
+          if (req.method === 'DELETE' && path === '/github') return void json(200, setup.disconnectGithub())
+          if (req.method === 'POST' && path === '/google/client') return void json(200, setup.saveGoogleClient(await readBody(req)))
+          if (req.method === 'POST' && path === '/google/connect') return void json(200, await setup.connectGoogle())
+          if (req.method === 'DELETE' && path === '/google') return void json(200, setup.disconnectGoogle(url.searchParams.get('client') === '1'))
+        } catch (err) {
+          // 409 is the one status setup chooses: a value from the environment
+          // that the page cannot remove. 413 is a body over the cap, as on
+          // every route. Anything else the person can fix.
+          const e = err as Error & { status?: number; kind?: string }
+          return void json(e.status === 409 || e.status === 413 ? e.status : 400, { error: e.message, ...(e.kind && { kind: e.kind }) })
         }
+        return void json(404, { error: 'not found' })
+      }
+
+      const chatRoute = /^\/api\/chat\/([\w-]+)$/.exec(url.pathname)
+      if (chatRoute && this.deps.chat) {
+        const bot = chatRoute[1]
+        if (!this.deps.personas().some((p) => p.id === bot)) return void json(404, { error: `no bot called ${bot}` })
+        if (req.method === 'GET') {
+          // The cards waiting in this thread, which are the ones a reply typed
+          // here answers: another bot's raised while answering a handoff here
+          // among them, and this bot's from a chat bridge not.
+          const pending = this.deps.pending().filter((r) => r.chat === `desktop:${bot}`).map((r) => this.card(r))
+          return void json(200, { ...this.deps.chat.read(bot), pending })
+        }
+        if (req.method === 'DELETE') {
+          try {
+            return void json(200, { cleared: this.deps.chat.clear(bot) })
+          } catch (err) {
+            return void json(409, { error: (err as Error).message })
+          }
+        }
+        return void json(405, { error: 'GET or DELETE' })
       }
 
       const botRoute = /^\/api\/bots\/([\w-]+)(\/token)?$/.exec(url.pathname)
@@ -201,7 +304,7 @@ export class ControlApi {
             tools: { browser: p.browser, email: p.email, memory: p.agentdaTools },
             ownIdentity: this.deps.tokenIds().includes(p.id),
           })),
-          pending: this.deps.pending().map((r) => ({ id: r.id, bot: r.bot, tool: r.tool, input: r.input, reason: r.reason })),
+          pending: this.deps.pending().map((r) => this.card(r)),
         })
       }
 
@@ -306,11 +409,11 @@ export class ControlApi {
       if (previewRoute && req.method === 'POST' && !previewRoute[2]) {
         // CDP hands us base64 JPEG already, so it travels as-is: decoding it
         // here only to re-encode it for the browser would be work for nobody.
+        // Read to the end past the cap as well: a body left half read holds
+        // its connection, and the next request sent down it is never answered.
         let jpeg = ''
-        for await (const c of req) {
-          jpeg += c
-          if (jpeg.length > 4_000_000) return void json(413, { error: 'frame too large' })
-        }
+        for await (const c of req) if (jpeg.length <= 4_000_000) jpeg += c
+        if (jpeg.length > 4_000_000) return void json(413, { error: 'frame too large' })
         // The page renders this straight into an <img src>, so it has to be
         // base64 and nothing else.
         if (!/^[A-Za-z0-9+/=]*$/.test(jpeg)) return void json(400, { error: 'frame must be base64' })
@@ -337,11 +440,12 @@ export class ControlApi {
         const bot = url.searchParams.get('bot') ?? ''
         const chunks: Buffer[] = []
         let size = 0
+        // To the end, as a frame is.
         for await (const c of req) {
           size += (c as Buffer).length
-          if (size > 25_000_000) return void json(413, { error: 'that recording is too long' })
-          chunks.push(c as Buffer)
+          if (size <= 25_000_000) chunks.push(c as Buffer)
         }
+        if (size > 25_000_000) return void json(413, { error: 'that recording is too long' })
         try {
           return void json(200, { text: await this.deps.voiceNote(bot, Buffer.concat(chunks)) })
         } catch (err) {
@@ -368,7 +472,7 @@ export class ControlApi {
           }
           if (roomRoute && req.method === 'POST' && roomRoute[2] === 'stop') return void json(200, { stopped: rooms.stop(roomRoute[1]) })
         } catch (err) {
-          return void json(400, { error: (err as Error).message })
+          return void json((err as { status?: number }).status === 413 ? 413 : 400, { error: (err as Error).message })
         }
         return void json(405, { error: 'method not allowed' })
       }
@@ -397,7 +501,7 @@ export class ControlApi {
           const ok = this.deps.queue.settle(
             body.id,
             amending
-              ? { decision: 'deny', source: 'human-text', reason: amendmentReason(amending), by: 'desktop' }
+              ? { decision: 'deny', source: 'human-text', reason: amendmentReason(amending), by: 'desktop', amendment: amending }
               : { decision: body.decision === 'allow' ? 'allow' : 'deny', source: 'human-tap', by: 'desktop' },
           )
           return void json(200, { settled: ok })
@@ -414,7 +518,20 @@ export class ControlApi {
           return void json(200, { paused: this.deps.isPaused() })
         }
         if (url.pathname === '/api/send') {
-          this.deps.send(body.bot, String(body.text ?? ''))
+          const bot = String(body.bot ?? '')
+          const text = String(body.text ?? '')
+          if (!this.deps.personas().some((p) => p.id === bot)) return void json(404, { error: `no bot called ${bot}` })
+          if (!text.trim()) return void json(400, { error: 'type a message first' })
+          const clientId = typeof body.clientId === 'string' && body.clientId ? body.clientId.slice(0, 200) : undefined
+          const literal = body.literal === true
+          const card = typeof body.card === 'string' && body.card ? body.card : undefined
+          // An answer to a card that has closed since the person read it is
+          // for nothing: a newer card they have not seen must not take it,
+          // and the model must not hear it as words.
+          if (card && !literal && parseApprovalReply(text) && !this.deps.queue.open({ chat: `desktop:${bot}` }).some((r) => r.id === card)) {
+            return void json(409, { error: 'that card was answered or ran out of time before this reached it, so this answer was not used' })
+          }
+          this.deps.send(bot, text, { ...(literal && { literal }), ...(clientId && { clientId }), ...(card && { card }) })
           return void json(202, { accepted: true })
         }
         if (url.pathname === '/api/bots') {
@@ -446,10 +563,19 @@ export class ControlApi {
       if (req.method === 'GET' && url.pathname === '/api/events') {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
         res.write(': connected\n\n') // flush headers so the client knows it is live
-        const push = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        // Ended by close() but not closed yet, a write raises an error nothing
+        // handles, and that takes the daemon down on its way out.
+        const send = (chunk: string) => res.writableEnded || res.write(chunk)
+        const push = (event: string, data: unknown) => send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+        // A quiet stream still says something: a fetch-based reader gives up
+        // on one silent for 300 s, and what is emitted while it reconnects is
+        // lost.
+        const beat = setInterval(() => send(': ping\n\n'), 25_000)
+        beat.unref()
         this.listeners.add(push)
         this.streams.add(res)
         req.on('close', () => {
+          clearInterval(beat)
           this.listeners.delete(push)
           this.streams.delete(res)
         })
@@ -457,6 +583,53 @@ export class ControlApi {
       }
 
       json(404, { error: 'not found' })
+    }
+  }
+
+  private page(res: import('node:http').ServerResponse, file: string): void {
+    let html: string
+    try {
+      html = readFileSync(join(UI_DIR, file), 'utf8')
+    } catch {
+      return void res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('desktop UI not found')
+    }
+    const nonce = randomBytes(16).toString('base64')
+    res
+      .writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': csp(nonce),
+        // The address carries the token: no page this one links to gets it.
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      })
+      .end(html.replace(/<(script|style)(?=[\s>])/gi, `<$1 nonce="${nonce}"`))
+  }
+
+  // The one way a card is built, for the event that raises it and for both
+  // reads. A memory note replaces its whole file, so that card also carries
+  // what the file holds now, read as the card is built: approving it drops
+  // whatever the new text leaves out, and the person should see what that is.
+  // An empty file has nothing to drop.
+  card(req: ApprovalRequest): Card {
+    const { id, bot, chat, tool, input, reason, expiresAt } = req
+    const file = (input as { file?: unknown } | null)?.file
+    const replaces = tool === 'mcp__agentda__memory_write' && typeof file === 'string' ? this.memoryNow(bot, file) : undefined
+    return { id, bot, chat, tool, input, reason, expiresAt, ...(replaces && { replaces }) }
+  }
+
+  // Found the way the agentda server finds it. A name that server refuses,
+  // or a file that is not there or will not read, has nothing to show.
+  private memoryNow(bot: string, file: string): string | undefined {
+    const dir = this.deps.personas().find((p) => p.id === bot)?.dir
+    if (!dir) return undefined
+    try {
+      const text = readFileSync(join(dir, 'memory', safeMemoryName(file)), 'utf8')
+      // Cut between characters: half an emoji shows as a broken glyph.
+      const chars = Array.from(text)
+      return chars.length > 2000 ? `${chars.slice(0, 2000).join('')}…` : text
+    } catch {
+      return undefined
     }
   }
 
@@ -522,15 +695,23 @@ export class ControlApi {
   }
 }
 
-async function readBody(req: { on: (e: string, f: (c?: unknown) => void) => void }): Promise<any> {
-  return new Promise((resolve) => {
+// A body over the cap is refused in words. Cut off, it parsed as nothing, and
+// a long pasted message came back as "no bot called" or "type a message first".
+async function readBody(req: import('node:http').IncomingMessage): Promise<any> {
+  // Decoded as one stream: a chunk at a time, a character split between two
+  // chunks came out as replacement characters.
+  req.setEncoding('utf8')
+  return new Promise((resolve, reject) => {
     let raw = ''
-    req.on('data', (c) => {
+    let over = false
+    req.on('data', (c: string) => {
       if (raw.length < 1_000_000) raw += c
+      else over = true
     })
     req.on('end', () => {
+      if (over) return reject(Object.assign(new Error('that is too long to send in one go: the most is about 1 MB'), { status: 413 }))
       try {
-        resolve(JSON.parse(raw || '{}'))
+        resolve(JSON.parse(raw || '{}') ?? {})
       } catch {
         resolve({})
       }

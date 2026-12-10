@@ -1,5 +1,6 @@
+import { spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,13 +8,18 @@ import {
   ApprovalQueue,
   type ApprovalRequest,
   archivePersona,
+  ChatLog,
+  type ChatMessage,
   createPersona,
   HookServer,
   DirWatch,
+  installPersona,
   type LiveChecklist,
   loadPacks,
   type Pack,
+  type ProviderAdapter,
   RateLimiter,
+  SecretStore,
   TriggerSecrets,
   verifyWebhook,
   watchPrompt,
@@ -23,15 +29,16 @@ import {
   missingEnv,
   openDb,
   Owners,
-  parseHandoffs,
   type Persona,
   refuseReplayOnCodex,
+  type Resolution,
   Scheduler,
   SessionStore,
   setPersonaMode,
   TokenStore,
   transcribe,
   tryHandoff,
+  type TurnResult,
   TurnRunner,
   updatePersona,
   voiceConfigFromEnv,
@@ -39,24 +46,46 @@ import {
 } from '@agentda/core'
 import { ClaudeAdapter } from '@agentda/provider-claude'
 import { CodexAdapter } from '@agentda/provider-codex'
-import { AnthropicClient, ApiAdapter, GeminiClient, OpenAICompatClient } from '@agentda/provider-api'
+import { ApiAdapter, ollamaAdapter } from '@agentda/provider-api'
 import { ReplayAdapter } from '@agentda/watch'
-import { connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
+import { CONNECTORS, connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
 import { ControlApi } from './api'
+import { briefing } from './briefing'
 import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
 import { planDispatch, Serial, type Speaker, Speakers } from './routing'
+import { ownServers } from './servers'
+import { Setup } from './setup'
 import { createBridge } from './telegram'
 
 const home = process.env.AGENTDA_HOME ?? join(homedir(), '.agentda')
+mkdirSync(home, { recursive: true })
 const db = openDb(join(home, 'agentda.db'))
 const sessions = new SessionStore(join(home, 'agentda.db'))
 const owners = new Owners(db)
 // Bot tokens live here rather than in bot.toml: a bot directory is meant to be
 // copied and shared, a token is a password.
 const tokens = new TokenStore(join(home, 'telegram.json'))
+// API keys and service tokens saved from the setup page. They reach the code
+// that uses them through env() and are never put in process.env, which every
+// child process inherits whole, the vendor CLIs among them. A value saved
+// here wins over one from the shell.
+const secrets = new SecretStore(join(home, 'secrets.json'))
+const env = () => secrets.env()
+
+// A promise nobody handled is a bug, but not one worth dropping every open
+// conversation for. Said with any credential blanked out: a fetch error can
+// quote the header it would not send.
+process.on('unhandledRejection', (err) => {
+  let text = err instanceof Error ? (err.stack ?? err.message) : String(err)
+  for (const [k, v] of Object.entries(env())) {
+    if (v && v.length >= 8 && /KEY|TOKEN|SECRET|PASS/.test(k)) text = text.split(v).join('[hidden]')
+  }
+  console.error(`unhandled rejection, carrying on: ${text}`)
+})
+
 const botsDir = process.env.AGENTDA_BOTS ?? join(home, 'bots')
 // Rooms are folders too, next to the bots they seat.
 const roomsDir = process.env.AGENTDA_ROOMS ?? join(home, 'rooms')
@@ -75,24 +104,68 @@ const packDirs = [join(repoRoot, 'packs'), join(home, 'packs')]
 // for a server they prefer.
 const allPacks = (): Pack[] => {
   const byId = new Map<string, Pack>()
-  for (const p of connectorPacks({ command: process.execPath, args: [tsxLoader, join(repoRoot, 'packages/mcp-connectors/src/server.ts')] })) byId.set(p.id, p)
+  const launch = { command: process.execPath, args: [tsxLoader, join(repoRoot, 'packages/mcp-connectors/src/server.ts')] }
+  for (const p of connectorPacks(launch, CONNECTORS, env())) byId.set(p.id, p)
   for (const p of loadPacks(...packDirs)) byId.set(p.id, p)
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id))
 }
 
+// The packs as of the last reload, for the briefing: it names each by what
+// people call it, not by its id.
+let packsById = new Map<string, Pack>()
+
 const readPersonas = () => {
   const packs = allPacks()
+  packsById = new Map(packs.map((p) => [p.id, p]))
+  const e = env()
   return loadPersonas(botsDir).map((p) => {
-    const withThem = withPacks(p, packs)
+    const withThem = withPacks(p, packs, e)
     for (const n of withThem.packNotices ?? []) console.warn(`${p.id}: ${n}`)
     return withThem
   })
 }
 
+// The first run gets the assistant, so the page has someone to talk to before
+// anything is set up. A folder that already has a bot is left as it is.
+if (!loadPersonas(botsDir).length) {
+  try {
+    installPersona(join(repoRoot, 'bots/assistant'), botsDir)
+    console.log(`first run: installed the assistant in ${botsDir}`)
+  } catch (err) {
+    console.error(`no bots in ${botsDir}, and the assistant could not be installed there: ${(err as Error).message}`)
+    process.exit(1)
+  }
+}
 let personas = readPersonas()
-if (!personas.length) {
-  console.error(`no bots found in ${botsDir} — create one with a bot.toml (see docs/quickstart.md)`)
-  process.exit(1)
+
+// The control token outlives a restart, so the link the daemon printed and a
+// page already open keep working. AGENTDA_API_TOKEN wins, for a shell or a
+// test that hands one in.
+function controlToken(): string {
+  const handed = process.env.AGENTDA_API_TOKEN
+  // Out of the environment once read: every process the daemon starts
+  // inherits it, the MCP servers and vendor CLIs that run a bot's tools among
+  // them, and this token answers approvals.
+  delete process.env.AGENTDA_API_TOKEN
+  if (handed) return handed
+  const path = join(home, 'control-token')
+  let token = ''
+  try {
+    token = readFileSync(path, 'utf8').trim()
+  } catch {
+    // first run
+  }
+  if (!/^[0-9a-f]{48}$/.test(token)) {
+    token = randomBytes(24).toString('hex')
+    // A new file, not the old one rewritten: mode only applies to a file
+    // being created, and a handle opened while the old one was readable
+    // would read the new token through it.
+    rmSync(path, { force: true })
+    writeFileSync(path, token, { mode: 0o600 })
+  }
+  // A file someone loosened by hand is a token anyone on the machine can read.
+  chmodSync(path, 0o600)
+  return token
 }
 
 // One global pause switch that drops every bot back to Ask instantly (FR-44).
@@ -103,12 +176,24 @@ const chatFor = new Map<string, string>() // botId -> last chat, so approvals re
 const openApprovals = new Map<string, any>()
 // The edit-in-place checklist a chat sees while a turn runs, one per bot.
 const liveLists = new Map<string, LiveChecklist>()
+// Every turn under way, by its id, with what it has done so far, so a page
+// opened mid-turn can show it. Kept per turn rather than per bot: a bot's turn
+// can run in another bot's thread, answering a handoff there. seq is the
+// number of the newest activity event already in it.
+interface Running {
+  chat: string
+  turn: string
+  steps: { name: string; input?: unknown; ok?: boolean }[]
+  text: string
+  seq: number
+}
+const running = new Map<string, Running>()
 
 const queue = new ApprovalQueue(db, {
   timeoutMs: Number(process.env.AGENTDA_APPROVAL_TIMEOUT_MS ?? 30 * 60_000),
   ask: (req) => {
     openApprovals.set(req.id, req)
-    api?.emit('approval', { id: req.id, bot: req.bot, tool: req.tool, input: req.input, reason: req.reason })
+    api?.emit('approval', api.card(req))
     liveLists.get(req.bot)?.mark(req.tool, 'wait')
     // Only real Telegram chat ids go to Telegram. A desktop turn carries
     // `desktop:<bot>`, and sending to that id makes the API reject and, being
@@ -121,7 +206,8 @@ const queue = new ApprovalQueue(db, {
   },
   onResolved: (req, r) => {
     openApprovals.delete(req.id)
-    api?.emit('resolved', { id: req.id, decision: r.decision, source: r.source })
+    noteApproval(req, r)
+    api?.emit('resolved', { id: req.id, decision: r.decision, source: r.source, ...(r.by && { by: r.by }), ...(r.amendment && { amendment: r.amendment }) })
     liveLists.get(req.bot)?.mark(req.tool, r.decision === 'allow' ? 'ok' : 'deny')
     // Whichever bridge posted the card owns it; the others no-op on an id they
     // never saw.
@@ -152,6 +238,38 @@ const hook = new HookServer(
 const port = await hook.listen()
 console.log(`gate listening on 127.0.0.1:${port}`)
 
+// One map for the whole run, read on every turn. Setup adds, replaces and
+// removes the API providers in it as keys come and go, so a bot naming one
+// without a key fails with "no adapter" rather than a confusing auth error.
+const adapters = new Map<string, ProviderAdapter>([
+  ['claude', new ClaudeAdapter()],
+  ['codex', new CodexAdapter()],
+  // Replay is a provider like any other, which is what puts a recorded step
+  // through the same gate a model's tool call goes through.
+  ['replay', new ReplayAdapter()],
+  // A local server needs no key. Whether one is running is the setup page's
+  // question, and the turn's if nobody asked.
+  ['ollama', ollamaAdapter()],
+])
+
+const setup = new Setup({
+  secrets,
+  adapters,
+  personas: () => personas,
+  reload: () => {
+    personas = readPersonas()
+    api.emit('bots', { changed: null })
+  },
+  emit: (event, data) => api?.emit(event, data),
+})
+
+// Declared before anything below can start a turn.
+const turns = new Serial()
+// A recording holds the bot's browser profile, so it takes the bot's turn slot
+// like anything else that runs for that bot.
+const recordings = new Recordings()
+const chatLog = new ChatLog(db)
+
 // The MCP server runs as a stdio child of the CLI. Spawned through tsx so it
 // runs from source like the rest of the workspace (no build step yet).
 const runner = new TurnRunner({
@@ -159,121 +277,83 @@ const runner = new TurnRunner({
   sessions,
   queue,
   hook,
-  adapters: buildAdapters(),
+  adapters,
   isPaused: () => paused,
   guardrails: { perWindow: Number(process.env.AGENTDA_TURNS_PER_WINDOW ?? 60) },
   untrustedTools: untrustedTools(),
-  mcpEntries: (p) => ({
-    ...(p.agentdaTools && {
-      agentda: {
-        command: process.execPath,
-        args: [tsxLoader, join(repoRoot, 'packages/mcp-agentda/src/index.ts')],
-        env: { AGENTDA_BOT_DIR: p.dir, AGENTDA_SCOPE: p.scope.join(':') },
-      },
-    }),
-    ...(p.code && {
-      code: {
-        command: process.execPath,
-        args: [tsxLoader, join(repoRoot, 'packages/mcp-code/src/index.ts')],
-        // Rooted at the bot's scope; undo history lives with the bot, not in
-        // the repository it is editing.
-        env: { AGENTDA_CODE_ROOTS: p.scope.join(':'), AGENTDA_CODE_STATE: join(p.dir, 'code-state'), PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' },
-      },
-    }),
-    ...(p.email && {
-      email: {
-        command: process.execPath,
-        args: [tsxLoader, join(repoRoot, 'packages/mcp-email/src/index.ts')],
-        // Mailbox credentials come from the daemon's environment, never from
-        // bot files on disk.
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(([k]) => k.startsWith('AGENTDA_IMAP_') || k.startsWith('AGENTDA_SMTP_')),
-        ) as Record<string, string>,
-      },
-    }),
-    ...(p.desktop && {
-      desktop: {
-        command: process.execPath,
-        args: [tsxLoader, join(repoRoot, 'packages/mcp-desktop/src/index.ts')],
-        env: {
-          // The desktop's own state lives with the bot, so a login it does
-          // survives the container it was done in.
-          AGENTDA_DESKTOP_STATE: join(p.dir, 'desktop'),
-          AGENTDA_DESKTOP_CONTAINER: `agentda-desktop-${p.id}`,
-          ...(process.env.AGENTDA_DESKTOP_IMAGE ? { AGENTDA_DESKTOP_IMAGE: process.env.AGENTDA_DESKTOP_IMAGE } : {}),
-          PATH: process.env.PATH ?? '',
-        },
-      },
-    }),
-    ...(p.browser && {
-      browser: {
-        command: process.execPath,
-        args: [tsxLoader, join(repoRoot, 'packages/mcp-browser/src/index.ts')],
-        env: {
-          AGENTDA_BROWSER_PROFILE: join(p.dir, 'browser-profile'),
-          AGENTDA_BROWSER_SURFACE: p.browserSurface,
-          // Where to send screencast frames, so the desktop can watch a shadow
-          // session and take it over mid-run.
-          AGENTDA_PREVIEW_URL: api.previewUrl(p.id),
-        },
-      },
-    }),
-  }),
+  // The date, and which of the bot's services answer right now. A model has
+  // no clock, and without this it offers to read mail it cannot reach.
+  briefing: (p) => {
+    try {
+      return briefing(
+        p.packs.map((id) => {
+          const pack = packsById.get(id)
+          return {
+            name: pack?.name ?? id,
+            connected: !!pack && pack.servers.every((s) => p.packServers?.[s.name]),
+            seen: setup.seen(id),
+          }
+        }),
+      )
+    } catch (err) {
+      // A turn without the date is better than no turn.
+      console.warn(`${p.id}: briefing left out: ${(err as Error).message}`)
+      return ''
+    }
+  },
+  mcpEntries: (p) => ownServers(p, env(), repoRoot, () => api.previewUrl(p.id)),
 })
-
-// API providers register only when their key is present, so a bot naming one
-// it cannot reach fails with "no adapter" rather than a confusing auth error.
-function buildAdapters(): Map<string, any> {
-  const m = new Map<string, any>([
-    ['claude', new ClaudeAdapter()],
-    ['codex', new CodexAdapter()],
-    // Replay is a provider like any other, which is what puts a recorded step
-    // through the same gate a model's tool call goes through.
-    ['replay', new ReplayAdapter()],
-  ])
-  const model = (fallback: string) => process.env.AGENTDA_API_MODEL ?? fallback
-  if (process.env.ANTHROPIC_API_KEY) {
-    m.set('anthropic-api', new ApiAdapter(new AnthropicClient({ apiKey: process.env.ANTHROPIC_API_KEY, model: model('claude-sonnet-5') }), 'anthropic-api'))
-  }
-  if (process.env.OPENAI_API_KEY) {
-    m.set('openai-api', new ApiAdapter(new OpenAICompatClient('openai-api', { baseUrl: 'https://api.openai.com/v1', apiKey: process.env.OPENAI_API_KEY, model: model('gpt-5.2') }), 'openai-api'))
-  }
-  if (process.env.XAI_API_KEY) {
-    m.set('xai-api', new ApiAdapter(new OpenAICompatClient('xai-api', { baseUrl: 'https://api.x.ai/v1', apiKey: process.env.XAI_API_KEY, model: model('grok-4') }), 'xai-api'))
-  }
-  if (process.env.GEMINI_API_KEY) {
-    m.set('gemini-api', new ApiAdapter(new GeminiClient({ apiKey: process.env.GEMINI_API_KEY, model: model('gemini-3-pro') }), 'gemini-api'))
-  }
-  // Local models cost nothing and need no key, so they are always available if
-  // the user points at an Ollama server.
-  m.set('ollama', new ApiAdapter(new OpenAICompatClient('ollama', {
-    baseUrl: process.env.OLLAMA_URL ?? 'http://127.0.0.1:11434/v1',
-    model: process.env.OLLAMA_MODEL ?? 'llama3.1:8b',
-  }), 'ollama'))
-  return m
-}
 
 // What a desktop message does, shared with the mic so both take exactly the
 // same path — including answering an open card.
-function sendToBot(botId: string, text: string): void {
+function sendToBot(botId: string, text: string, opts: { literal?: boolean; clientId?: string; card?: string } = {}): void {
   const p = personas.find((x) => x.id === botId)
   if (!p) return api.emit('message-out', { bot: botId, text: `no bot named ${botId}` })
+  const chat = `desktop:${botId}`
+  const said = log(p.id, chat, 'user', text, opts.clientId ? { clientId: opts.clientId } : undefined)
   // Same rule as chat: type "yes" at an open card and it answers the card
   // (FR-21). The desktop has buttons too, but the composer is where your hands
-  // already are.
-  const answered = queue.answerByText(text, { chat: `desktop:${botId}` })
-  if (answered) {
-    return api.emit('message-out', {
-      bot: p.id,
-      text: answered.amendment
-        ? `Sent back for a change: ${answered.amendment} — expect a revised ${answered.tool} card.`
-        : `${answered.decision === 'allow' ? 'Approved' : 'Denied'} — ${answered.tool}.`,
-    })
-  }
+  // already are. Unless the page says the words are for the model: "no" is
+  // also an answer to a question the bot asked in its reply. The note saying
+  // how the card ended comes from the queue, as it does for a button.
+  if (!opts.literal && queue.answerByText(text, { chat, card: opts.card }, 'desktop')) return
   // Deliberately not awaited: the turn may pause on an approval for as long as
   // the human takes, and the UI shows that card meanwhile. Same path as a chat
   // message, so the desktop gets handoffs and provider notices too.
-  void enqueueTurn(p, `desktop:${botId}`, text, randomUUID())
+  void enqueueTurn(p, chat, text, randomUUID(), { answering: said?.id })
+}
+
+// How a card shown in a desktop thread ended, as one note in that thread,
+// whatever settled it: a button or a typed answer, on the page or elsewhere,
+// the timeout, a pause, or the daemon stopping. A card raised by another bot
+// answering a handoff here is noted here too, where it was shown.
+function noteApproval(req: ApprovalRequest, r: Resolution): void {
+  const owner = req.chat?.match(/^desktop:(.+)$/)?.[1]
+  if (!owner) return
+  const text = r.amendment
+    ? `Sent back for a change: ${r.amendment} — expect a revised ${req.tool} card.`
+    : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
+  log(owner, req.chat!, 'note', text, {
+    kind: 'approval',
+    approval: req.id,
+    tool: req.tool,
+    decision: r.decision,
+    source: r.source,
+    ...(r.by && { by: r.by }),
+    ...(r.amendment && { amendment: r.amendment }),
+  })
+  api.emit('message-out', { bot: owner, text })
+}
+
+// A bot's own desktop thread is logged, so a reload or a restart shows it
+// again and a provider with no session of its own hears what was said. A
+// handoff answered in another bot's thread, a room and a chat bridge keep
+// their history where they always have.
+function log(bot: string, chat: string, role: ChatMessage['role'], text: string, meta?: Record<string, unknown>): ChatMessage | undefined {
+  if (chat !== `desktop:${bot}`) return undefined
+  const message = chatLog.add(bot, chat, role, text, meta)
+  api.emit('chat', { bot, message })
+  return message
 }
 
 // Event triggers. Secrets live in one 0600 file in the Agentda home, never in a
@@ -322,10 +402,34 @@ const roomHub = new RoomHub({
 for (const e of roomHub.load().errors) console.warn(`room skipped: ${e}`)
 
 const api = new ControlApi({
+  token: controlToken(),
   db,
   queue,
   personas: () => personas,
   pending: () => [...openApprovals.values()],
+  setup,
+  chat: {
+    read: (botId) => {
+      const chat = `desktop:${botId}`
+      // busy is about the bot, in any chat. What runs is about this thread.
+      const now = [...running.values()].reverse().find((r) => r.chat === chat)
+      return {
+        messages: chatLog.list(botId, chat),
+        busy: turns.isBusy(botId),
+        ...(now && { running: { turn: now.turn, steps: now.steps, text: now.text, seq: now.seq } }),
+      }
+    },
+    clear: (botId) => {
+      // The reply under way would land in the new conversation, and its
+      // session would be saved over the one cleared here.
+      if (turns.isBusy(botId)) throw new Error(`${botId} is in the middle of a reply: start a new conversation when it has finished`)
+      const chat = `desktop:${botId}`
+      for (const a of adapters.values()) sessions.clear(botId, chat, a.name)
+      const cleared = chatLog.clear(botId, chat)
+      api.emit('chat-cleared', { bot: botId, cleared })
+      return cleared
+    },
+  },
   setMode: (botId, mode) => {
     const p = personas.find((x) => x.id === botId)
     if (p) setPersonaMode(p, mode)
@@ -414,7 +518,7 @@ const api = new ControlApi({
       description: p.description,
       docs: p.docs,
       verified: p.verified,
-      missing: missingEnv(p),
+      missing: missingEnv(p, env()),
       outbound: p.servers.flatMap((s) => s.outbound),
     }))
   },
@@ -428,7 +532,7 @@ const api = new ControlApi({
   // The desktop mic goes through the same transcriber as a Telegram voice note
   // (ADR 0004), then down the same path as typing it.
   voiceNote: async (botId, audio) => {
-    const text = await transcribe(audio, voiceConfigFromEnv())
+    const text = await transcribe(audio, voiceConfigFromEnv(env()))
     api.emit('message-in', { bot: botId, text })
     sendToBot(botId, text)
     return text
@@ -474,7 +578,19 @@ const api = new ControlApi({
   },
 })
 await api.listen()
+// The desktop shell reads this line, prefix and all.
 console.log(`desktop UI at ${api.url()}`)
+if (process.argv.includes('--open')) openInBrowser(api.url())
+
+// pnpm start --open: the printed link, opened once in the default browser.
+function openInBrowser(url: string): void {
+  // start's first quoted argument is a window title, so it gets an empty one.
+  const [cmd, ...args] =
+    process.platform === 'darwin' ? ['open', url] : process.platform === 'win32' ? ['cmd', '/c', 'start', '', url] : ['xdg-open', url]
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' })
+  child.on('error', (err) => console.warn(`could not open a browser (${err.message}): open the link above yourself`))
+  child.unref()
+}
 
 // One bridge per chat identity. On Telegram a persona with its own BotFather
 // token speaks under its own name; everything else shares the daemon's token.
@@ -558,7 +674,7 @@ function announcePairing(platform: string): void {
 
 function startTelegram(key: string, botToken: string, bound?: string): void {
   const holder: { speaker?: Bridged } = {}
-  const bridge = createBridge({ token: botToken, voice: voiceConfigFromEnv(), ...withRoute(holder, bridgeHost(bound)) })
+  const bridge = createBridge({ token: botToken, voice: voiceConfigFromEnv(env()), ...withRoute(holder, bridgeHost(bound)) })
   const speaker = register(
     holder,
     { platform: 'telegram', send: bridge.send, ask: bridge.ask, closeCard: bridge.closeCard, checklist: bridge.checklist, stop: bridge.stop },
@@ -792,6 +908,10 @@ const scheduler = new Scheduler(
     // the ledger row is the outcome of this run.
     await enqueueTurn(persona, chat, prompt, `${routineId}:${randomUUID()}`, {
       scheduled: true,
+      // The thread as it is now. A message sent from here on waits behind
+      // this run for a turn of its own, and heard here too it would be acted
+      // on twice.
+      answering: (chatLog.list(persona.id, chat, 1)[0]?.id ?? 0) + 1,
       // A routine with a recorded script replays it; one without is a prompt,
       // as routines have always been.
       ...(routine?.steps ? { replay: replayOptions(persona, routine.steps) } : {}),
@@ -799,17 +919,6 @@ const scheduler = new Scheduler(
     return { status: 'done' as const }
   },
 )
-
-// Turns for one bot run one at a time, and never on the caller's stack.
-//
-// Off the stack, because a chat bridge that awaits a turn cannot deliver the
-// button press the turn is blocked on. One at a time, because two turns for the
-// same bot share one browser profile and one memory directory, and Chromium
-// will not open a profile twice.
-const turns = new Serial()
-// A recording holds the bot's browser profile, so it takes the bot's turn slot
-// like anything else that runs for that bot.
-const recordings = new Recordings()
 
 // What the replay provider needs to run one recorded routine for one bot.
 function replayOptions(persona: Persona, stepsPath: string) {
@@ -826,24 +935,41 @@ function replayOptions(persona: Persona, stepsPath: string) {
   }
 }
 
+// Turns for one bot run one at a time, and never on the caller's stack.
+//
+// Off the stack, because a chat bridge that awaits a turn cannot deliver the
+// button press the turn is blocked on. One at a time, because two turns for the
+// same bot share one browser profile and one memory directory, and Chromium
+// will not open a profile twice.
 function enqueueTurn(
   persona: Persona,
   chat: string,
   input: string,
   task: string,
-  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean } = {},
+  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean; answering?: number } = {},
 ): Promise<string> {
-  const queued = turns.run(persona.id, () => {
-    if (recordings.has(persona.id)) {
-      return Promise.resolve(`${persona.id} is recording a routine right now — stop the recording first.`).then((m) => {
-        void say(persona, chat, m)
-        return m
-      })
+  const queued = turns.run(persona.id, async () => {
+    // A daemon on its way out starts nothing: the database closes under it.
+    if (shuttingDown) return ''
+    // The bot as it is now, not as it was when this was queued: a key saved
+    // or a service connected meanwhile counts from this turn on.
+    const current = personas.find((x) => x.id === persona.id) ?? persona
+    if (recordings.has(current.id)) {
+      const m = `${current.id} is recording a routine right now — stop the recording first.`
+      await post(current, chat, 'note', m, { kind: 'skipped' })
+      return m
     }
-    return runTurn(persona, chat, input, task, opts)
+    return runTurn(current, chat, input, task, opts)
   })
-  void queued.catch((err: Error) => say(persona, chat, `error: ${err.message}`))
+  void queued.catch((err: Error) => post(persona, chat, 'note', `error: ${err.message}`, { kind: 'error', error: 'other' }))
   return queued
+}
+
+// Said in the thread, by whichever bridge it came through, and logged when
+// the thread is the bot's own desktop chat.
+async function post(persona: Persona, chat: string, role: 'bot' | 'note', text: string, meta: Record<string, unknown>): Promise<void> {
+  log(persona.id, chat, role, text, meta)
+  await say(persona, chat, text)
 }
 
 // One turn, plus the handoff chain it may start. A bot ends its turn with
@@ -854,53 +980,108 @@ async function runTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean } = {},
+  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; answering?: number } = {},
 ): Promise<string> {
   chatFor.set(persona.id, chat)
+  // Ties what streams during the turn to what is logged at its end. Text a
+  // provider streamed before failing over is not the reply: the logged
+  // message with the same turn is, and the page puts it in place of the text.
+  const turn = randomUUID()
+  // What the turn has done so far, for a page that opens while it runs.
+  const now: Running = { chat, turn, steps: [], text: '', seq: 0 }
   // The desktop renders a live checklist off these, so they are emitted as the
   // turn happens rather than summarised at the end. Chat gets the same thing as
-  // one message edited in place.
-  api.emit('activity', { bot: persona.id, kind: 'start' })
+  // one message edited in place. Each one is numbered and sent in the same
+  // breath as it goes into `now`, never with an await between, so a page that
+  // read `now` knows which of the events it held back the read already has.
+  const activity = (data: Record<string, unknown>) => api.emit('activity', { bot: persona.id, chat, turn, seq: ++now.seq, ...data })
   const list = speakers.for(persona.id, chat)?.checklist(chat, `${persona.id} is working on it…`)
   if (list) liveLists.set(persona.id, list)
-  const res = await runner
-    .run(persona, chat, input, {
-      scheduled: opts.scheduled,
-      untrustedInput: opts.untrusted,
-      ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
-      onEvent: (e) => {
-        if (e.type === 'result') sessionOwner.set(e.sessionId, persona.id)
-        if (e.type === 'tool_call') {
-          api.emit('activity', { bot: persona.id, kind: 'tool', name: e.name })
-          list?.add(e.name)
-        }
-        if (e.type === 'warning') {
-          api.emit('activity', { bot: persona.id, kind: 'warning', text: e.message })
-          list?.add(e.message, 'deny')
-        }
-      },
-    })
-    .finally(async () => {
-      api.emit('activity', { bot: persona.id, kind: 'end' })
-      liveLists.delete(persona.id)
-      await list?.finish()
-    })
-  for (const n of res.notices ?? []) await say(persona, chat, n) // e.g. a provider switch
-  if (res.skipped) {
-    await say(persona, chat, `(skipped: ${res.skipped})`)
-    return ''
+  // What was said before, read before this message joins it, for a provider
+  // that keeps no session. A local model gets less: its context is small and
+  // a long thread would crowd out the question. A turn started by a webhook
+  // or a watched file gets none: its input was written by a stranger, and the
+  // person's conversation is not theirs to read.
+  const history =
+    chat === `desktop:${persona.id}` && !opts.silent && !opts.replay && !opts.untrusted
+      ? chatLog.history(persona.id, chat, { answering: opts.answering, maxChars: persona.provider === 'ollama' ? 6_000 : undefined })
+      : undefined
+  const warnings: string[] = []
+  let res: TurnResult
+  // Only now, so the finally below is sure to take it out again.
+  running.set(turn, now)
+  activity({ kind: 'start' })
+  try {
+    res = await runner
+      .run(persona, chat, input, {
+        scheduled: opts.scheduled,
+        untrustedInput: opts.untrusted,
+        history,
+        ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
+        onEvent: (e) => {
+          if (e.type === 'result') sessionOwner.set(e.sessionId, persona.id)
+          if (e.type === 'text') {
+            now.text += e.text
+            activity({ kind: 'text', text: e.text })
+          }
+          if (e.type === 'tool_call') {
+            now.steps.push({ name: e.name, input: e.input })
+            activity({ kind: 'tool', name: e.name, input: e.input, step: now.steps.length - 1 })
+            list?.add(e.name)
+          }
+          if (e.type === 'tool_result') {
+            // The newest step of that name still under way. A result with no
+            // such step settles nothing, and says nothing.
+            const step = now.steps.map((s) => s.name === e.name && s.ok === undefined).lastIndexOf(true)
+            if (step >= 0) {
+              now.steps[step].ok = e.ok
+              activity({ kind: 'tool-done', name: e.name, ok: e.ok, step })
+            }
+          }
+          if (e.type === 'warning') {
+            warnings.push(e.message)
+            activity({ kind: 'warning', text: e.message })
+            list?.add(e.message, 'deny')
+          }
+        },
+      })
+      .finally(async () => {
+        liveLists.delete(persona.id)
+        await list?.finish()
+      })
+    for (const n of res.notices ?? []) await post(persona, chat, 'note', n, { kind: 'notice', turn }) // e.g. a provider switch
+    if (res.skipped) await post(persona, chat, 'note', `(skipped: ${res.skipped})`, { kind: 'skipped', turn })
+    else if (res.error) {
+      await post(persona, chat, 'note', `${res.error.kind}: ${res.error.hint ?? res.error.message}`, {
+        kind: 'error',
+        error: res.error.kind,
+        provider: res.provider,
+        turn,
+      })
+    } else {
+      // ok is left out for a provider that runs tools inside its own binary
+      // and never says how they went.
+      if (res.text.trim()) {
+        await post(persona, chat, 'bot', res.text, { turn, tools: now.steps.map(({ name, ok }) => ({ name, ok })) })
+        for (const w of warnings) log(persona.id, chat, 'note', w, { kind: 'warning', turn })
+      } else if (warnings.length) {
+        // Why there is nothing, which "(no reply)" would leave unsaid.
+        for (const w of warnings) await post(persona, chat, 'note', w, { kind: 'warning', turn })
+      } else await post(persona, chat, 'note', '(no reply)', { kind: 'warning', turn })
+      if (res.memoryNotice) await post(persona, chat, 'note', res.memoryNotice, { kind: 'notice', turn })
+    }
+  } finally {
+    // After everything the turn leaves in the thread, so a page that drops
+    // the streamed text here already has the reply, or the error, to show.
+    running.delete(turn)
+    activity({ kind: 'end' })
   }
-  if (res.error) {
-    await say(persona, chat, `${res.error.kind}: ${res.error.hint ?? res.error.message}`)
-    return ''
-  }
-  await say(persona, chat, res.text || '(no reply)')
-  if (res.memoryNotice) await say(persona, chat, res.memoryNotice)
+  if (res.skipped || res.error) return ''
   // The synthesis turn has already had its say; letting it dispatch again is
   // how a coordinator becomes a loop.
   if (opts.silent) return res.text
 
-  await dispatchHandoffs(persona, chat, res.text, task)
+  await dispatchHandoffs(persona, chat, res.text, task, turn)
   return res.text
 }
 
@@ -910,22 +1091,20 @@ async function runTurn(
 // came back (FR-38). Either way every hop is recorded and counted against the
 // same per-task cap, because two models passing work back and forth is the
 // fastest way to burn a plan window.
-async function dispatchHandoffs(persona: Persona, chat: string, text: string, task: string): Promise<void> {
+async function dispatchHandoffs(persona: Persona, chat: string, text: string, task: string, turn: string): Promise<void> {
   const plan = planDispatch(text, persona, personas)
-  if (plan.ignored) {
-    await say(persona, chat, `↪︎ ignored ${plan.ignored} handoff line(s) that weren't at the end of the message`)
-  }
-  for (const name of plan.unknown) await say(persona, chat, `↪︎ there is no bot called ${name}`)
+  const notice = (t: string) => post(persona, chat, 'note', t, { kind: 'notice', turn })
+  if (plan.ignored) await notice(`↪︎ ignored ${plan.ignored} handoff line(s) that weren't at the end of the message`)
   if (!plan.targets.length) return
 
   const results: string[] = []
   for (const t of plan.targets) {
     const gate = tryHandoff(db, { chat, task, from: persona.id, to: t.persona.id, note: t.note })
     if (!gate.ok) {
-      await say(persona, chat, `↪︎ ${gate.reason}`)
+      await notice(`↪︎ ${gate.reason}`)
       break
     }
-    await say(persona, chat, `↪︎ handing this to ${t.persona.id}`)
+    await notice(`↪︎ handing this to ${t.persona.id}`)
     // The receiving bot answers through its own bridge, so a handoff in a group
     // chat reads as two bots talking rather than one narrating both. Queued on
     // that bot rather than run directly: it may already be mid-turn from a
@@ -962,12 +1141,21 @@ const shutdown = async (code = 0) => {
   roomHub.stopAll()
   for (const w of watches.values()) w.stop()
   await recordings.stopAll()
+  setup.close()
   queue.denyAll('daemon shutting down') // never leave a turn blocked on a dead daemon
-  // Denying the open approvals is what lets a parked routine finish; give the
-  // ones already running a moment to write their ledger row, because the
-  // database is closed a few lines below and a write into a closed database
-  // throws.
-  await scheduler.drain(3000)
+  // Denying the open approvals is what lets a parked routine or turn finish;
+  // give the ones already running a moment to write their ledger row and
+  // their reply, because the database is closed a few lines below and a write
+  // into a closed database throws.
+  await Promise.all([scheduler.drain(3000), turns.idle(5000)])
+  // A turn still running after that dies with the daemon, and nothing would
+  // remove its run directory, which holds the pack credentials. One on the
+  // API loop or a replay gates by a call in this process, so its directory
+  // goes now. A vendor CLI's stays, readable by this user only: it holds the
+  // gate hook that CLI may still be calling, which with the daemon gone
+  // answers deny, and deleted would answer nothing, which both CLIs take as
+  // approval.
+  runner.removeRunDirs((a) => a instanceof ApiAdapter || a instanceof ReplayAdapter)
   await Promise.all(speakers.list().map((s) => s.stop().catch(() => {})))
   await hook.close().catch(() => {})
   await api.close().catch(() => {})

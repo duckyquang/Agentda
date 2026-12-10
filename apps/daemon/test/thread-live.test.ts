@@ -1,0 +1,459 @@
+import { type ChildProcess, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+// The daemon as a person starts it, on a home it has never seen, with the
+// assistant on a local model, and the page's routes driven the way the page
+// drives them. The daemon, the gate, the approval queue, the chat log and the
+// agentda server are real. The model is a stand-in on loopback that answers
+// Ollama's API the way Ollama 0.33.2 does, and the claude command one test
+// switches to is a stand-in too, so as to the model this is SYNTHETIC: it
+// calls the tools the person's words ask for.
+//
+//   AGENTDA_LIVE=1 pnpm test:live apps/daemon/test/thread-live.test.ts
+const live = process.env.AGENTDA_LIVE === '1'
+const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
+const MODEL = 'stand-in:latest'
+const CHAT = '/api/chat/assistant'
+
+// "remember …" asks to keep a note, and says how that went. "look …" reads
+// the notes twice, says something, and then holds the reply open until the
+// test lets it finish or the daemon goes away.
+const held: (() => void)[] = []
+// What the model was sent, request by request.
+const sent: { role: string; content: string }[][] = []
+const model = createServer((req, res) => {
+  let body = ''
+  req.on('data', (c) => (body += c))
+  req.on('end', () => {
+    if (req.url === '/api/tags') return void res.end(JSON.stringify({ models: [{ name: MODEL }] }))
+    if (req.url === '/api/show') return void res.end(JSON.stringify({ capabilities: ['completion', 'tools'] }))
+    if (req.url !== '/api/chat') return void res.writeHead(404).end()
+    const messages: { role: string; content: string }[] = JSON.parse(body).messages
+    sent.push(messages)
+    const last = messages.at(-1)!
+    // Two messages from the person in a row arrive as one.
+    const asked = [...messages].reverse().find((m) => m.role === 'user')!.content.split('\n\n').at(-1)!
+    const line = (message: object, done = false) =>
+      res.write(`${JSON.stringify({ model: MODEL, message: { role: 'assistant', content: '', ...message }, done, ...(done && { done_reason: 'stop' }) })}\n`)
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' })
+    if (last.role === 'tool' && asked.startsWith('look')) {
+      line({ content: 'Still looking' })
+      return void held.push(() => {
+        if (res.destroyed) return
+        line({}, true)
+        res.end()
+      })
+    }
+    if (last.role === 'tool') line({ content: last.content.startsWith('Error') ? 'Not saved.' : 'Saved.' })
+    else if (asked.startsWith('remember')) line({ tool_calls: [{ function: { name: 'mcp__agentda__memory_write', arguments: { file: 'people.md', content: 'Manager: Lena Park' } } }] })
+    else if (asked.startsWith('look')) {
+      const read = { function: { name: 'mcp__agentda__memory_read', arguments: {} } }
+      line({ content: 'Let me look.', tool_calls: [read, read] })
+    } else line({ content: 'Hello.' })
+    line({}, true)
+    res.end()
+  })
+})
+
+// The claude command, as a CLI that runs tools in parallel uses its gate: it
+// asks about two notes at once, then says how each was answered. It writes
+// nothing and reaches nothing but the gate.
+const CLAUDE = `import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+const settings = JSON.parse(readFileSync(process.argv[process.argv.indexOf('--settings') + 1], 'utf8'))
+const hook = settings.hooks.PreToolUse[0].hooks[0].command
+const notes = [{ file: 'people.md', content: 'Manager: Lena Park' }, { file: 'places.md', content: 'Gym: Elm Street' }]
+const line = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+const ask = (input) => new Promise((resolve) => {
+  const gate = spawn(hook, [], { stdio: ['pipe', 'pipe', 'ignore'] })
+  let out = ''
+  gate.stdout.on('data', (c) => (out += c))
+  gate.on('close', () => resolve(JSON.parse(out).hookSpecificOutput.permissionDecision))
+  gate.stdin.end(JSON.stringify({ session_id: 'stand-in', tool_name: 'mcp__agentda__memory_write', tool_input: input }))
+})
+line({ type: 'assistant', message: { content: notes.map((input) => ({ type: 'tool_use', name: 'mcp__agentda__memory_write', input })) } })
+const answers = await Promise.all(notes.map(ask))
+const text = notes.map((n, i) => n.file + ': ' + answers[i]).join(', ')
+line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })
+line({ type: 'result', session_id: 'stand-in', result: text, is_error: false })
+`
+
+// Made in beforeAll: the unit suite collects this file too, and a skipped
+// file never reaches its afterAll to remove what it made.
+let root = ''
+let ollama = ''
+let daemon: Awaited<ReturnType<typeof start>> | undefined
+
+async function start() {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    AGENTDA_HOME: root,
+    AGENTDA_BOTS: join(root, 'bots'),
+    AGENTDA_API_PORT: '0',
+    OLLAMA_URL: ollama,
+    AGENTDA_APPROVAL_TIMEOUT_MS: '4000',
+    PATH: `${join(root, 'bin')}${delimiter}${process.env.PATH}`,
+  }
+  // No key or token from this shell: test:live reads .env.local, where the
+  // README puts a chat bridge's token, and with one this daemon would join
+  // the real chat.
+  for (const k of Object.keys(env)) if (/_(KEY|TOKEN|SECRET)$|^GOOGLE_/.test(k)) delete env[k]
+  const child: ChildProcess = spawn(process.execPath, [join(repoRoot, 'node_modules/tsx/dist/cli.mjs'), join(repoRoot, 'apps/daemon/src/index.ts')], {
+    cwd: repoRoot,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let out = ''
+  child.stdout!.on('data', (c) => (out += c))
+  child.stderr!.on('data', (c) => (out += c))
+  const exited = new Promise<number | null>((r) => child.once('exit', (code) => r(code)))
+  const url = await until(() => /desktop UI at (\S+)/.exec(out)?.[1], 60_000, 'daemon')
+  const base = url.split('/?')[0]
+  const token = url.split('token=')[1]
+  const api = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json() }
+  }
+  // The event stream as the page reads it.
+  const seen: { event: string; data: any }[] = []
+  const stream = new AbortController()
+  const res = await fetch(`${base}/api/events?token=${token}`, { signal: stream.signal })
+  void (async () => {
+    const dec = new TextDecoder()
+    let buf = ''
+    for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+      buf += dec.decode(chunk, { stream: true })
+      for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+        const block = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        const event = /^event: (.*)$/m.exec(block)?.[1]
+        const data = /^data: (.*)$/m.exec(block)?.[1]
+        if (event && data) seen.push({ event, data: JSON.parse(data) })
+      }
+    }
+  })().catch(() => {})
+  const stop = async () => {
+    child.kill('SIGTERM')
+    const code = await exited
+    stream.abort()
+    return code
+  }
+  return { api, seen, stop, out: () => out }
+}
+
+const until = async <T>(find: () => T | undefined | Promise<T | undefined>, ms: number, what: string): Promise<T> => {
+  const end = Date.now() + ms
+  for (;;) {
+    const v = await find()
+    if (v !== undefined) return v
+    if (Date.now() > end) throw new Error(`no ${what} within ${ms / 1000} s\n${daemon?.out().slice(-2000) ?? ''}`)
+    await new Promise((r) => setTimeout(r, 50))
+  }
+}
+
+const d = () => daemon!
+const event = (name: string, match: (data: any) => boolean = () => true) => () => d().seen.find((e) => e.event === name && match(e.data))?.data
+const notes = async () => ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.meta?.kind === 'approval')
+const runDirs = () => new Set(readdirSync(tmpdir()).filter((f) => f.startsWith('agentda-run-')))
+
+// A message from the page, and the card it raises.
+async function ask(text: string) {
+  const asked = d().seen.length
+  expect((await d().api('POST', '/api/send', { bot: 'assistant', text })).status).toBe(202)
+  return until(() => d().seen.slice(asked).find((e) => e.event === 'approval')?.data, 30_000, 'card')
+}
+
+// The end of whatever turn is running, so the next test starts on a quiet bot.
+const quiet = () => until(async () => ((await d().api('GET', CHAT)).body.busy ? undefined : true), 30_000, 'quiet bot')
+
+beforeAll(async () => {
+  if (!live) return
+  root = mkdtempSync(join(tmpdir(), 'agentda-thread-'))
+  mkdirSync(join(root, 'bots'))
+  mkdirSync(join(root, 'bin'))
+  writeFileSync(join(root, 'claude.mjs'), CLAUDE)
+  writeFileSync(join(root, 'bin', 'claude'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(root, 'claude.mjs'))} "$@"\n`, { mode: 0o755 })
+  await new Promise<void>((r) => model.listen(0, '127.0.0.1', r))
+  ollama = `http://127.0.0.1:${(model.address() as AddressInfo).port}`
+  daemon = await start()
+  expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
+}, 120_000)
+
+afterAll(async () => {
+  for (const release of held.splice(0)) release()
+  if (daemon) await daemon.stop()
+  model.closeAllConnections()
+  model.close()
+  if (root) rmSync(root, { recursive: true, force: true })
+}, 30_000)
+
+describe.runIf(live)('how a card ends, in the thread', () => {
+  it('notes a card answered by the button once, with who answered, and says the same on the event stream', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    // There is no people.md yet, so the note replaces nothing.
+    expect(card).not.toHaveProperty('replaces')
+    expect((await d().api('POST', '/api/approve', { id: card.id, decision: 'allow' })).body).toEqual({ settled: true })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'allow',
+      source: 'human-tap',
+      by: 'desktop',
+    })
+    await quiet()
+    const mine = (await notes()).filter((n) => n.meta.approval === card.id)
+    expect(mine.map((n) => n.meta)).toEqual([
+      { kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'allow', source: 'human-tap', by: 'desktop' },
+    ])
+    expect(mine[0].text).toBe('Approved — mcp__agentda__memory_write.')
+    expect(readFileSync(join(root, 'bots', 'assistant', 'memory', 'people.md'), 'utf8')).toBe('Manager: Lena Park')
+  }, 60_000)
+
+  // memory_write replaces the whole file, and approving drops what the new
+  // text leaves out.
+  it('shows on a note’s card what the file it replaces holds now, the same on the event stream and in both reads', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect(card.replaces).toBe('Manager: Lena Park')
+    expect((await d().api('GET', CHAT)).body.pending).toEqual([card])
+    expect((await d().api('GET', '/api/state')).body.pending).toEqual([card])
+    await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
+    await quiet()
+  }, 60_000)
+
+  it('notes a card answered by typing at it once, and no second note of its own', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'no', card: card.id })).status).toBe(202)
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'deny',
+      source: 'human-text',
+      by: 'desktop',
+    })
+    await quiet()
+    expect((await notes()).filter((n) => n.meta.approval === card.id).map((n) => n.meta)).toEqual([
+      { kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'human-text', by: 'desktop' },
+    ])
+  }, 60_000)
+
+  it('notes a card sent back for a change with the change asked for', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    await d().api('POST', '/api/approve', { id: card.id, decision: 'amend', instruction: 'call the file contacts.md' })
+    expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({
+      id: card.id,
+      decision: 'deny',
+      source: 'human-text',
+      by: 'desktop',
+      amendment: 'call the file contacts.md',
+    })
+    await quiet()
+    const [note, ...more] = (await notes()).filter((n) => n.meta.approval === card.id)
+    expect(more).toEqual([])
+    expect(note.text).toBe('Sent back for a change: call the file contacts.md — expect a revised mcp__agentda__memory_write card.')
+    expect(note.meta).toEqual({
+      kind: 'approval',
+      approval: card.id,
+      tool: 'mcp__agentda__memory_write',
+      decision: 'deny',
+      source: 'human-text',
+      by: 'desktop',
+      amendment: 'call the file contacts.md',
+    })
+  }, 60_000)
+
+  it('turns away a typed answer meant for a card that has closed, and leaves the newer card open for the person to read', async () => {
+    const closed = (await notes()).at(-1)!.meta.approval
+    const newer = await ask('remember that my manager is Lena Park')
+    const before = (await d().api('GET', CHAT)).body.messages.length
+    const refused = await d().api('POST', '/api/send', { bot: 'assistant', text: 'yes', card: closed })
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toMatch(/not used/)
+    const after = (await d().api('GET', CHAT)).body
+    expect(after.messages).toHaveLength(before)
+    expect(after.pending.map((c: any) => c.id)).toEqual([newer.id])
+    await d().api('POST', '/api/approve', { id: newer.id, decision: 'deny' })
+    await quiet()
+  }, 60_000)
+
+  it('notes a card nobody answered in time, with the reason', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    expect(await until(event('resolved', (r) => r.id === card.id), 15_000, 'timeout')).toEqual({ id: card.id, decision: 'deny', source: 'timeout' })
+    await quiet()
+    const [note] = (await notes()).filter((n) => n.meta.approval === card.id)
+    expect(note.meta).toEqual({ kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'timeout' })
+    expect(note.text).toBe('Denied — mcp__agentda__memory_write: no answer before the timeout.')
+  }, 60_000)
+})
+
+// What a turn's events up to a seq say it has done, folded the way the page
+// folds them: a tool-done settles the step it names, and nothing else.
+function fold(events: any[], seq: number) {
+  const steps: { name: string; input?: unknown; ok?: boolean }[] = []
+  let text = ''
+  for (const a of events.filter((a) => a.seq <= seq)) {
+    if (a.kind === 'text') text += a.text
+    if (a.kind === 'tool') steps[a.step] = { name: a.name, input: a.input }
+    if (a.kind === 'tool-done') steps[a.step].ok = a.ok
+  }
+  return { steps, text }
+}
+
+describe.runIf(live)('a turn under way', () => {
+  // A page that loads mid-turn holds back the events that come meanwhile,
+  // and keeps only those newer than what the read holds.
+  it('numbers a turn’s events from 1, names the step each tool event adds or settles, and gives a read mid-turn the number of the newest event it holds', async () => {
+    const asked = d().seen.length
+    await d().api('POST', '/api/send', { bot: 'assistant', text: 'look up my manager' })
+    await until(() => (held.length ? true : undefined), 30_000, 'the held reply')
+    try {
+      const { body } = await until(async () => {
+        const r = await d().api('GET', CHAT)
+        return r.body.running?.text.includes('Still looking') ? r : undefined
+      }, 10_000, 'the streamed text')
+      const { turn, seq } = body.running
+      const events = () => d().seen.slice(asked).filter((e) => e.event === 'activity' && e.data.turn === turn).map((e) => e.data)
+      // The model holds its reply, so nothing is emitted after the read: once
+      // the stream has caught up, its newest event is the newest one read.
+      await until(() => (events().at(-1)?.seq === seq ? true : undefined), 5_000, `event ${seq} on the stream`)
+      expect(body.busy).toBe(true)
+      expect(body.running).toEqual({
+        turn,
+        steps: [
+          { name: 'mcp__agentda__memory_read', input: {}, ok: true },
+          { name: 'mcp__agentda__memory_read', input: {}, ok: true },
+        ],
+        text: 'Let me look.\n\nStill looking',
+        seq,
+      })
+      expect(events().map((a) => a.seq)).toEqual(events().map((_, i) => i + 1))
+      expect(events().map((a) => [a.kind, a.step])).toEqual([
+        ['start', undefined],
+        ['text', undefined],
+        ['tool', 0],
+        ['tool-done', 0],
+        ['tool', 1],
+        ['tool-done', 1],
+        ['text', undefined],
+        ['text', undefined],
+      ])
+      expect(fold(events(), seq)).toEqual({ steps: body.running.steps, text: body.running.text })
+    } finally {
+      held.shift()!()
+    }
+    await quiet()
+    expect((await d().api('GET', CHAT)).body.running).toBeUndefined()
+    // Read by policy, without a card: nothing to note.
+    expect((await notes()).filter((n) => n.meta.tool === 'mcp__agentda__memory_read')).toEqual([])
+  }, 60_000)
+
+  it('gives the end of a turn the next number, after the read stops showing the turn', async () => {
+    const asked = d().seen.length
+    expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'hello' })).status).toBe(202)
+    const mine = () => {
+      const start = d().seen.slice(asked).find((e) => e.event === 'activity' && e.data.kind === 'start')
+      return d().seen.slice(asked).filter((e) => e.event === 'activity' && e.data.turn === start?.data.turn).map((e) => e.data)
+    }
+    await until(() => (mine().at(-1)?.kind === 'end' ? true : undefined), 30_000, 'the end')
+    expect(mine().map((a) => [a.kind, a.seq])).toEqual([['start', 1], ['text', 2], ['end', 3]])
+    expect((await d().api('GET', CHAT)).body.running).toBeUndefined()
+  }, 60_000)
+})
+
+describe.runIf(live)('a routine that comes due while a turn runs', () => {
+  // A message sent while the routine waits its turn waits behind it, and has
+  // a turn of its own after it. Heard by the routine as well, it would be
+  // acted on twice.
+  it('hears the thread as it was when it came due, and not a message sent while it waited', async () => {
+    const toml = join(root, 'bots', 'assistant', 'bot.toml')
+    const before = readFileSync(toml, 'utf8')
+    await d().api('POST', '/api/send', { bot: 'assistant', text: 'look through my notes for the week' })
+    await until(() => (held.length ? true : undefined), 30_000, 'the held reply')
+    try {
+      writeFileSync(toml, `${before}\n[[routines]]\nid = "brief"\ncron = "*/5 * * * * *"\nprompt = "routine: write the morning brief"\n`)
+      expect((await d().api('POST', '/api/reload')).status).toBe(200)
+      // The scheduler looks every 30 s, and queues the routine behind the turn.
+      await until(async () => ((await d().api('GET', '/api/routines?bot=assistant')).body.rows.length ? true : undefined), 45_000, 'the routine')
+    } finally {
+      writeFileSync(toml, before)
+      await d().api('POST', '/api/reload')
+    }
+    expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'book the 3pm slot' })).status).toBe(202)
+    held.shift()!()
+    const asked = (m: { role: string; content: string }[]) => m.filter((x) => x.role === 'user').at(-1)?.content ?? ''
+    await until(() => (sent.some((m) => asked(m) === 'book the 3pm slot') ? true : undefined), 30_000, 'the message’s own turn')
+    await quiet()
+    const routine = sent.find((m) => asked(m).endsWith('routine: write the morning brief'))!
+    expect(JSON.stringify(routine)).toContain('look through my notes for the week')
+    expect(JSON.stringify(routine)).not.toContain('book the 3pm slot')
+  }, 120_000)
+})
+
+describe.runIf(live)('two cards open in one thread', () => {
+  // A vendor CLI running tools in parallel asks about both at once. A yes
+  // typed at the older card is for that card, not for the newer one, which
+  // the page may not even have drawn yet.
+  it('answers the card a typed answer names, and leaves the newer one open', async () => {
+    expect((await d().api('POST', '/api/setup/use', { provider: 'claude' })).body).toEqual({ ok: true })
+    try {
+      const asked = d().seen.length
+      expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'keep both notes' })).status).toBe(202)
+      const [older, newer] = await until(() => {
+        const cards = d().seen.slice(asked).filter((e) => e.event === 'approval').map((e) => e.data)
+        return cards.length === 2 ? cards : undefined
+      }, 30_000, 'two cards')
+      expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'yes', card: older.id })).status).toBe(202)
+      expect(await until(event('resolved', (r) => r.id === older.id), 10_000, 'resolved')).toEqual({
+        id: older.id,
+        decision: 'allow',
+        source: 'human-text',
+        by: 'desktop',
+      })
+      expect((await d().api('GET', CHAT)).body.pending.map((c: any) => c.id)).toEqual([newer.id])
+      expect(event('resolved', (r) => r.id === newer.id)()).toBeUndefined()
+      await d().api('POST', '/api/approve', { id: newer.id, decision: 'deny' })
+      await quiet()
+      // What each of the CLI's two calls was told.
+      const reply = ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.role === 'bot').at(-1)
+      expect(reply.text).toContain(`${older.input.file}: allow`)
+      expect(reply.text).toContain(`${newer.input.file}: deny`)
+    } finally {
+      expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
+    }
+  }, 60_000)
+})
+
+describe.runIf(live)('the daemon stopping', () => {
+  it('notes the card it denies on its way out, and every note is there after a restart', async () => {
+    const card = await ask('remember that my manager is Lena Park')
+    const before = (await notes()).map((n) => n.meta)
+    expect(await d().stop()).toBe(0)
+    daemon = await start()
+    const after = await notes()
+    expect(after.slice(0, -1).map((n) => n.meta)).toEqual(before)
+    expect(after.at(-1)).toMatchObject({
+      text: 'Denied — mcp__agentda__memory_write: daemon shutting down.',
+      meta: { kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'timeout' },
+    })
+    expect(after.map((n) => n.meta.source)).toEqual(['human-tap', 'human-tap', 'human-text', 'human-text', 'human-tap', 'timeout', 'human-text', 'human-tap', 'timeout'])
+  }, 90_000)
+
+  // It holds the turn's mcp.json, with every pack credential in it.
+  it('removes the run folder of a turn on the API loop that it cut off', async () => {
+    const earlier = runDirs()
+    await d().api('POST', '/api/send', { bot: 'assistant', text: 'look up my manager' })
+    await until(() => (held.length ? true : undefined), 30_000, 'the held reply')
+    const mine = [...runDirs()].filter((f) => !earlier.has(f))
+    expect(mine).toHaveLength(1)
+    expect(await d().stop()).toBe(0)
+    daemon = undefined
+    expect(runDirs().has(mine[0])).toBe(false)
+  }, 60_000)
+})

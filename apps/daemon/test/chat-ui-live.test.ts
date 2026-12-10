@@ -1,0 +1,1546 @@
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { amendmentReason, ApprovalQueue, ChatLog, defaultPolicy, openDb, type Persona } from '@agentda/core'
+import { PROVIDERS } from '@agentda/provider-api'
+import { type Browser, chromium, type Locator, type Page } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { type ApiDeps, ControlApi } from '../src/api'
+import type { Setup } from '../src/setup'
+
+// SYNTHETIC: the chat page in a real Chromium, against a real ControlApi with
+// everything behind it stubbed. No daemon runs, no model, no vendor, no
+// GitHub or Google. The setup answers, the logged messages and the activity
+// events are written here, in the order the daemon sends them, to stand in
+// for a first run and for turns. The cards go through a real ApprovalQueue,
+// so Approve, a typed yes and an amendment settle what a real turn would be
+// waiting on, and each one settled logs its note the way the daemon does.
+//
+// What this shows is the page: that it reads what the daemon sends, sends
+// what the daemon reads, and does both under its content security policy.
+// Whether a model answers well through it takes a run against a real one.
+//
+// Opt-in via AGENTDA_LIVE=1: it launches Chromium.
+const live = process.env.AGENTDA_LIVE === '1'
+
+// A real browser over a real HTTP server; the default 5 s is a stopwatch on
+// Chromium's startup, not on the page.
+vi.setConfig({ testTimeout: 30_000 })
+
+const BOT = 'assistant'
+const CHAT = `desktop:${BOT}`
+// What the stub takes as a working key, and the models it says the key reaches.
+const GOOD_KEY = 'sk-test-accepted'
+const MODELS = ['gpt-test-large', 'gpt-test-small']
+
+let dir: string
+let browser: Browser
+let page: Page
+let api: ControlApi
+let deps: ApiDeps
+let port: number
+let queue: ApprovalQueue
+let chatLog: ChatLog
+let busy = false
+// The turn under way in the desktop thread, kept as the daemon keeps it for a
+// page that opens during one.
+let running: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number } | undefined
+const token = randomBytes(24).toString('hex')
+const sent: { text: string; clientId?: string; card?: string; literal?: boolean }[] = []
+const said: string[] = []
+const refused: string[] = []
+const errors: string[] = []
+const elsewhere: string[] = []
+
+// The setup the page talks to, in place of the real one: a first run where
+// the assistant is on OpenAI with no key yet and Ollama has two models.
+const state = {
+  name: 'Assistant',
+  provider: 'openai-api',
+  model: null as string | null,
+  keys: new Map<string, string[]>(),
+  github: undefined as string | undefined,
+  checkedAt: undefined as number | undefined,
+  // The models Ollama says can use tools; undefined when it can't tell.
+  tools: undefined as string[] | undefined,
+}
+const setup = {
+  async status() {
+    return {
+      assistant: { id: BOT, name: state.name, provider: state.provider, model: state.model, ready: state.provider === 'ollama' || state.keys.has(state.provider) },
+      providers: PROVIDERS.map((s) => ({
+        id: s.id,
+        label: s.label,
+        keyUrl: s.keyUrl,
+        defaultModel: s.defaultModel,
+        connected: state.keys.has(s.id),
+        source: state.keys.has(s.id) ? 'stored' : null,
+        ...(state.keys.has(s.id) && { models: state.keys.get(s.id) }),
+      })),
+      local: { ollama: { running: true, models: ['gemma4:latest', 'llama3.1:8b'], ...(state.tools && { tools: state.tools }) }, claude: { installed: false } },
+      services: {
+        github: { connected: !!state.github, source: state.github ? 'stored' : null, ...(state.github && { account: state.github }) },
+        google: { client: false, connected: false, source: null, pending: false },
+      },
+      checkedAt: state.checkedAt,
+    }
+  },
+  async check() {
+    state.checkedAt = Date.now()
+    api.emit('setup', { changed: 'check' })
+    return setup.status()
+  },
+  async saveKey(provider: string, key: string) {
+    const spec = PROVIDERS.find((s) => s.id === provider)!
+    // Long enough for the page to show that it is checking.
+    await new Promise((r) => setTimeout(r, 400))
+    // Worded as Setup words it, so the page is shown the words it will meet.
+    if (key.trim() !== GOOD_KEY) {
+      throw Object.assign(new Error(`${spec.label} refused that key: check you copied all of it, or create a new one at ${spec.keyUrl}`), { kind: 'auth' })
+    }
+    state.keys.set(provider, MODELS)
+    state.provider = provider
+    state.model = MODELS[0]
+    api.emit('setup', { changed: provider })
+    return { ok: true as const, models: MODELS, model: MODELS[0] }
+  },
+  async use(provider: string, model?: string) {
+    state.provider = provider
+    state.model = model ?? null
+    api.emit('setup', { changed: 'assistant' })
+    return { ok: true as const }
+  },
+  removeKey(provider: string) {
+    state.keys.delete(provider)
+    api.emit('setup', { changed: provider })
+    return { ok: true as const }
+  },
+  async connectGithub(pat: string) {
+    if (pat.trim() !== 'ghp-test') throw new Error('GitHub refused that token: check that it has not expired')
+    state.github = 'octo-test'
+    api.emit('setup', { changed: 'github' })
+    return { ok: true as const, account: 'octo-test' }
+  },
+  disconnectGithub() {
+    state.github = undefined
+    api.emit('setup', { changed: 'github' })
+    return { ok: true as const }
+  },
+  saveGoogleClient(): never {
+    throw new Error('Google is not part of this test')
+  },
+  async connectGoogle(): Promise<never> {
+    throw new Error('Google is not part of this test')
+  },
+  disconnectGoogle(): never {
+    throw new Error('Google is not part of this test')
+  },
+}
+
+const persona = (): Persona =>
+  ({
+    id: BOT,
+    dir: join(dir, BOT),
+    name: 'Assistant',
+    prompt: 'You help.',
+    provider: 'openai-api',
+    providers: [{ provider: 'openai-api' }],
+    allowMeteredFailover: false,
+    policy: { ...defaultPolicy(), grants: ['*'] },
+    tools: [],
+    agentdaTools: true,
+    browser: false,
+    desktop: false,
+    email: false,
+    browserSurface: 'shadow',
+    scope: [],
+    routines: [],
+    triggers: [],
+    skills: [],
+    packs: ['github', 'gmail'],
+    coordinator: false,
+    code: false,
+  }) as Persona
+
+const origin = () => api.url().split('/?')[0]
+
+// Logged the way the daemon logs to the desktop thread: stored, then sent.
+function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, unknown>) {
+  const message = chatLog.add(BOT, CHAT, role, text, meta)
+  api.emit('chat', { bot: BOT, message })
+  return message
+}
+
+// Numbered as the daemon numbers a turn's activity, and kept in what a read
+// returns in the same breath as it is sent. A step's end names its step: the
+// one given, or the newest of that tool still under way, as the daemon has it.
+function startTurn() {
+  const id = randomUUID()
+  const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean }[], text: '', seq: 0 }
+  const act = (kind: string, extra: Record<string, unknown> = {}) => {
+    let step: number | undefined
+    if (kind === 'tool') step = now.steps.push({ name: String(extra.name), input: extra.input }) - 1
+    if (kind === 'tool-done') {
+      step = (extra.step as number | undefined) ?? now.steps.map((s) => s.name === extra.name && s.ok === undefined).lastIndexOf(true)
+      if (step < 0) return
+      now.steps[step].ok = extra.ok !== false
+    }
+    if (kind === 'text') now.text += String(extra.text)
+    api.emit('activity', { bot: BOT, chat: CHAT, turn: id, seq: ++now.seq, kind, ...extra, ...(step !== undefined && { step }) })
+  }
+  busy = true
+  running = now
+  act('start')
+  return {
+    id,
+    act,
+    end() {
+      busy = false
+      if (running === now) running = undefined
+      act('end')
+    },
+  }
+}
+
+// A card raised the way a gated tool call raises one.
+async function ask(tool: string, input: unknown) {
+  const decided = queue.request({ bot: BOT, chat: CHAT, tool, input }, { ...defaultPolicy(), grants: ['*'] })
+  await new Promise((r) => setImmediate(r))
+  return { decided, id: queue.open()[0].id }
+}
+
+function watch(p: Page): Page {
+  p.on('pageerror', (err) => void errors.push(err.message))
+  p.on('console', (m) => {
+    said.push(m.text())
+    if (/Content Security Policy/i.test(m.text())) refused.push(m.text())
+  })
+  p.on('request', (r) => {
+    if (!r.url().startsWith(`${origin()}/`) && !r.url().startsWith('data:')) elsewhere.push(r.url())
+  })
+  return p
+}
+
+const inDialog = (p: Page) => p.evaluate(() => document.activeElement?.closest('dialog')?.id ?? null)
+
+// Text on the page as it is that fails WCAG 2.2 AA contrast against what it
+// sits on: 4.5:1, or 3:1 when large (24 px, or 18.66 px and bold). Disabled
+// controls are exempt, as WCAG has them.
+const lowContrast = (p: Page) =>
+  p.evaluate(() => {
+    type C = { r: number; g: number; b: number; a: number }
+    const parse = (c: string): C => {
+      const [r, g, b, a = 1] = (c.match(/[\d.]+/g) ?? []).map(Number)
+      return { r, g, b, a }
+    }
+    const over = (top: C, base: C): C => ({
+      r: top.r * top.a + base.r * (1 - top.a),
+      g: top.g * top.a + base.g * (1 - top.a),
+      b: top.b * top.a + base.b * (1 - top.a),
+      a: 1,
+    })
+    const lum = (c: C) => {
+      const f = (v: number) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    const ground = (from: Element) => {
+      const layers: C[] = []
+      for (let el: Element | null = from; el; el = el.parentElement) {
+        const c = parse(getComputedStyle(el).backgroundColor)
+        if (c.a > 0) layers.push(c)
+        if (c.a === 1) break
+      }
+      return layers.reverse().reduce((base, c) => over(c, base), { r: 255, g: 255, b: 255, a: 1 })
+    }
+    const low: string[] = []
+    for (const el of document.querySelectorAll('body *')) {
+      if (!el.getClientRects().length || el.closest('.vh, [aria-hidden="true"], :disabled')) continue
+      if (![...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) continue
+      const cs = getComputedStyle(el)
+      if (cs.visibility === 'hidden') continue
+      const bg = ground(el)
+      const [hi, lo] = [lum(over(parse(cs.color), bg)), lum(bg)].sort((a, b) => b - a)
+      const ratio = (hi + 0.05) / (lo + 0.05)
+      const size = parseFloat(cs.fontSize)
+      const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700)
+      if (ratio < (large ? 3 : 4.5)) low.push(`${el.textContent?.trim().slice(0, 40)}: ${ratio.toFixed(2)}`)
+    }
+    return low
+  })
+
+// Whether a control is inside the window, not scrolled out of it.
+const inView = async (p: Page, name: string) => {
+  const box = await p.getByRole('button', { name, exact: true }).boundingBox()
+  return !!box && box.y >= 0 && box.y + box.height <= p.viewportSize()!.height
+}
+
+// The activity a page's event stream has brought it, as Chromium takes it in.
+// A page still reading the thread holds it back, so nothing drawn says so.
+async function heard(p: Page) {
+  const cdp = await p.context().newCDPSession(p)
+  await cdp.send('Network.enable')
+  const got: { turn: string; seq: number }[] = []
+  cdp.on('Network.eventSourceMessageReceived', (e) => {
+    if (e.eventName === 'activity') got.push(JSON.parse(e.data))
+  })
+  return (turn: string, seq: number) => got.some((a) => a.turn === turn && a.seq === seq)
+}
+
+// Opens the chat on a page whose read of the thread waits: the page has asked
+// for it when this returns, and gets it once go() is called.
+async function holdRead(p: Page) {
+  let asking!: () => void
+  const asked = new Promise<void>((r) => (asking = r))
+  let go!: () => void
+  const going = new Promise<void>((r) => (go = r))
+  await p.route('**/api/chat/*', async (route) => {
+    asking()
+    await going
+    await route.continue()
+  })
+  await p.goto(api.url())
+  await asked
+  return go
+}
+
+// A turn's steps as drawn: what each says, and where it stands.
+const steps = (turn: Locator) => turn.locator('.step').evaluateAll((els) => els.map((li) => [li.querySelector('.what')?.textContent, (li as HTMLElement).dataset.state]))
+
+beforeAll(async () => {
+  if (!live) return
+  dir = mkdtempSync(join(tmpdir(), 'agentda-chat-ui-'))
+  const db = openDb(join(dir, 'chat.db'))
+  chatLog = new ChatLog(db)
+  queue = new ApprovalQueue(db, {
+    timeoutMs: 30 * 60_000,
+    ask: (req) => api.emit('approval', api.card(req)),
+    // As the daemon does it: one note in the thread for every card settled,
+    // however it was, then the event. The note's words are the daemon's, for
+    // other readers of the log; the page goes by its meta.
+    onResolved: (req, r) => {
+      const how = { decision: r.decision, source: r.source, ...(r.by && { by: r.by }), ...(r.amendment && { amendment: r.amendment }) }
+      const words = r.amendment
+        ? `Sent back for a change: ${r.amendment} — expect a revised ${req.tool} card.`
+        : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
+      if (req.chat === CHAT) log('note', words, { kind: 'approval', approval: req.id, tool: req.tool, ...how })
+      api.emit('resolved', { id: req.id, ...how })
+    },
+  })
+  const bots = [persona()]
+  deps = {
+    token,
+    db,
+    queue,
+    personas: () => bots,
+    // Oldest first, as the daemon keeps them.
+    pending: () => queue.open().reverse(),
+    setup: setup as unknown as Setup,
+    chat: {
+      read: (bot) => ({ messages: chatLog.list(bot, `desktop:${bot}`), busy, ...(running && { running: structuredClone(running) }) }),
+      clear: (bot) => {
+        if (busy) throw new Error(`${bot} is in the middle of a reply: start a new conversation when it has finished`)
+        const cleared = chatLog.clear(bot, `desktop:${bot}`)
+        api.emit('chat-cleared', { bot, cleared })
+        return cleared
+      },
+    },
+    // What sendToBot does: log the message, offer it to the card it was typed
+    // at (the newest when none is named), and only then hand it to a turn. A
+    // card it answers notes itself, as any card does.
+    send: (_bot, text, opts) => {
+      sent.push({ text, clientId: opts?.clientId, card: opts?.card, literal: opts?.literal })
+      log('user', text, opts?.clientId ? { clientId: opts.clientId } : undefined)
+      if (!opts?.literal) queue.answerByText(text, { chat: CHAT, card: opts?.card }, 'desktop')
+    },
+    voiceNote: async () => '',
+    setMode: () => {},
+    pause: () => {},
+    isPaused: () => false,
+    createBot: () => {
+      throw new Error('not in this test')
+    },
+    updateBot: () => {
+      throw new Error('not in this test')
+    },
+    archiveBot: () => {
+      throw new Error('not in this test')
+    },
+    setToken: () => {},
+    clearToken: () => {},
+    tokenIds: () => [],
+    reload: () => bots.length,
+    packs: () => [],
+    recordings: () => [],
+    startRecording: async () => {},
+    stopRecording: async () => ({ path: '', steps: 0, notes: [] }),
+    discardRecording: async () => false,
+    routineSteps: () => undefined,
+    reviewRoutine: () => {},
+  }
+  api = new ControlApi(deps)
+  port = await api.listen(0)
+  browser = await chromium.launch({ channel: 'chromium', executablePath: process.env.AGENTDA_CHROMIUM })
+  page = watch(await browser.newPage({ viewport: { width: 1280, height: 860 } }))
+}, 180_000)
+
+afterAll(async () => {
+  await browser?.close()
+  await api?.close()
+  if (dir) rmSync(dir, { recursive: true, force: true })
+})
+
+describe.runIf(live)('chat page in a real browser, against a stubbed daemon', () => {
+  it('asks for the link the daemon printed when it has no token', async () => {
+    const bare = watch(await browser.newPage())
+    await bare.goto(`${origin()}/`)
+    await bare.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
+    expect(await bare.locator('#gate-example').textContent()).toBe(`${origin()}/?token=…`)
+    expect(await bare.locator('#gate').textContent()).toContain('pnpm start')
+    await bare.close()
+  })
+
+  it('takes the token out of the address bar and keeps it for this tab only', async () => {
+    await page.goto(api.url())
+    await page.getByRole('heading', { name: 'Choose a model' }).waitFor()
+    expect(page.url()).toBe(`${origin()}/`)
+    expect(await page.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(token)
+    expect(await page.evaluate(() => localStorage.length)).toBe(0)
+  })
+
+  it('lists the local models that can use tools, and says in words why the others can’t be chosen', async () => {
+    const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+    await local.locator('.row-head').click()
+    const pick = local.getByLabel('Model')
+    const offered = () =>
+      pick.locator('option').evaluateAll((els) =>
+        els.map((o) => `${o.parentElement instanceof HTMLOptGroupElement ? `${o.parentElement.label}: ` : ''}${o.textContent}${(o as HTMLOptionElement).disabled ? ' (off)' : ''}`),
+      )
+    const why = local.locator('.about', { hasText: 'use tools' })
+    const use = local.getByRole('button', { name: 'Use this model' })
+    // Read out with the list while it shows, and not once it is put away.
+    const described = async () => {
+      const id = await why.getAttribute('id')
+      return !!id && (await pick.getAttribute('aria-describedby')) === id
+    }
+    // Ollama didn't say which can, so every one is offered.
+    expect(await offered()).toEqual(['gemma4:latest', 'llama3.1:8b'])
+    expect(await why.isVisible()).toBe(false)
+    expect(await pick.getAttribute('aria-describedby')).toBeNull()
+
+    state.tools = ['llama3.1:8b']
+    api.emit('setup', { changed: 'check' })
+    await expect.poll(offered).toEqual(['llama3.1:8b', 'Can’t use tools: gemma4:latest (off)'])
+    expect(await pick.inputValue()).toBe('llama3.1:8b')
+    // Not the bot's name, as in the lede above it: "Assistant needs" reads as
+    // if a word were missing.
+    expect(await why.textContent()).toBe('Models that can’t use tools can’t be chosen: your assistant needs tools to look things up for you.')
+    expect(await described()).toBe(true)
+    expect(await use.isVisible()).toBe(true)
+
+    state.tools = []
+    api.emit('setup', { changed: 'check' })
+    await expect.poll(offered).toEqual(['Can’t use tools: gemma4:latest (off)', 'Can’t use tools: llama3.1:8b (off)'])
+    expect(await why.textContent()).toBe('None of these models can use tools, which your assistant needs to look things up for you. Pull one that can with ollama pull gemma4, then come back here.')
+    expect(await described()).toBe(true)
+    expect(await use.isVisible()).toBe(false)
+
+    state.tools = undefined
+    api.emit('setup', { changed: 'check' })
+    await expect.poll(offered).toEqual(['gemma4:latest', 'llama3.1:8b'])
+    expect(await why.isVisible()).toBe(false)
+    expect(await pick.getAttribute('aria-describedby')).toBeNull()
+    await local.locator('.row-head').click()
+  })
+
+  it('says what the first step is for without the bot’s name, which as Assistant reads as a word missing', async () => {
+    expect(await page.locator('#setup .lede').textContent()).toBe(
+      'Your assistant needs a model to think with. Paste an API key from one of these companies, or use one that runs on this computer.',
+    )
+  })
+
+  it('leads with the model: the providers from the status, a refused key in the server’s words, a saved one moving on', async () => {
+    expect(await page.locator('#setup-count').textContent()).toBe('Step 1 of 2')
+    const rows = page.locator('#setup .row-head:visible')
+    expect(await rows.allTextContents()).toEqual(['OpenAI', 'Anthropic', 'Gemini', 'A model on this computer'])
+    // xAI is there, behind More providers.
+    expect(await page.locator('#setup .row-head', { hasText: 'xAI' }).count()).toBe(1)
+
+    const openai = page.locator('#setup .row').filter({ hasText: /^OpenAI/ })
+    await openai.locator('.row-head').click()
+    expect(await openai.getByRole('link', { name: 'Get a key from OpenAI' }).getAttribute('href')).toBe('https://platform.openai.com/api-keys')
+    await openai.getByLabel('API key').fill('sk-wrong')
+    await openai.getByRole('button', { name: 'Check and save' }).click()
+    await openai.getByText('Checking with OpenAI. This can take up to 15 seconds.').waitFor()
+    await openai.getByText('OpenAI refused that key: check you copied all of it').waitFor()
+    expect(await openai.locator('.error a').getAttribute('href')).toBe('https://platform.openai.com/api-keys')
+
+    await openai.getByLabel('API key').fill(GOOD_KEY)
+    await openai.getByRole('button', { name: 'Check and save' }).click()
+    await openai.getByText(`Saved. Your assistant uses ${MODELS[0]} now.`).waitFor()
+    expect(await openai.locator('.row-state').textContent()).toBe('In use')
+    expect(await openai.getByLabel('Model').inputValue()).toBe(MODELS[0])
+    await openai.getByLabel('Model').selectOption(MODELS[1])
+    await expect.poll(() => state.model, { timeout: 10_000 }).toBe(MODELS[1])
+
+    // However far the row opened, the way on stays in the window.
+    await page.setViewportSize({ width: 1280, height: 600 })
+    expect(await inView(page, 'Continue')).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await page.getByRole('heading', { name: 'Connect your services' }).waitFor()
+    expect(await page.locator('#setup-count').textContent()).toBe('Step 2 of 2')
+  })
+
+  it('connects GitHub with a token, shows the account, and opens the chat', async () => {
+    const github = page.locator('#setup section', { has: page.getByRole('heading', { name: 'GitHub' }) })
+    expect(await github.getByRole('link', { name: 'Create a token on GitHub' }).getAttribute('href')).toBe('https://github.com/settings/personal-access-tokens/new')
+    await github.getByLabel('Personal access token').fill('ghp-wrong')
+    await github.getByRole('button', { name: 'Connect', exact: true }).click()
+    await github.getByText('GitHub refused that token').waitFor()
+    await github.getByLabel('Personal access token').fill('ghp-test')
+    await github.getByRole('button', { name: 'Connect', exact: true }).click()
+    await github.getByText('Connected as octo-test').waitFor()
+
+    await page.getByRole('button', { name: 'Start chatting' }).click()
+    await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor()
+    expect(await page.locator('#bot-model').textContent()).toBe(`${MODELS[1]} · OpenAI`)
+    // GitHub is connected, so that is what the suggestions are about.
+    await page.getByRole('button', { name: 'What pull requests do I have open?' }).waitFor()
+  })
+
+  it('sends a message once: Enter sends, Shift+Enter is a new line, Enter during IME composition does not send', async () => {
+    await page.getByRole('button', { name: 'What pull requests do I have open?' }).click()
+    const box = page.locator('#input')
+    expect(await box.inputValue()).toBe('What pull requests do I have open?')
+    // An Enter that ends an IME composition belongs to the IME.
+    await box.evaluate((el) => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })))
+    await box.press('Shift+Enter')
+    await box.pressSequentially('Mine only.')
+    expect(sent).toEqual([])
+    const text = 'What pull requests do I have open?\nMine only.'
+    expect(await box.inputValue()).toBe(text)
+
+    await box.press('Enter')
+    await expect.poll(() => sent.length, { timeout: 10_000 }).toBe(1)
+    expect(sent[0].text).toBe(text)
+    expect(sent[0].clientId).toMatch(/^[0-9a-f-]{32,36}$/)
+    // Drawn at once, then matched to the logged copy rather than drawn again.
+    await expect.poll(() => page.locator('.me[data-id]').count(), { timeout: 10_000 }).toBe(1)
+    expect(await page.locator('.me').count()).toBe(1)
+    expect(await page.locator('.me').textContent()).toBe(`You said: ${text}`)
+    expect(await box.inputValue()).toBe('')
+
+    // The box has focus most of the time, so its ring is grey: blue is kept
+    // for what waits on the person.
+    await box.focus()
+    const ring = await page.locator('#composer').evaluate((el) => {
+      const cs = getComputedStyle(el)
+      const [r, g, b] = cs.outlineColor.match(/\d+/g)!.map(Number)
+      return { shown: cs.outlineStyle === 'solid' && parseFloat(cs.outlineWidth) >= 2, tint: Math.max(r, g, b) - Math.min(r, g, b) }
+    })
+    expect(ring.shown).toBe(true)
+    expect(ring.tint).toBeLessThan(10)
+  })
+
+  it('keeps the words in the box until Agentda has them, so a refused or lost message can be sent again', async () => {
+    const box = page.locator('#input')
+    const unsent = page.locator('#unsent')
+    const words = 'Draft the release notes from what was merged this week.'
+    const asked = sent.length
+    // While the line shows, the box is described by it and marked as not sent.
+    const marked = async () => [await box.getAttribute('aria-describedby'), await box.getAttribute('aria-invalid')]
+    // More than the daemon reads in one request.
+    const long = `${words}\n${'All of the changelog. '.repeat(50_000)}`
+    await box.fill(long)
+    await box.press('Enter')
+    await unsent.getByText('That is too long to send in one go: the most is about 1 MB').waitFor()
+    expect(await box.inputValue()).toBe(long)
+    expect(await page.locator('.me').count()).toBe(1)
+    expect(await marked()).toEqual(['unsent hint', 'true'])
+
+    await box.fill(words)
+    // Typing again puts the error away.
+    expect(await unsent.isVisible()).toBe(false)
+    expect(await marked()).toEqual(['hint', null])
+    await page.route('**/api/send', (route) => route.abort('connectionreset'))
+    await box.press('Enter')
+    await unsent.getByText('Agentda is not answering. Check that it is still running, then try again.').waitFor()
+    expect(await box.inputValue()).toBe(words)
+    expect(await page.locator('.me').count()).toBe(1)
+    expect(await marked()).toEqual(['unsent hint', 'true'])
+    await page.unroute('**/api/send')
+
+    await box.press('Enter')
+    await expect.poll(() => sent.length).toBe(asked + 1)
+    expect(sent.at(-1)!.text).toBe(words)
+    await expect.poll(() => page.locator('.me[data-id]').count()).toBe(2)
+    expect(await page.locator('.me').count()).toBe(2)
+    expect(await box.inputValue()).toBe('')
+    expect(await unsent.isVisible()).toBe(false)
+    expect(await marked()).toEqual(['hint', null])
+  })
+
+  it('streams a reply in, puts the logged one in its place, and says the steps in words', async () => {
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: { owner: 'o', repo: 'r' } })
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: true })
+    t.act('tool', { name: 'mcp__github__issues_search', input: { q: 'is:open' } })
+    t.act('tool-done', { name: 'mcp__github__issues_search', ok: false })
+    t.act('text', { text: 'Let me look at ' })
+    t.act('text', { text: 'what is **op' })
+    await page.locator('.step[data-state="ok"]', { hasText: 'Listing pull requests' }).waitFor()
+    await page.locator('.step[data-state="fail"]', { hasText: 'Searching GitHub issues' }).waitFor()
+    // Bold still open mid-stream is drawn closed, not as two asterisks.
+    await page.locator('.turn .reply strong', { hasText: 'op' }).waitFor()
+    expect(await page.locator('.turn .reply').textContent()).toBe('Let me look at what is op')
+    t.act('text', { text: 'en**…' })
+    await page.locator('.turn .reply', { hasText: 'Let me look at what is open…' }).waitFor()
+
+    // A provider that failed over streamed words that are not the reply.
+    const reply = [
+      'You have **two** pull requests open:',
+      '',
+      '- [#12 Fix the parser](https://github.com/o/r/pull/12)',
+      '- [#13 Do not click](javascript:alert(document.domain))',
+      '',
+      '`main` is green.',
+    ].join('\n')
+    log('bot', reply, { turn: t.id, tools: [{ name: 'mcp__github__prs_list', ok: true }, { name: 'mcp__github__issues_search', ok: false }] })
+    t.end()
+    await page.locator('.steps summary', { hasText: '2 steps · 1 failed' }).waitFor()
+    expect(await page.locator('.reply').count()).toBe(1)
+    expect(await page.locator('.reply[data-id]').count()).toBe(1)
+    expect(await page.locator('#list').textContent()).not.toContain('Let me look at')
+
+    const link = page.locator('.reply a')
+    expect(await link.count()).toBe(1) // the javascript: one is words, not a link
+    expect(await link.textContent()).toBe('#12 Fix the parser')
+    expect(await link.getAttribute('href')).toBe('https://github.com/o/r/pull/12')
+    expect(await link.getAttribute('target')).toBe('_blank')
+    expect(await link.getAttribute('rel')).toBe('noopener noreferrer')
+    expect(await page.locator('.reply li').nth(1).textContent()).toBe('#13 Do not click')
+    expect(await page.locator('.reply strong').textContent()).toBe('two')
+    expect(await page.locator('.reply code').textContent()).toBe('main')
+
+    // A list after a paragraph is spaced like any other block, and the steps
+    // stay open over the reply rather than folding and pulling it up.
+    expect(await page.locator('.reply[data-id] ul').evaluate((el) => parseFloat(getComputedStyle(el).marginTop))).toBeGreaterThan(0)
+    expect(await page.locator('.turn .steps').first().evaluate((el) => (el as HTMLDetailsElement).open)).toBe(true)
+  })
+
+  it('shows a page opened mid-turn the steps so far and the words so far, then carries on once', async () => {
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: { owner: 'o', repo: 'r' } })
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: true })
+    t.act('tool', { name: 'mcp__github__issues_search', input: { q: 'is:open' } })
+    t.act('text', { text: 'Two are **open**' })
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    const turn = fresh.locator('.turn').last()
+    await turn.locator('.step[data-state="ok"]', { hasText: 'Listing pull requests' }).waitFor()
+    await turn.locator('.step[data-state="run"]', { hasText: 'Searching GitHub issues' }).waitFor()
+    await turn.locator('.reply', { hasText: 'Two are open' }).waitFor()
+    expect(await turn.locator('.steps > summary').textContent()).toBe('Working')
+
+    t.act('tool-done', { name: 'mcp__github__issues_search', ok: true })
+    t.act('text', { text: ', both yours.' })
+    await turn.locator('.reply', { hasText: 'Two are open, both yours.' }).waitFor()
+    const tools = [{ name: 'mcp__github__prs_list', ok: true }, { name: 'mcp__github__issues_search', ok: true }]
+    const m = log('bot', 'Two are **open**, both yours.', { turn: t.id, tools })
+    t.end()
+    await turn.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    await turn.locator('.steps > summary', { hasText: '2 steps' }).waitFor()
+    expect(await turn.locator('.step').count()).toBe(2)
+    expect(await turn.locator('.reply').count()).toBe(1)
+    await fresh.close()
+  })
+
+  it('says Working only for a turn in this thread, and draws nothing another chat is doing', async () => {
+    // The bot is busy in another chat: a reason to refuse New chat, not to
+    // say this thread is working.
+    busy = true
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    await fresh.locator('#chat').waitFor()
+    const elsewhere = randomUUID()
+    const there = (kind: string, extra: Record<string, unknown> = {}) => api.emit('activity', { bot: BOT, chat: 'telegram:42', turn: elsewhere, kind, ...extra })
+    there('start')
+    there('tool', { name: 'mcp__gmail__message_send', input: {} })
+    there('text', { text: 'Said somewhere else.' })
+    // The stream keeps its order: once this shows, the page has had the rest.
+    const m = log('note', 'A note in this thread.')
+    for (const p of [page, fresh]) {
+      await p.locator(`[data-id="${m.id}"]`).waitFor()
+      expect(await p.getByText('Said somewhere else.').count()).toBe(0)
+      expect(await p.locator('.step', { hasText: 'Sending an email' }).count()).toBe(0)
+      expect(await p.locator('.turn .steps > summary', { hasText: 'Working' }).count()).toBe(0)
+    }
+    there('end')
+    busy = false
+    await fresh.close()
+  })
+
+  it('shows an email on a card as text, runs nothing in it, and settles the queue on Approve', async () => {
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__gmail__message_send', input: {} })
+    const body = 'Hi Anna,\n<img src=x onerror="window.__pwned = 1">\nThe numbers are in.'
+    const { decided } = await ask('mcp__gmail__message_send', { to: ['anna@example.com'], subject: 'Numbers', body })
+    const card = page.locator('article.card')
+    await card.waitFor()
+    expect(await card.getByRole('heading').textContent()).toBe('Send email · Gmail')
+    expect(await card.locator('dd').first().textContent()).toBe('anna@example.com')
+    expect(await card.locator('.block').textContent()).toBe(body)
+    expect(await page.locator('#list img').count()).toBe(0)
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
+    // One time on the card, the one that says what happens at it.
+    expect(await card.locator('.by').textContent()).toMatch(/^No answer by \d{1,2}:\d{2}(\s[AP]M)? counts as Deny\.$/)
+    expect(await card.textContent()).not.toMatch(/\d+ (min|s) left|Time is up/)
+    expect(await card.textContent()).toContain('It sends an email from your account.')
+    expect(await page.locator('#hint').textContent()).toBe('Type yes or no to answer “Send email · Gmail”, or use its buttons.')
+    await page.locator('.step[data-state="wait"]', { hasText: 'Sending an email' }).waitFor()
+    // Nothing runs while the card waits, and the turn says so in words.
+    const summary = page.locator('.turn .steps > summary').last()
+    expect(await summary.textContent()).toBe('Waiting for you')
+    expect(await summary.locator('.spin').isVisible()).toBe(false)
+    // The card's dot pulses as it arrives, then keeps still: under the 5 s
+    // after which moving things need a way to stop them (WCAG 2.2.2).
+    const pulse = await card.locator('.waiting .dot').evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return Number(cs.animationIterationCount) * parseFloat(cs.animationDuration)
+    })
+    expect(pulse).toBeLessThan(5)
+    expect(await lowContrast(page)).toEqual([])
+
+    await card.getByRole('button', { name: 'Approve' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-tap' })
+    await page.locator('details.done', { hasText: 'Approved · Send email · Gmail' }).waitFor()
+    expect(await summary.textContent()).toBe('Working')
+    expect(await page.locator('article.card').count()).toBe(0)
+    expect(await page.locator('#hint').isVisible()).toBe(false)
+    t.act('tool-done', { name: 'mcp__gmail__message_send', ok: true })
+    log('bot', 'Sent it to Anna.', { turn: t.id, tools: [{ name: 'mcp__gmail__message_send', ok: true }] })
+    t.end()
+    await page.getByText('Sent it to Anna.').waitFor()
+    expect(refused).toEqual([])
+  })
+
+  it('sends a card back with a change, as a denial that carries the instruction', async () => {
+    const { decided } = await ask('mcp__github__issue_create', { owner: 'o', repo: 'r', title: 'Parser drops the last line', body: 'Steps:\n1. Feed it a file\n2. Look at the end' })
+    const card = page.locator('article.card')
+    await card.waitFor()
+    expect(await card.getByRole('heading').textContent()).toBe('Create issue · GitHub')
+    expect(await card.locator('dd').first().textContent()).toBe('o/r')
+    await card.getByRole('button', { name: 'Ask for a change' }).click()
+    await card.getByLabel('What should change?').fill('add the label bug')
+    await card.getByRole('button', { name: 'Ask for this change' }).click()
+    const r = await decided
+    expect(r.decision).toBe('deny')
+    expect(r.reason).toContain('add the label bug')
+    await page.locator('details.done', { hasText: 'Asked for a change · Create issue · GitHub: “add the label bug”' }).waitFor()
+  })
+
+  it('says who sees an issue edit, a commit, a new branch or a Drive change, since none of them stays private', async () => {
+    const seen: [string, unknown, string][] = [
+      ['mcp__github__issue_update', { owner: 'o', repo: 'r', number: 7, state: 'closed' }, 'It changes an issue as you, and everyone with access to the repository sees the change.'],
+      [
+        'mcp__github__file_put',
+        { owner: 'o', repo: 'r', path: 'README.md', message: 'Fix a typo', content: 'Hello.' },
+        'It commits a file as you. Everyone with access to the repository sees it, and it can start the repository’s workflows.',
+      ],
+      [
+        'mcp__github__branch_create',
+        { owner: 'o', repo: 'r', branch: 'fix-typo', from: 'main' },
+        'It creates a branch as you. Everyone with access to the repository sees it, and it can start the repository’s workflows.',
+      ],
+      ['mcp__gdrive__file_update', { fileId: 'f1', content: 'Q3 numbers.' }, 'It changes a file in your Drive, and everyone the file is shared with sees the change.'],
+    ]
+    for (const [tool, input, why] of seen) {
+      const { decided } = await ask(tool, input)
+      const card = page.locator('article.card')
+      expect(await card.locator('.why').textContent()).toBe(`${why} Nothing happens until you approve.`)
+      await card.getByRole('button', { name: 'Deny' }).click()
+      await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+      await card.waitFor({ state: 'detached' })
+    }
+  })
+
+  it('answers the newest card when yes is typed, naming that card so no other can take the answer', async () => {
+    const { decided, id } = await ask('mcp__agentda__memory_write', { file: 'people.md', content: 'Anna prefers mornings.' })
+    await page.locator('article.card').waitFor()
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    expect(sent.at(-1)).toMatchObject({ text: 'yes', card: id })
+    await page.locator('details.done', { hasText: 'Approved by your reply · Save note · Memory' }).waitFor()
+    expect(await page.locator('.note', { hasText: 'Approved' }).count()).toBe(0) // the card says it; no second line
+    // Steps of finished turns fold once the next message goes.
+    expect(await page.locator('.turn .steps[open]').count()).toBe(0)
+  })
+
+  it('keeps a typed answer, in the daemon’s words why, when its card closed before the answer reached it', async () => {
+    const { decided, id } = await ask('mcp__github__issue_create', { owner: 'o', repo: 'r', title: 'Typo in the README', body: 'Second line.' })
+    await page.locator('article.card', { hasText: 'Typo in the README' }).waitFor()
+    let posting!: () => void
+    const posted = new Promise<void>((r) => (posting = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/api/send', async (route) => {
+      posting()
+      await held
+      await route.continue()
+    })
+    const box = page.locator('#input')
+    await box.fill('no')
+    await box.press('Enter')
+    await posted
+    // Its time runs out while the answer is on its way.
+    queue.settle(id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'timeout' })
+    await page.locator('details.done', { hasText: 'Denied automatically · Create issue · GitHub' }).waitFor()
+    const asked = sent.length
+    const said = chatLog.list(BOT, CHAT).length
+    release()
+    await page.locator('#unsent', { hasText: 'That card was answered or ran out of time before this reached it, so this answer was not used' }).waitFor()
+    expect(await box.inputValue()).toBe('no')
+    // Not logged, not handed to a turn, and not drawn as said.
+    expect(sent.length).toBe(asked)
+    expect(chatLog.list(BOT, CHAT).length).toBe(said)
+    expect(await page.locator('.me', { hasText: /^You said: no$/ }).count()).toBe(0)
+    await page.unroute('**/api/send')
+    await box.fill('')
+  })
+
+  it('says how each card was answered, from the note that logged it, live and after a reload', async () => {
+    const lines: string[] = []
+    const settled = async (content: string, settle: (id: string) => Promise<void> | void, line: string) => {
+      const { decided, id } = await ask('mcp__agentda__memory_write', { file: 'notes.md', content })
+      const card = page.locator('article.card', { hasText: content })
+      await card.waitFor()
+      await settle(id)
+      await decided
+      await page.locator('details.done summary', { hasText: line }).waitFor()
+      lines.push(line)
+    }
+    await settled('One.', () => page.locator('article.card', { hasText: 'One.' }).getByRole('button', { name: 'Approve' }).click(), 'Approved · Save note · Memory')
+    await settled('Two.', () => page.locator('article.card', { hasText: 'Two.' }).getByRole('button', { name: 'Deny' }).click(), 'Denied · Save note · Memory')
+    await settled('Three.', (id) => void queue.settle(id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' }), 'Denied automatically · Save note · Memory')
+    await settled(
+      'Four.',
+      async () => {
+        await page.locator('#input').fill('no')
+        await page.locator('#input').press('Enter')
+      },
+      'Denied by your reply · Save note · Memory',
+    )
+    // Asked for a change somewhere else: the note and the event both carry it.
+    await settled(
+      'Five.',
+      (id) => void queue.settle(id, { decision: 'deny', source: 'human-text', reason: amendmentReason('file it under people'), by: 'telegram:1', amendment: 'file it under people' }),
+      'Asked for a change · Save note · Memory: “file it under people”',
+    )
+    // A card answered here says it once, on the card.
+    expect(await page.locator('.note', { hasText: 'Save note' }).count()).toBe(0)
+
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    const notes = fresh.locator('.note', { hasText: 'Save note · Memory' })
+    await expect.poll(() => notes.allTextContents()).toEqual(expect.arrayContaining(lines))
+    expect((await notes.allTextContents()).slice(-lines.length)).toEqual(lines)
+    // The daemon's own words are for other readers of the log.
+    expect(await fresh.getByText('mcp__agentda__memory_write').count()).toBe(0)
+    await fresh.close()
+  })
+
+  it('turns a refused key into a way to fix it: Connections, holding focus until Escape', async () => {
+    log('note', 'auth: The provider refused this API key. Check it on the settings page or enter a new one.', {
+      kind: 'error',
+      error: 'auth',
+      provider: 'openai-api',
+      turn: randomUUID(),
+    })
+    // Said as well as shown, and at once: no reply comes until it is fixed.
+    await expect.poll(() => page.locator('#shout').textContent()).toBe('OpenAI refused the API key. Open Connections to check it, or add a new one.')
+    const fix = page.locator('.note').getByRole('button', { name: 'Open Connections' })
+    await fix.click()
+    const drawer = page.getByRole('dialog', { name: 'Connections' })
+    await drawer.waitFor()
+    expect(await inDialog(page)).toBe('connections')
+    expect(await drawer.locator('.key', { hasText: 'OpenAI' }).textContent()).toContain('Saved on this computer')
+    expect(await drawer.getByText('Connected as octo-test').count()).toBe(1)
+    // Three Add key buttons, each saying whose key it adds.
+    const names = await drawer.locator('button:visible').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? el.textContent?.trim()))
+    expect(new Set(names).size).toBe(names.length)
+    await drawer.getByRole('button', { name: 'Add key for Anthropic', exact: true }).waitFor()
+    for (let n = 0; n < 30; n++) {
+      await page.keyboard.press('Tab')
+      expect(await inDialog(page)).toBe('connections')
+    }
+    for (let n = 0; n < 5; n++) {
+      await page.keyboard.press('Shift+Tab')
+      expect(await inDialog(page)).toBe('connections')
+    }
+    await drawer.getByRole('button', { name: 'Check all now' }).click()
+    await drawer.getByText(/^Last checked at /).waitFor()
+    await page.keyboard.press('Escape')
+    await drawer.waitFor({ state: 'hidden' })
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Open Connections')
+  })
+
+  it('refuses a new chat while a reply is running, in the daemon’s words, and starts one after', async () => {
+    busy = true
+    await page.getByRole('button', { name: 'New chat' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Start a new chat?' })
+    await sheet.getByRole('button', { name: 'Start new chat' }).click()
+    await sheet.getByText('Assistant is in the middle of a reply').waitFor()
+    busy = false
+    await sheet.getByRole('button', { name: 'Start new chat' }).click()
+    await sheet.waitFor({ state: 'hidden' })
+    await page.locator('#empty').waitFor()
+    expect(chatLog.list(BOT, CHAT)).toEqual([])
+    expect(await page.locator('.me, .reply, .note, details.done').count()).toBe(0)
+  })
+
+  // "Assistant looks things up" and "Message Assistant" read as if a word
+  // were missing; a name someone chose does not.
+  it('calls a bot that kept the default name your assistant in a sentence, and one given a name by that name', async () => {
+    const drawer = page.locator('#connections')
+    const words = () =>
+      Promise.all([
+        page.locator('#empty-text').textContent(),
+        page.locator('#input').getAttribute('placeholder'),
+        drawer.locator('section', { hasText: 'Change model' }).locator('p').first().textContent(),
+        drawer.locator('.about', { hasText: 'read your repositories' }).textContent(),
+      ])
+    const said = async () => {
+      const m = log('bot', 'Done.')
+      return page.locator(`.reply[data-id="${m.id}"] .vh`).textContent()
+    }
+    expect(await words()).toEqual([
+      'Your assistant looks things up on its own. Anything that sends, changes or deletes waits here for your approval.',
+      'Message your assistant',
+      `Your assistant runs on ${MODELS[1]} from OpenAI.`,
+      'Lets your assistant read your repositories, issues and pull requests. Anything it would post or change waits for your approval.',
+    ])
+
+    state.name = 'Maya'
+    api.emit('setup', { changed: 'assistant' })
+    await page.getByRole('heading', { name: 'Maya', exact: true }).waitFor()
+    expect(await words()).toEqual([
+      'Maya looks things up on its own. Anything that sends, changes or deletes waits here for your approval.',
+      'Message Maya',
+      `Maya runs on ${MODELS[1]} from OpenAI.`,
+      'Lets Maya read your repositories, issues and pull requests. Anything it would post or change waits for your approval.',
+    ])
+    expect(await said()).toBe('Maya said:')
+
+    state.name = 'Assistant'
+    api.emit('setup', { changed: 'assistant' })
+    await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor()
+    expect(await said()).toBe('Your assistant said:')
+  })
+
+  it('reads the thread again when the daemon comes back, since what it said meanwhile is gone', async () => {
+    await api.close()
+    await page.locator('.bar .net').waitFor()
+    chatLog.add(BOT, CHAT, 'bot', 'This was said while the page could not hear it.', { turn: randomUUID(), tools: [] })
+    // A turn that started meanwhile: only the read can say it is under way.
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: {} })
+    t.act('text', { text: 'Still looking.' })
+    api = new ControlApi(deps)
+    expect(await api.listen(port)).toBe(port)
+    await page.getByText('This was said while the page could not hear it.').waitFor({ timeout: 20_000 })
+    await page.locator('.bar .net').waitFor({ state: 'hidden' })
+    const turn = page.locator('.turn').last()
+    await turn.locator('.step[data-state="run"]', { hasText: 'Listing pull requests' }).waitFor()
+    expect(await turn.locator('.reply').textContent()).toBe('Still looking.')
+    expect(await turn.locator('.steps > summary').textContent()).toBe('Working')
+    t.end()
+    await turn.locator('.steps > summary', { hasText: '1 step' }).waitFor()
+    // Streamed words nobody logged were not the reply.
+    expect(await turn.locator('.reply').count()).toBe(0)
+  })
+
+  it('gives words typed while no card is shown to the model, so a card the page has not drawn yet can’t take an ok', async () => {
+    await api.close()
+    await page.locator('.bar .net').waitFor()
+    // Back again, the page reads the thread, and what the stream says
+    // meanwhile waits for that read: this card among it.
+    let reading!: () => void
+    const read = new Promise<void>((r) => (reading = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route(
+      '**/api/chat/*',
+      async (route) => {
+        reading()
+        await held
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    api = new ControlApi(deps)
+    expect(await api.listen(port)).toBe(port)
+    await read
+    const { decided, id } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Payroll', body: 'Attached.' })
+    const asked = sent.length
+    const box = page.locator('#input')
+    await box.fill('ok')
+    await box.press('Enter')
+    await expect.poll(() => sent.length).toBe(asked + 1)
+    const open = queue.open().map((r) => r.id)
+    release()
+    // Drawn once the read is in, open or answered, so a failure here leaves
+    // the next test a page that is done loading.
+    await page.locator('article.card, details.done', { hasText: 'Payroll' }).waitFor()
+    expect(open).toContain(id)
+    expect(sent.at(-1)).toEqual({ text: 'ok', clientId: expect.any(String), card: undefined, literal: true })
+    await page.locator('article.card', { hasText: 'Payroll' }).getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  it('fits a 375 px phone in the dark: no sideways scroll, every control at least 44 px', async () => {
+    const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
+    const small = watch(await phone.newPage())
+    await small.goto(api.url())
+    await small.locator('#chat').waitFor()
+    // Not the box, which would bring the keyboard up over the thread.
+    expect(await small.evaluate(() => document.activeElement?.id)).toBe('bot-name')
+    const { decided } = await ask('mcp__gmail__message_send', {
+      to: ['anna@example.com', 'a.very.long.address.that.does.not.wrap@example.com'],
+      subject: 'A subject long enough to wrap on a phone, and then some more words',
+      body: `${'All of the numbers, '.repeat(80)}\nEnd.`,
+    })
+    const card = small.locator('article.card')
+    await card.waitFor()
+    // The thread scrolls on its own, so it can go sideways while the page does not.
+    const overflow = () =>
+      small.evaluate(() => Math.max(...[document.documentElement, document.getElementById('thread')!].map((el) => el.scrollWidth - el.clientWidth)))
+    expect(await overflow()).toBe(0)
+    expect(await lowContrast(small)).toEqual([])
+    expect((await card.boundingBox())!.width).toBeGreaterThan(375 * 0.85)
+    // A link inside a sentence is exempt from target size (WCAG 2.5.8), and the
+    // file input is a hidden stand-in for the 'Choose the JSON file' button.
+    const tooSmall = () =>
+      small.evaluate(() =>
+        [...document.querySelectorAll('button, a, select, input, textarea, summary')]
+          .filter((el) => el.getClientRects().length && !el.classList.contains('vh') && getComputedStyle(el).display !== 'inline')
+          .map((el) => ({ what: el.textContent?.trim() || el.getAttribute('aria-label'), box: el.getBoundingClientRect() }))
+          .filter(({ box }) => Math.min(box.width, box.height) < 44)
+          .map(({ what, box }) => `${what}: ${Math.round(box.width)}x${Math.round(box.height)}`),
+      )
+    expect(await tooSmall()).toEqual([])
+
+    // Blue for the one action that answers yes; the other filled buttons are
+    // translucent, as on the site's dark demo, not white and brighter than it.
+    await card.getByRole('button', { name: 'Ask for a change' }).click()
+    const fills = await card.evaluate((el) => [...el.querySelectorAll('.btn.primary, .btn.strong')].map((b) => [b.textContent, getComputedStyle(b).backgroundColor]))
+    expect(fills).toEqual([
+      ['Approve', 'rgb(47, 95, 184)'],
+      ['Ask for this change', 'rgba(255, 255, 255, 0.16)'],
+    ])
+    expect(await lowContrast(small)).toEqual([])
+    // The logo's tile stands off the page: it was the page's own colour, near enough.
+    const tile = await small.evaluate(() => {
+      const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
+      const lum = (c: string) => {
+        const [r, g, b] = rgb(c).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const [hi, lo] = [lum(getComputedStyle(document.querySelector('#avatar .tile')!).fill), lum(getComputedStyle(document.body).backgroundColor)].sort((a, b) => b - a)
+      return (hi + 0.05) / (lo + 0.05)
+    })
+    expect(tile).toBeGreaterThan(1.5)
+    await card.getByRole('button', { name: 'Cancel' }).click()
+
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    await small.getByRole('button', { name: 'Connections', exact: true }).click()
+    await small.getByRole('dialog', { name: 'Connections' }).waitFor()
+    expect(await overflow()).toBe(0)
+    expect(await tooSmall()).toEqual([])
+    await phone.close()
+  })
+
+  it('keeps the bar and the box on screen however long the thread gets, since hidden labels far down it made the whole page scroll', async () => {
+    for (let i = 1; i <= 4; i++) {
+      log('user', `Question ${i}`)
+      log('bot', 'A reply long enough to fill the window. '.repeat(60))
+    }
+    const last = log('bot', 'The last reply.')
+    const spare = (p: Page) => p.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight)
+    await page.locator(`.reply[data-id="${last.id}"]`).waitFor()
+    expect(await spare(page)).toBe(0)
+    const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true })
+    const small = watch(await phone.newPage())
+    await small.goto(api.url())
+    await small.locator(`.reply[data-id="${last.id}"]`).waitFor()
+    expect(await spare(small)).toBe(0)
+    await phone.close()
+  })
+
+  it('links only to http and https, however a reply dresses a link up', async () => {
+    const tricks = [
+      '[a](javascript:alert(1))',
+      '[b](JaVaScRiPt:alert(1))',
+      '[c]( javascript:alert(1))',
+      '[d](java\tscript:alert(1))',
+      '[e](&#106;avascript:alert(1))',
+      '[f](data:text/html,<script>alert(1)</script>)',
+      '[g](vbscript:msgbox(1))',
+      '[h](//evil.example/x)',
+      '[i](/api/chat/assistant)',
+      '<javascript:alert(1)>',
+      '`[j](https://example.com/code)`',
+      '[k](https://example.com/ok)',
+    ]
+    const m = log('bot', tricks.join('\n\n'))
+    const reply = page.locator(`.reply[data-id="${m.id}"]`)
+    await reply.waitFor()
+    expect(await reply.locator('a').evaluateAll((links) => links.map((a) => a.getAttribute('href')))).toEqual(['https://example.com/ok'])
+    expect(await reply.locator('code').textContent()).toBe('[j](https://example.com/code)')
+  })
+
+  it('draws a reply quoted deeper than anyone quotes, and still loads the thread after it', async () => {
+    // A reply that throws as it is drawn stops every later load of the thread
+    // at that message, and the cards after it never show.
+    const m = log('bot', `${'> '.repeat(20_000)}x`)
+    await page.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    const { decided } = await ask('mcp__agentda__memory_write', { file: 'people.md', content: 'Anna prefers mornings.' })
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    expect(await fresh.locator(`.reply[data-id="${m.id}"]`).textContent()).toMatch(/x$/)
+    await fresh.locator('article.card', { hasText: 'Anna prefers mornings.' }).getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    await fresh.close()
+  })
+
+  it('parses what a model can be talked into writing without stalling the page', async () => {
+    // Seconds each where the parse is quadratic, and a streamed reply is parsed
+    // again on every frame.
+    const times = await page.evaluate(() => {
+      const markdown = (window as unknown as { markdown: (text: string) => unknown }).markdown
+      const replies = {
+        'a link followed by brackets': `https://example.com/${')'.repeat(30_000)}`,
+        'a heading with a run of spaces': `# a${' '.repeat(60_000)}b`,
+        'a table rule with a run of spaces': `a|b\n|-${' '.repeat(80_000)}x`,
+        'a line of open brackets': '['.repeat(60_000),
+        'runs of backticks, each shorter than the last': Array.from({ length: 800 }, (_, k) => '`'.repeat(800 - k)).join('x'),
+        'addresses the browser refuses, back to back': 'http://[.'.repeat(13_334),
+        'a heading with a run of spaces and a line separator': `# ${' '.repeat(100_000)}b\u2028`,
+        'a list item with a run of spaces and a line separator': `- ${' '.repeat(100_000)}b\u2028`,
+        'a fence with a line separator': `${'`'.repeat(100_000)}\u2028`,
+      }
+      return Object.entries(replies).map(([what, text]) => {
+        const start = performance.now()
+        markdown(text)
+        return [what, Math.round(performance.now() - start)] as const
+      })
+    })
+    expect(times.filter(([, ms]) => ms >= 1000)).toEqual([])
+    // The model names the tools it calls, and the page reads those names too.
+    const name = JSON.stringify(`mcp__${'a__'.repeat(50_000)}x\u2028`)
+    const naming = await page.evaluate(`(() => { const start = performance.now(); parts(${name}); return performance.now() - start })()`)
+    expect(naming).toBeLessThan(1000)
+  })
+
+  it('draws as many table cells as a reply wrote, not one per column on every row', async () => {
+    const drawn = await page.evaluate(() => {
+      const markdown = (window as unknown as { markdown: (text: string) => Node }).markdown
+      const draw = (text: string) => {
+        const box = document.createElement('div')
+        box.append(markdown(text))
+        return box
+      }
+      // 900 characters: padded a cell per column, 90,000 cells.
+      const wide = draw(`${'|'.repeat(300)}\n|-\n${Array(300).fill('|').join('\n')}`)
+      const short = draw('a|b|c\n-|-|-\n|1|')
+      return { cells: wide.querySelectorAll('td, th').length, spans: [...short.querySelectorAll('td')].map((td) => td.colSpan) }
+    })
+    // 299 in the head; each row, its one cell and one across the rest.
+    expect(drawn).toEqual({ cells: 299 + 300 * 2, spans: [1, 2] })
+  })
+
+  it('draws a turn once when it happens while the page is still reading the thread', async () => {
+    const fresh = watch(await browser.newPage())
+    let reading!: () => void
+    const read = new Promise<void>((r) => (reading = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await fresh.route('**/api/setup', async (route) => {
+      reading()
+      await held
+      await route.continue()
+    })
+    await fresh.goto(api.url())
+    await read
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: {} })
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: true })
+    t.act('text', { text: 'One is open.' })
+    const m = log('bot', 'One is open.', { turn: t.id, tools: [{ name: 'mcp__github__prs_list', ok: true }] })
+    t.end()
+    release()
+    await fresh.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    // The stream keeps its order: once this shows, all of the turn has been drawn.
+    const after = log('bot', 'Anything else?')
+    await fresh.locator(`[data-id="${after.id}"]`).waitFor()
+    expect(await fresh.locator('details.steps', { hasText: 'Listing pull requests' }).count()).toBe(1)
+    await fresh.close()
+  })
+
+  // What the stream says while the page reads the thread waits for the read,
+  // and some of it the read already holds: what came before the daemon took
+  // the read is in it, and what came after is not.
+  it('draws a turn the read caught running once, and everything it did after the daemon took the read', async () => {
+    const fresh = watch(await browser.newPage())
+    const got = await heard(fresh)
+    let asking!: () => void
+    const asked = new Promise<void>((r) => (asking = r))
+    let go!: () => void
+    const going = new Promise<void>((r) => (go = r))
+    let reading!: () => void
+    const read = new Promise<void>((r) => (reading = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await fresh.route('**/api/chat/*', async (route) => {
+      asking()
+      await going
+      const res = await route.fetch()
+      reading()
+      await held
+      await route.fulfill({ response: res })
+    })
+    await fresh.goto(api.url())
+    await asked
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: {} })
+    t.act('text', { text: 'Looking.' })
+    go()
+    await read
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: false })
+    t.act('tool', { name: 'mcp__github__issues_search', input: { q: 'is:open' } })
+    t.act('text', { text: ' Still looking.' })
+    // All six reached the page, which holds them until the read is drawn.
+    await expect.poll(() => got(t.id, 6)).toBe(true)
+    release()
+    const turn = fresh.locator('.turn').last()
+    await turn.locator('.step[data-state="fail"]').waitFor()
+    expect(await steps(turn)).toEqual([
+      ['Listing pull requests', 'fail'],
+      ['Searching GitHub issues', 'run'],
+    ])
+    await expect.poll(() => turn.locator('.reply').textContent()).toBe('Looking. Still looking.')
+    t.end()
+    await fresh.close()
+  })
+
+  // The read then holds the note that logged its answer, and the stream still
+  // brings the card after it.
+  it('shows a card raised and answered while the page reads the thread once, as answered', async () => {
+    const fresh = watch(await browser.newPage())
+    const go = await holdRead(fresh)
+    const { decided, id } = await ask('mcp__github__issue_create', { owner: 'o', repo: 'r', title: 'Parser drops a middle line', body: 'Feed it a file.' })
+    queue.settle(id, { decision: 'deny', source: 'human-tap', by: 'telegram:1' })
+    await decided
+    go()
+    // The stream keeps its order: once this shows, the card's events have been handled.
+    const after = log('bot', 'Anything else?')
+    await fresh.locator(`[data-id="${after.id}"]`).waitFor()
+    expect(await fresh.getByText('Denied · Create issue · GitHub').count()).toBe(1)
+    expect(await fresh.locator('article.card').count()).toBe(0)
+    await fresh.close()
+  })
+
+  // The daemon ends the newest step of a tool still under way, and a read
+  // can hold one look's end and the next look's start.
+  it('ends only the step an end names, so one held back for an earlier look leaves the next look of that tool running', async () => {
+    const fresh = watch(await browser.newPage())
+    const got = await heard(fresh)
+    const go = await holdRead(fresh)
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__github__prs_list', input: { state: 'open' } })
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: true })
+    t.act('tool', { name: 'mcp__github__prs_list', input: { state: 'closed' } })
+    await expect.poll(() => got(t.id, 4)).toBe(true)
+    go()
+    const turn = fresh.locator('.turn').last()
+    await turn.locator('.step').first().waitFor()
+    expect(await steps(turn)).toEqual([
+      ['Listing pull requests', 'ok'],
+      ['Listing pull requests', 'run'],
+    ])
+
+    // Live as well: the step named, even with a newer one of its tool running.
+    t.act('tool', { name: 'mcp__github__prs_list', input: { state: 'merged' } })
+    t.act('tool-done', { name: 'mcp__github__prs_list', ok: false, step: 1 })
+    await turn.locator('.step[data-state="fail"]').waitFor()
+    expect(await steps(turn)).toEqual([
+      ['Listing pull requests', 'ok'],
+      ['Listing pull requests', 'fail'],
+      ['Listing pull requests', 'run'],
+    ])
+    t.end()
+    await fresh.close()
+  })
+
+  it('says a card was approved when it was, even if this page was sending it back at the time', async () => {
+    const { decided, id } = await ask('mcp__github__issue_create', { owner: 'o', repo: 'r', title: 'Parser drops the last line', body: 'Feed it a file.' })
+    const card = page.locator('article.card', { hasText: 'Parser drops the last line' })
+    await card.waitFor()
+    let posting!: () => void
+    const posted = new Promise<void>((r) => (posting = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/api/approve', async (route) => {
+      posting()
+      await held
+      await route.continue()
+    })
+    await card.getByRole('button', { name: 'Ask for a change' }).click()
+    await card.getByLabel('What should change?').fill('add a label')
+    await card.getByRole('button', { name: 'Ask for this change' }).click()
+    await posted
+    // Approved on another surface while the page's own answer is on its way.
+    queue.settle(id, { decision: 'allow', source: 'human-tap', by: 'telegram:1' })
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-tap' })
+    // Once this shows, the page has heard the approval too: the stream keeps its order.
+    const m = log('note', 'Approved on Telegram.')
+    await page.locator(`[data-id="${m.id}"]`).waitFor()
+    release()
+    const done = page.locator('details.done', { hasText: 'Parser drops the last line' })
+    await done.waitFor()
+    expect(await done.locator('summary').textContent()).toBe('Approved · Create issue · GitHub')
+    await page.unroute('**/api/approve')
+  })
+
+  // The stream can say a card was settled before the request that settled it
+  // returns, and what it says of an amendment is a plain denial.
+  it('says a card sent back here was sent back, even when the stream says so first', async () => {
+    const { decided } = await ask('mcp__github__issue_create', { owner: 'o', repo: 'r', title: 'Parser drops the first line', body: 'Feed it a file.' })
+    const card = page.locator('article.card', { hasText: 'Parser drops the first line' })
+    await card.waitFor()
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/api/approve', async (route) => {
+      const res = await route.fetch()
+      await held
+      await route.fulfill({ response: res })
+    })
+    await card.getByRole('button', { name: 'Ask for a change' }).click()
+    await card.getByLabel('What should change?').fill('add a label')
+    await card.getByRole('button', { name: 'Ask for this change' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-text' })
+    // Once this shows, the page has heard the denial while its request still waits.
+    const m = log('bot', 'I will add the label.')
+    await page.locator(`[data-id="${m.id}"]`).waitFor()
+    release()
+    const done = page.locator('details.done', { hasText: 'Parser drops the first line' })
+    await done.waitFor()
+    expect(await done.locator('summary').textContent()).toBe('Asked for a change · Create issue · GitHub: “add a label”')
+    await page.unroute('**/api/approve')
+  })
+
+  it('shows the end of a card’s text however many empty lines come before it', async () => {
+    const body = `Thanks, will do.${'\n'.repeat(60)}P.S. The payroll file is attached.`
+    const { decided } = await ask('mcp__gmail__message_send', { to: ['anna@example.com'], subject: 'Re: numbers', body })
+    const card = page.locator('article.card', { hasText: 'Re: numbers' })
+    const block = card.locator('.block')
+    await block.waitFor()
+    expect(await block.textContent()).toBe('Thanks, will do.\n(59 empty lines)\nP.S. The payroll file is attached.')
+    // In the box as drawn, not below where it scrolls to.
+    const shown = await block.evaluate((box) => {
+      const range = document.createRange()
+      range.selectNodeContents([...box.childNodes].find((n) => n.textContent?.includes('P.S.'))!)
+      return range.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom
+    })
+    expect(shown).toBe(true)
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  it('shows a value in the order it is in, whatever direction marks it carries', async () => {
+    // Drawn as it is, the override turns the end of the name around, and the
+    // card reads invoiceexe.pdf.
+    const { decided } = await ask('mcp__agentda__file_write', { file: 'invoice\u202Efdp.exe', content: 'Due on Friday.' })
+    const card = page.locator('article.card', { hasText: 'Due on Friday.' })
+    const name = card.locator('dd', { hasText: 'invoice' })
+    await name.waitFor()
+    expect(await name.textContent()).toBe('invoice(direction mark)fdp.exe')
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  // A note is the whole file once written, so approving one drops whatever
+  // the new text leaves out.
+  it('shows what a note would be written over, below what it writes, and nothing more for a file not written yet', async () => {
+    const memory = join(dir, BOT, 'memory')
+    mkdirSync(memory, { recursive: true })
+    writeFileSync(join(memory, 'people.md'), 'Manager: Lena Park\n')
+    const { decided } = await ask('mcp__agentda__memory_write', { file: 'people.md', content: 'Dentist: Dr. Okafor' })
+    const card = page.locator('article.card', { hasText: 'Dr. Okafor' })
+    await card.waitFor()
+    expect(await card.locator('dt').allTextContents()).toEqual(['File', 'Content', 'Replaces what people.md holds now:'])
+    expect(await card.locator('.block').allTextContents()).toEqual(['Dentist: Dr. Okafor', 'Manager: Lena Park\n'])
+    // Read with the card by a page opened now, too.
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    await fresh.locator('article.card', { hasText: 'Dr. Okafor' }).locator('.block', { hasText: 'Lena Park' }).waitFor()
+    await fresh.close()
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+
+    const next = await ask('mcp__agentda__memory_write', { file: 'places.md', content: 'Office: fourth floor' })
+    const plain = page.locator('article.card', { hasText: 'fourth floor' })
+    await plain.waitFor()
+    expect(await plain.locator('dt').allTextContents()).toEqual(['File', 'Content'])
+    await plain.getByRole('button', { name: 'Deny' }).click()
+    await expect(next.decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  it('keeps a long note it would replace inside the card, scrolling, and shows markup and direction marks in it as text', async () => {
+    const memory = join(dir, BOT, 'memory')
+    // More than the daemon sends: it cuts at 2,000 characters.
+    writeFileSync(join(memory, 'log.md'), 'Met Anna about the budget.\n'.repeat(100))
+    const long = await ask('mcp__agentda__memory_write', { file: 'log.md', content: 'Met Anna.' })
+    const card = page.locator('article.card', { hasText: 'Met Anna.' })
+    const was = card.locator('.block', { hasText: 'about the budget' })
+    await was.waitFor()
+    expect(await was.textContent()).toMatch(/^Met Anna about the budget\.\n[\s\S]*…$/)
+    // Scrolled inside a card that still fits the window, and reached by the
+    // keyboard, so it scrolls without a pointer.
+    const box = await was.evaluate((el) => ({
+      scrolls: el.scrollHeight > el.clientHeight,
+      fits: el.closest('article')!.getBoundingClientRect().height < innerHeight,
+      keys: el.tabIndex,
+      name: el.getAttribute('aria-label'),
+    }))
+    expect(box).toEqual({ scrolls: true, fits: true, keys: 0, name: 'What log.md holds now' })
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(long.decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+
+    writeFileSync(join(memory, 'files.md'), 'Invoice: <img src=x onerror="window.__held = 1">invoice\u202Efdp.exe\n')
+    const odd = await ask('mcp__agentda__memory_write', { file: 'files.md', content: 'Invoices are paid.' })
+    const shown = page.locator('article.card', { hasText: 'Invoices are paid.' }).locator('.block', { hasText: 'Invoice:' })
+    await shown.waitFor()
+    expect(await shown.textContent()).toBe('Invoice: <img src=x onerror="window.__held = 1">invoice(direction mark)fdp.exe\n')
+    expect(await page.locator('#list img').count()).toBe(0)
+    expect(await page.evaluate(() => (window as unknown as { __held?: number }).__held)).toBeUndefined()
+    await page.locator('article.card', { hasText: 'Invoices are paid.' }).getByRole('button', { name: 'Deny' }).click()
+    await expect(odd.decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+  })
+
+  // A model names its notes, and a name like this one has nowhere to wrap.
+  it('wraps a long note name in what a card replaces on a phone, where it pushed the whole thread sideways', async () => {
+    const memory = join(dir, BOT, 'memory')
+    const file = 'quarterly_planning_notes_for_the_platform_team.md'
+    mkdirSync(memory, { recursive: true })
+    writeFileSync(join(memory, file), 'Manager: Lena Park\n')
+    const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true })
+    const small = watch(await phone.newPage())
+    await small.goto(api.url())
+    await small.locator('#chat').waitFor()
+    const { decided } = await ask('mcp__agentda__memory_write', { file, content: 'Dentist: Dr. Okafor' })
+    const card = small.locator('article.card', { hasText: 'Dr. Okafor' })
+    await card.locator('dt', { hasText: 'holds now' }).waitFor()
+    expect(await small.locator('#thread').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    await phone.close()
+  })
+
+  it('says a direction mark in a tool’s name in words, in its step, on its card and in the hint', async () => {
+    // A model can make a name up for a step, and a server can name its own
+    // tools anything, cards included.
+    const tool = 'mcp__github__issue\u202Eetaerc'
+    const t = startTurn()
+    t.act('tool', { name: tool, input: {} })
+    const { decided } = await ask(tool, { title: 'Anything' })
+    const card = page.locator('article.card', { hasText: 'Anything' })
+    await card.waitFor()
+    const step = page.locator('.turn').last().locator('.step').last()
+    for (const text of [await step.textContent(), await card.getByRole('heading').textContent(), await page.locator('#hint').textContent()]) {
+      expect(text).toContain('(direction mark)')
+      expect(text).not.toContain('\u202E')
+    }
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    // Its line says it too.
+    await page.locator('details.done summary', { hasText: /^Denied · Issue\(direction mark\)etaerc · GitHub$/ }).waitFor()
+    t.act('tool-done', { name: tool, ok: false })
+    t.end()
+  })
+
+  it('ends a loading error with a full stop before it says to reload', async () => {
+    const fresh = watch(await browser.newPage())
+    await fresh.route('**/api/chat/*', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'no bot called assistant' }) }))
+    await fresh.goto(api.url())
+    await fresh.getByRole('heading', { name: 'This page could not load' }).waitFor()
+    expect(await fresh.locator('#gate-text').textContent()).toBe('No bot called assistant. Reload the page to try again.')
+    await fresh.close()
+  })
+
+  it('opens the control panel in this tab with no token in any address, and comes back', async () => {
+    await page.getByRole('button', { name: 'Connections', exact: true }).click()
+    const link = page.getByRole('dialog', { name: 'Connections' }).getByRole('link', { name: 'Open the full control panel' })
+    expect(await link.getAttribute('href')).toBe('/advanced')
+    expect(await link.getAttribute('target')).toBeNull()
+    await link.click()
+    await page.waitForURL(`${origin()}/advanced`)
+    // It found the token in this tab's session: the bots are listed.
+    await page.locator('#bots .bot[data-id="assistant"]').waitFor()
+    // By its own link, as in the desktop window, which has no back button.
+    await page.getByRole('link', { name: 'Back to chat' }).click()
+    await page.getByRole('heading', { name: 'Assistant', exact: true }).waitFor()
+    expect(page.url()).toBe(`${origin()}/`)
+
+    // Given one in its address, the panel takes it out and keeps it for the tab.
+    const tab = watch(await browser.newPage())
+    await tab.goto(`${origin()}/advanced?token=${token}`)
+    await tab.locator('#bots .bot[data-id="assistant"]').waitFor()
+    expect(tab.url()).toBe(`${origin()}/advanced`)
+    expect(await tab.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(token)
+    await tab.close()
+    // A tab with neither is sent to the page that says which link to open.
+    const bare = watch(await browser.newPage())
+    await bare.goto(`${origin()}/advanced`)
+    await bare.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
+    expect(bare.url()).toBe(`${origin()}/`)
+    await bare.close()
+  })
+
+  it('shows the open-the-link screen when the token stops working mid-session', async () => {
+    await api.close()
+    api = new ControlApi({ ...deps, token: randomBytes(24).toString('hex') })
+    expect(await api.listen(port)).toBe(port)
+    await page.getByRole('heading', { name: 'This link no longer works' }).waitFor({ timeout: 20_000 })
+    expect(await page.evaluate(() => sessionStorage.getItem('agentda-token'))).toBeNull()
+  })
+
+  // Last, so it covers everything the tests above made the pages do.
+  it('kept the token out of the console, loaded nothing from elsewhere, and broke no policy', async () => {
+    expect(said.filter((s) => s.includes(token))).toEqual([])
+    expect(elsewhere).toEqual([])
+    expect(refused).toEqual([])
+    expect(errors).toEqual([])
+  })
+})
+
+// Not live: the file alone, so it runs with the unit tests.
+describe('the chat page file', () => {
+  it('has no <script or <style in its own text, where the server would write a nonce', () => {
+    const html = readFileSync(fileURLToPath(new URL('../../desktop/ui/chat.html', import.meta.url)), 'utf8')
+    // The server's own pattern, from api.ts: only the page's two tags may match.
+    expect(html.match(/<(script|style)(?=[\s>])/gi)).toEqual(['<style', '<script'])
+    expect(html.match(/<\/(script|style)/gi)).toEqual(['</style', '</script'])
+  })
+
+  it('writes direction marks as escapes, in the pages and here, since one written as itself shows the code after it out of order', () => {
+    for (const file of ['../../desktop/ui/chat.html', '../../desktop/ui/index.html', 'chat-ui-live.test.ts']) {
+      const text = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8')
+      expect(text.match(/[\u202A-\u202E\u2066-\u2069]/g), file).toBeNull()
+    }
+  })
+})

@@ -27,7 +27,9 @@ jobs:
   # API, or a shipped pack whose tool surface drifted from its classification —
   # none of which a fixture can see. The suites that need claude, codex, Docker
   # or Ollama are left out by name rather than left to skip, so a green tick
-  # here never stands in for them.
+  # here never stands in for them. A suite that brings its own stand-in (a
+  # model on loopback, a claude command that only asks its gate, a docker
+  # pointed at an engine that does not exist) needs none of them.
   live:
     runs-on: ubuntu-latest
     steps:
@@ -51,6 +53,9 @@ jobs:
           apps/daemon/test/preview-live.test.ts
           apps/daemon/test/replay-live.test.ts
           apps/daemon/test/ui-live.test.ts
+          apps/daemon/test/chat-ui-live.test.ts
+          apps/daemon/test/thread-live.test.ts
+          apps/daemon/test/own-servers-live.test.ts
           packages/watch/test/record-live.test.ts
         env:
           AGENTDA_LIVE: '1'

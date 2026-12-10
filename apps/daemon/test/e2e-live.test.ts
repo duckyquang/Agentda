@@ -13,7 +13,7 @@ import {
   TurnRunner,
 } from '@agentda/core'
 import { ClaudeAdapter } from '@agentda/provider-claude'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // Full-stack live tests: real claude binary, real MCP server, real gate. Opt-in
 // via AGENTDA_LIVE=1 because they spend subscription tokens. These are what
@@ -29,7 +29,11 @@ function hasClaude() {
 }
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url))
-const root = mkdtempSync(join(tmpdir(), 'agentda-e2e-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-e2e-'))
+})
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 function makeBot(id: string, cfg: string, prompt = 'You are a terse test bot. Do exactly what is asked, briefly.'): string {

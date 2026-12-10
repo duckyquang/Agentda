@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +13,7 @@ import {
   SessionStore,
   TurnRunner,
 } from '@agentda/core'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { RoomHub } from '../src/rooms'
 
 // Rooms run every member turn through the real TurnRunner, gate and approval
@@ -48,8 +48,12 @@ const fake: ProviderAdapter = {
   },
 }
 
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'agentda-rooms-'))
+  roots.push(root)
   for (const id of ['chief', 'ops']) botDir(root, id)
   mkdirSync(join(root, 'rooms', 'launch'), { recursive: true })
   writeFileSync(

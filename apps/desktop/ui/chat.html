@@ -1,0 +1,2888 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Agentda</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%231d1d1f'/%3E%3Cpath d='M17 17h30a5 5 0 0 1 5 5v17a5 5 0 0 1-5 5H29l-10 8v-8h-2a5 5 0 0 1-5-5V22a5 5 0 0 1 5-5z' fill='%23f5f5f7'/%3E%3Cpath d='M23 30.5l6 6 12-12' fill='none' stroke='%231c3d7c' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --bg-2: #f5f5f7;
+  --raised: #ffffff;
+  --fill: #e8e8ed;
+  --fill-2: #dcdce1;
+  --line: #d2d2d7;
+  --edge: #86868b;
+  --ink: #1d1d1f;
+  --ink-2: #6e6e73;
+  --strong: #1d1d1f;
+  --strong-2: #424245;
+  --on-strong: #ffffff;
+  --blue: #1c3d7c;
+  --blue-2: #27509d;
+  --blue-ink: #1c3d7c;
+  --ring: #27509d;
+  --veil: rgb(0 0 0 / 0.28);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px rgb(0 0 0 / 0.08);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Inter", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
+  /* Apple's text styles, and the site's body size: footnote, subhead, body,
+     title 3, title 1. Nothing on the page is set outside these. */
+  --t-foot: 13px;
+  --t-sub: 15px;
+  --t-body: 17px;
+  --t-title: 20px;
+  --t-large: 28px;
+  /* About 75 characters of body text to a line; the column is this plus its
+     20 px gutters. */
+  --measure: 36rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101012;
+    --bg-2: #1c1c1e;
+    --raised: #1c1c1e;
+    --fill: #2c2c2e;
+    --fill-2: #3a3a3c;
+    --line: #333336;
+    --edge: #7c7c80;
+    --ink: #f5f5f7;
+    --ink-2: #a1a1a6;
+    /* Translucent, as in the site's dark demo: solid white was the brightest
+       thing on the screen, brighter than the blue that waits on you. */
+    --strong: rgb(255 255 255 / 0.16);
+    --strong-2: rgb(255 255 255 / 0.24);
+    --on-strong: #f5f5f7;
+    --blue: #2f5fb8;
+    --blue-2: #3a6dcb;
+    --blue-ink: #6f9be8;
+    --ring: #6f9be8;
+    --veil: rgb(0 0 0 / 0.55);
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.45);
+    --chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E");
+  }
+  /* The logo's ink tile is all but the page itself here. */
+  .tile { fill: #3a3a3c; }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--t-body)/1.47 var(--sans);
+  letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+h1, h2, h3, p { margin: 0; }
+[hidden] { display: none !important; }
+a { color: inherit; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.vh {
+  position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.icon {
+  width: 16px; height: 16px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.muted { color: var(--ink-2); }
+code { font-family: var(--mono); }
+
+/* Buttons. Blue is kept for what waits on the person: an approval and the one
+   step forward. Everything else is ink or a quiet fill. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 36px; padding: 0 16px;
+  border: 0; border-radius: 999px;
+  background: var(--fill); color: var(--ink);
+  font-size: var(--t-sub); font-weight: 500; line-height: 1.2;
+  cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease;
+}
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.primary { background: var(--blue); color: #fff; }
+.btn.strong { background: var(--strong); color: var(--on-strong); }
+.btn.plain { background: none; padding: 0 10px; color: var(--ink-2); }
+.btn.plain.ink { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) { background: var(--fill-2); }
+  .btn.primary:hover:not(:disabled) { background: var(--blue-2); }
+  .btn.strong:hover:not(:disabled) { background: var(--strong-2); }
+  .btn.plain:hover:not(:disabled) { background: var(--fill); color: var(--ink); }
+}
+.out { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-size: var(--t-sub); }
+.out .icon { width: 14px; height: 14px; }
+
+.input, .select {
+  width: 100%; min-height: 44px; padding: 10px 14px;
+  border: 1px solid var(--edge); border-radius: 12px;
+  background: var(--bg); color: var(--ink);
+}
+.input:focus-visible, .select:focus-visible { outline-offset: 1px; }
+textarea.input { resize: vertical; min-height: 96px; font: var(--t-foot)/1.5 var(--mono); }
+.select {
+  appearance: none; -webkit-appearance: none;
+  padding-right: 40px; cursor: pointer;
+  background: var(--bg) var(--chev) no-repeat right 12px center / 18px;
+}
+label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6px; }
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline > .input { flex: 1 1 14rem; width: auto; }
+.error {
+  display: flex; gap: 8px; align-items: flex-start;
+  font-size: var(--t-sub); color: var(--ink); margin-top: 10px; overflow-wrap: anywhere;
+}
+.error .icon { margin-top: 2px; }
+.said { font-size: var(--t-sub); color: var(--ink-2); margin-top: 10px; overflow-wrap: anywhere; }
+.progress { display: flex; gap: 8px; align-items: center; font-size: var(--t-sub); color: var(--ink-2); margin-top: 10px; }
+
+.spin {
+  width: 14px; height: 14px; flex: none; display: inline-block;
+  border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  opacity: 0.8; animation: spin 700ms linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Gate: the screen for "open the link" and other dead ends. */
+.gate { min-height: 100dvh; display: grid; place-items: center; padding: 32px 24px; }
+.gate-in { width: 100%; max-width: 31rem; }
+.gate h1 { font-size: var(--t-large); line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; margin: 24px 0 12px; }
+.gate p { color: var(--ink-2); font-size: var(--t-body); }
+.gate p + p { margin-top: 14px; }
+.example {
+  display: block; margin: 16px 0 20px; padding: 12px 16px; border-radius: 12px;
+  background: var(--bg-2); color: var(--ink); font: var(--t-foot)/1.5 var(--mono); overflow-wrap: anywhere;
+}
+.gate code:not(.example) { font-size: 0.9em; background: var(--bg-2); color: var(--ink); padding: 2px 6px; border-radius: 6px; }
+
+/* Setup */
+.setup { min-height: 100dvh; }
+.setup-top, .setup-body { max-width: 40rem; margin: 0 auto; padding-left: 24px; padding-right: 24px; }
+.setup-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 20px; min-height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: var(--t-sub); }
+.count { font-size: var(--t-foot); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.setup-body { padding-top: 36px; padding-bottom: 24px; }
+.setup-body h1 { font-size: var(--t-large); line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; margin-bottom: 12px; }
+.setup-body h1:focus { outline: none; }
+.lede { font-size: var(--t-body); color: var(--ink-2); max-width: 34rem; }
+.group-label { font-size: var(--t-foot); font-weight: 500; color: var(--ink-2); margin: 32px 16px 8px; }
+.group-note { font-size: var(--t-foot); color: var(--ink-2); margin: 8px 16px 0; }
+.group { background: var(--bg-2); border-radius: 16px; overflow: hidden; }
+.row + .row { background: linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 16px) 1px; }
+.row-head {
+  width: 100%; display: flex; align-items: center; gap: 12px;
+  min-height: 54px; padding: 12px 16px; border: 0;
+  background: none; text-align: left; font-size: var(--t-body); cursor: pointer;
+  transition: background-color 180ms ease;
+}
+.row-head:focus-visible { outline-offset: -3px; border-radius: 16px; }
+.row-head:active { background: var(--fill); }
+.row-state { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-sub); color: var(--ink-2); }
+.row-state.on { color: var(--ink); }
+.row-head .chev { color: var(--ink-2); transition: transform 200ms var(--ease-out); }
+.row-head[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.row-body { padding: 2px 16px 18px; }
+/* Spaced from the nearest shown block above, not from one that is hidden. */
+.row-body > :not([hidden]) ~ * { margin-top: 14px; }
+.row-body .about { font-size: var(--t-sub); color: var(--ink-2); }
+.row-body .from { margin-bottom: 6px; }
+.row-body .actions { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.more { margin-top: 8px; }
+.more > summary {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px 0 16px;
+  font-size: var(--t-sub); color: var(--ink-2); cursor: pointer; list-style: none; border-radius: 8px;
+}
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary .icon { transition: transform 200ms var(--ease-out); }
+.more[open] > summary .icon { transform: rotate(90deg); }
+.more[open] > .group { margin-top: 6px; }
+.setup-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  margin-top: 32px; padding: 16px 0 calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); background: var(--bg);
+}
+.setup-foot .grow { margin-right: auto; }
+.setup-foot .btn { min-height: 44px; padding: 0 22px; }
+/* The way on stays in sight however far a row opens, as in a setup assistant.
+   A window too short to spare the room, zoomed in say, scrolls to it instead. */
+@media (min-height: 560px) {
+  .setup-foot { position: sticky; bottom: 0; }
+  html { scroll-padding-bottom: 96px; }
+}
+
+.svc { padding: 22px 0; border-top: 1px solid var(--line); }
+.setup .svc:first-of-type { margin-top: 28px; }
+.svc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.svc-head h2, .svc-head h3 { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.015em; }
+.svc-state { font-size: var(--t-sub); color: var(--ink-2); white-space: nowrap; }
+.svc-state.on { color: var(--ink); }
+.svc > * + * { margin-top: 12px; }
+.svc p { font-size: var(--t-sub); }
+.svc .about { color: var(--ink-2); }
+.svc .who { font-weight: 500; }
+.svc .who:focus { outline: none; }
+.howto { margin: 14px 0 0; padding-left: 1.3em; display: grid; gap: 12px; font-size: var(--t-sub); }
+.howto li::marker { color: var(--ink-2); }
+.howto li > .inline, .howto li > details { margin-top: 10px; }
+.howto label { margin-top: 10px; }
+.howto label + .inline { margin-top: 0; }
+.gap-top { margin-top: 12px; }
+.actions-top { margin-top: 8px; }
+.paste > summary { cursor: pointer; font-size: var(--t-sub); color: var(--ink-2); list-style: none; display: inline-flex; min-height: 32px; align-items: center; border-radius: 8px; }
+.paste > summary::-webkit-details-marker { display: none; }
+.paste[open] > summary { margin-bottom: 8px; }
+.svc-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: var(--t-sub); }
+.svc-list li { display: flex; gap: 10px; align-items: baseline; }
+.svc-list .name { min-width: 5.5rem; }
+.svc-list .state { color: var(--ink-2); overflow-wrap: anywhere; }
+.fine { font-size: var(--t-foot); color: var(--ink-2); }
+.svc .fine { margin-top: 10px; font-size: var(--t-foot); }
+
+/* Chat */
+.chat { height: 100dvh; display: flex; flex-direction: column; }
+.chat > .thread { flex: 1; min-height: 0; }
+.bar { border-bottom: 1px solid var(--line); background: var(--bg); }
+.bar-in { max-width: 58rem; margin: 0 auto; padding: 10px 16px 10px 20px; display: flex; align-items: center; gap: 12px; }
+.who-box { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; }
+.who-box svg { flex: none; }
+.who-text { min-width: 0; }
+.who-text h1 { font-size: var(--t-body); font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; }
+.who-text h1:focus { outline: none; }
+.sub { font-size: var(--t-foot); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.net { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-foot); color: var(--ink-2); }
+.net .spin { width: 11px; height: 11px; border-width: 1.5px; }
+.bar-actions { display: flex; gap: 8px; flex: none; }
+.banner {
+  max-width: calc(var(--measure) + 40px); width: calc(100% - 40px); margin: 12px auto 0; padding: 12px 12px 12px 16px;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border-radius: 14px; background: var(--bg-2); font-size: var(--t-sub);
+}
+.banner p { flex: 1 1 16rem; }
+
+/* Positioned so the hidden labels in the thread sit in it: placed against the
+   page, they made it taller than the window, and all of it could scroll away. */
+.thread { position: relative; overflow-y: auto; overscroll-behavior: contain; outline: none; }
+.thread:focus-visible { outline: 3px solid var(--ring); outline-offset: -3px; }
+.list { max-width: calc(var(--measure) + 40px); min-height: 100%; margin: 0 auto; padding: 28px 20px 24px; display: flex; flex-direction: column; gap: 20px; }
+
+.empty { margin: auto 0; padding: 24px 0 40px; }
+#empty-logo svg { display: block; margin-bottom: 22px; }
+.empty h2 { font-size: var(--t-large); line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; }
+.empty > p { font-size: var(--t-body); color: var(--ink-2); margin-top: 10px; max-width: 32rem; }
+.ideas { display: grid; gap: 8px; margin-top: 26px; max-width: 32rem; }
+.idea {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 48px; padding: 12px 16px; border: 0; border-radius: 14px;
+  background: var(--bg-2); color: var(--ink); text-align: left; font-size: var(--t-sub); line-height: 1.35; cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 180ms ease;
+}
+.idea:active { transform: scale(0.98); }
+@media (hover: hover) and (pointer: fine) { .idea:hover { background: var(--fill); } }
+.unlock { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 18px; max-width: 32rem; font-size: var(--t-sub); color: var(--ink-2); }
+.unlock p { flex: 1 1 18rem; }
+
+.me {
+  align-self: flex-end; max-width: min(85%, 34rem);
+  padding: 10px 16px; border-radius: 20px; background: var(--bg-2);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
+.turn { display: flex; flex-direction: column; gap: 14px; }
+.reply { overflow-wrap: anywhere; }
+/* Resets that weigh no more than the spacing after them, so a list or a quote
+   after a paragraph is spaced like any other block. */
+.reply :where(ul, ol) { margin: 0; padding-left: 1.5em; }
+.reply :where(pre, blockquote, hr) { margin: 0; }
+.reply > * + *, .reply blockquote > * + * { margin-top: 0.75em; }
+.reply > * + .md-h { margin-top: 1.25em; }
+.reply > .md-h + * { margin-top: 0.3em; }
+.reply > .vh + * { margin-top: 0; }
+.reply li + li { margin-top: 0.3em; }
+.reply li > ul, .reply li > ol { margin-top: 0.3em; }
+.reply .md-h { font-weight: 600; }
+.reply .raw { white-space: pre-wrap; }
+.reply code { font-size: 0.875em; background: var(--bg-2); padding: 0.12em 0.36em; border-radius: 6px; }
+.reply pre {
+  padding: 12px 14px; border-radius: 12px; background: var(--bg-2);
+  overflow-x: auto; font: var(--t-foot)/1.55 var(--mono); white-space: pre;
+}
+.reply pre code { background: none; padding: 0; font-size: inherit; }
+.reply blockquote { padding-left: 14px; border-left: 3px solid var(--line); color: var(--ink-2); }
+.reply hr { border: 0; border-top: 1px solid var(--line); }
+.md-table { overflow-x: auto; }
+.md-table table { border-collapse: collapse; font-size: var(--t-sub); }
+.md-table th, .md-table td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.md-table th { font-weight: 600; }
+
+.note { display: flex; gap: 8px; align-items: flex-start; font-size: var(--t-foot); color: var(--ink-2); }
+.note .icon { margin-top: 1px; }
+.note p { overflow-wrap: anywhere; }
+.note.bad { color: var(--ink); font-size: var(--t-sub); }
+.note.bad > div > * + * { margin-top: 8px; }
+
+.steps { font-size: var(--t-foot); color: var(--ink-2); }
+.steps > summary {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding-right: 6px;
+  cursor: pointer; list-style: none; border-radius: 8px;
+}
+.steps > summary::-webkit-details-marker { display: none; }
+.steps > summary .chev { transition: transform 200ms var(--ease-out); }
+.steps[open] > summary .chev { transform: rotate(90deg); }
+.step-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.step { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.step .mark { width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
+.step .tag { color: var(--ink-2); }
+.step .dot { width: 6px; height: 6px; }
+.step[data-state="run"], .step[data-state="wait"] { color: var(--ink); }
+.step[data-state="fail"] .what, .step[data-state="denied"] .what { color: var(--ink); }
+.step[data-state="wait"] .mark { color: var(--blue-ink); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; display: inline-block; flex: none; }
+
+/* The approval card: the one thing on the page that waits for you. */
+.card {
+  background: var(--raised); color: var(--ink);
+  border: 1.5px solid var(--blue); border-radius: 20px;
+  padding: 18px 20px 20px; box-shadow: var(--shadow);
+  transition: opacity 240ms var(--ease-out), transform 240ms var(--ease-out);
+}
+@starting-style { .card { opacity: 0; transform: translateY(8px); } }
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--t-foot); }
+.waiting { display: inline-flex; align-items: center; gap: 8px; color: var(--blue-ink); font-weight: 600; }
+/* Twice as it arrives, then still: under the five seconds after which moving
+   things need a way to stop them. */
+.waiting .dot { animation: breathe 2400ms ease-in-out 2; }
+@keyframes breathe { 50% { opacity: 0.35; } }
+.card h2 { font-size: var(--t-title); line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; margin: 8px 0 16px; overflow-wrap: anywhere; }
+.card h2 .svc-name { color: var(--ink-2); font-weight: 400; }
+.fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 0; font-size: var(--t-sub); }
+.fields dt { color: var(--ink-2); overflow-wrap: anywhere; }
+.fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fields .long { grid-column: 1 / -1; }
+.fields dd.long { margin-top: -2px; }
+.fields .none { color: var(--ink-2); font-style: italic; }
+.block {
+  max-height: 16rem; overflow: auto; padding: 12px 14px; border-radius: 12px;
+  background: var(--bg-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+}
+.block.code { font: var(--t-foot)/1.5 var(--mono); }
+.why { font-size: var(--t-sub); color: var(--ink-2); margin-top: 16px; }
+.card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+.card-actions .btn { min-height: 40px; padding: 0 20px; }
+.card-actions .btn.plain { padding: 0 12px; }
+.card-actions .btn.plain[aria-expanded='true'] { color: var(--ink); }
+.amend { margin-top: 14px; }
+.amend .btn { min-height: 44px; }
+.by { font-size: var(--t-foot); color: var(--ink-2); margin-top: 6px; }
+.done { font-size: var(--t-foot); color: var(--ink-2); }
+.done > summary {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding-right: 6px;
+  cursor: pointer; list-style: none; border-radius: 8px; overflow-wrap: anywhere;
+}
+.done > summary::-webkit-details-marker { display: none; }
+.done-body { margin-top: 10px; padding: 14px 16px; border-radius: 14px; background: var(--bg-2); color: var(--ink); }
+.done-body .block { background: var(--bg); }
+
+.composer-wrap { padding: 8px 20px calc(16px + env(safe-area-inset-bottom)); background: var(--bg); }
+.composer-in { max-width: calc(var(--measure) + 40px); margin: 0 auto; }
+.hint { font-size: var(--t-foot); color: var(--blue-ink); margin: 0 0 8px 6px; }
+.composer-in > .error { margin: 0 0 8px 6px; }
+.composer {
+  display: flex; align-items: flex-end; gap: 8px;
+  padding: 6px 6px 6px 18px; border: 1px solid var(--edge); border-radius: 24px; background: var(--bg);
+}
+/* Grey, not the blue ring: the box has focus most of the time, and blue is
+   kept for what waits on you. */
+.composer:focus-within { outline: 2px solid var(--ink-2); outline-offset: -1px; }
+.composer textarea {
+  flex: 1; min-width: 0; min-height: 36px; max-height: 40vh; padding: 6px 0; margin: 0;
+  border: 0; outline: none; background: none; resize: none; line-height: 1.5;
+}
+.composer textarea::placeholder { color: var(--ink-2); opacity: 1; }
+.send {
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: var(--ink); color: var(--bg); cursor: pointer;
+  transition: transform 140ms var(--ease-out), opacity 180ms ease;
+}
+.send .icon { width: 18px; height: 18px; stroke-width: 2.2; }
+.send:active:not(:disabled) { transform: scale(0.94); }
+.send:disabled { opacity: 0.3; cursor: default; }
+
+/* Connections drawer and the confirm sheet */
+dialog { color: var(--ink); background: var(--bg); border: 0; padding: 0; }
+dialog::backdrop { background: var(--veil); }
+.drawer {
+  position: fixed; inset: 0 0 0 auto; margin: 0;
+  width: min(27rem, 100%); max-width: 100%; height: 100%; max-height: none;
+  box-shadow: -1px 0 0 var(--line), -16px 0 48px rgb(0 0 0 / 0.14);
+  transition: transform 260ms var(--ease-drawer), opacity 200ms var(--ease-out);
+}
+.drawer[open] { display: flex; flex-direction: column; }
+@starting-style { .drawer[open] { transform: translateX(32px); opacity: 0; } }
+.drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 14px 22px; border-bottom: 1px solid var(--line); }
+.drawer-head h2 { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.015em; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 4px 22px 40px; }
+.drawer .svc:first-child { border-top: 0; }
+.drawer .svc-head h3 { font-size: var(--t-body); }
+.icon-btn { width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+.icon-btn .icon { width: 18px; height: 18px; }
+.keys { list-style: none; margin: 0; padding: 0; }
+.key { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.key + .key { border-top: 1px solid var(--line); }
+.key-text { flex: 1; min-width: 0; }
+.key-text strong { font-weight: 500; display: block; font-size: var(--t-sub); }
+.key-text span { font-size: var(--t-foot); color: var(--ink-2); display: block; overflow-wrap: anywhere; }
+.panel-link { margin: 24px 0 0 -10px; }
+
+.sheet {
+  width: min(24rem, calc(100% - 32px)); border-radius: 20px; padding: 24px;
+  box-shadow: var(--shadow);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+@starting-style { .sheet[open] { opacity: 0; transform: scale(0.96); } }
+.sheet h2 { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.015em; }
+.sheet p { margin-top: 8px; font-size: var(--t-sub); color: var(--ink-2); }
+.sheet .error { margin-top: 12px; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
+
+@media (max-width: 600px), (pointer: coarse) {
+  .btn, .out, .more > summary, .paste > summary { min-height: 44px; }
+  .icon-btn, .send { width: 44px; height: 44px; }
+  .composer textarea { min-height: 44px; padding: 10px 0; }
+  .card-actions .btn { min-height: 44px; }
+  .steps > summary, .done > summary { min-height: 44px; }
+}
+@media (max-width: 600px) {
+  .bar-in { padding: 8px 10px 8px 16px; gap: 8px; }
+  .bar-actions { gap: 4px; }
+  .bar-actions .btn { width: 44px; padding: 0; }
+  .bar-actions .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .bar-actions .icon { width: 20px; height: 20px; }
+  .list { padding: 20px 16px 16px; gap: 18px; }
+  .composer-wrap { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
+  .composer { padding-left: 16px; }
+  .card { padding: 16px 16px 18px; }
+  .card-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .card-actions .btn.plain { grid-column: 1 / -1; }
+  .fields { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .fields dd { margin-bottom: 8px; }
+  .setup-top, .setup-body { padding-left: 20px; padding-right: 20px; }
+  .setup-body { padding-top: 24px; }
+  .row-body { padding-left: 14px; padding-right: 14px; }
+  .drawer-body { padding-left: 18px; padding-right: 18px; }
+  .drawer-head { padding-left: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .idea, .send, .card, .drawer, .sheet, .chev, .more > summary .icon { transition-property: opacity, background-color; }
+  .btn:active:not(:disabled), .idea:active, .send:active:not(:disabled) { transform: none; }
+  @starting-style { .card { transform: none; } .drawer[open] { transform: none; } .sheet[open] { transform: none; } }
+  .spin { animation-duration: 2400ms; }
+  .waiting .dot { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<main id="gate" class="gate" hidden>
+  <div class="gate-in">
+    <span id="gate-logo"></span>
+    <h1 id="gate-title" tabindex="-1">Open Agentda from its link</h1>
+    <p id="gate-text"></p>
+    <code id="gate-example" class="example"></code>
+    <p id="gate-start">Not running yet? In the Agentda folder, run <code>pnpm start</code>. It prints the link when it is ready.</p>
+  </div>
+</main>
+
+<main id="setup" class="setup" hidden>
+  <div class="setup-top">
+    <span class="brand" id="setup-brand">Agentda</span>
+    <span class="net" hidden><span class="spin" aria-hidden="true"></span>Reconnecting…</span>
+    <span id="setup-count" class="count"></span>
+  </div>
+  <div id="setup-body" class="setup-body"></div>
+</main>
+
+<div id="chat" class="chat" hidden>
+  <header class="bar">
+    <div class="bar-in">
+      <div class="who-box">
+        <span id="avatar"></span>
+        <div class="who-text">
+          <h1 id="bot-name" tabindex="-1">Assistant</h1>
+          <p id="bot-model" class="sub"></p>
+          <p class="sub net" hidden><span class="spin" aria-hidden="true"></span>Reconnecting…</p>
+        </div>
+      </div>
+      <div class="bar-actions">
+        <button id="open-connections" class="btn" type="button"><span class="label">Connections</span></button>
+        <button id="new-chat" class="btn" type="button"><span class="label">New chat</span></button>
+      </div>
+    </div>
+  </header>
+  <div id="banner" class="banner" hidden>
+    <p id="banner-text"></p>
+    <button id="banner-fix" class="btn strong" type="button">Choose a model</button>
+  </div>
+  <main id="thread" class="thread" tabindex="0" aria-label="Conversation">
+    <div id="list" class="list">
+      <section id="empty" class="empty" aria-labelledby="empty-title" hidden>
+        <span id="empty-logo"></span>
+        <h2 id="empty-title"></h2>
+        <p id="empty-text"></p>
+        <div id="ideas" class="ideas"></div>
+        <div id="unlock" class="unlock" hidden>
+          <p>Connect GitHub to ask about your pull requests and issues, or Google for your email, calendar and Drive.</p>
+          <button id="unlock-open" class="btn" type="button">Open Connections</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div class="composer-wrap">
+    <div class="composer-in">
+      <p id="hint" class="hint" hidden></p>
+      <p id="unsent" class="error" role="alert" hidden></p>
+      <form id="composer" class="composer" aria-label="New message">
+        <label class="vh" for="input">Message</label>
+        <textarea id="input" rows="1" enterkeyhint="send" autocomplete="off" aria-describedby="hint" placeholder="Message your assistant"></textarea>
+        <button id="send" class="send" type="submit" aria-label="Send" disabled></button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<dialog id="connections" class="drawer" aria-labelledby="connections-title">
+  <div class="drawer-head">
+    <h2 id="connections-title">Connections</h2>
+    <button id="connections-close" class="btn icon-btn" type="button" aria-label="Close"></button>
+  </div>
+  <div id="connections-body" class="drawer-body"></div>
+</dialog>
+
+<dialog id="confirm" class="sheet" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <p id="confirm-error" class="error" role="alert" hidden></p>
+  <div class="sheet-actions">
+    <button id="confirm-cancel" class="btn" type="button">Cancel</button>
+    <button id="confirm-go" class="btn strong" type="button"></button>
+  </div>
+</dialog>
+
+<div id="say" class="vh" aria-live="polite"></div>
+<div id="shout" class="vh" role="alert"></div>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const own = (o, k) => (Object.hasOwn(o, k) ? o[k] : undefined)
+const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : '')
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+let seq = 0
+const uid = () => `x${++seq}`
+
+// Every element the page shows is built here, and server text only ever
+// arrives as a text node: replies, card inputs, errors and account names were
+// all written by someone else.
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue
+    if (k === 'class') el.className = v
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else el.setAttribute(k, v === true ? '' : String(v))
+  }
+  for (const kid of kids.flat()) if (kid !== undefined && kid !== null && kid !== false) el.append(kid)
+  return el
+}
+
+const SVG = 'http://www.w3.org/2000/svg'
+const ICONS = {
+  check: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
+  cross: [['path', { d: 'M7 7l10 10M17 7L7 17' }]],
+  chevron: [['path', { d: 'M9.5 6l6 6-6 6' }]],
+  up: [['path', { d: 'M12 19V5.5M6 11.5l6-6 6 6' }]],
+  out: [['path', { d: 'M8.5 15.5l7-7M10 8.5h5.5V14' }]],
+  alert: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7.5v5.5M12 16.6v.1' }]],
+  compose: [['path', { d: 'M11.5 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-4.5' }], ['path', { d: 'M17.6 3.9a1.9 1.9 0 0 1 2.7 2.7L12.6 14.3l-3.5.9.9-3.5z' }]],
+  sliders: [['path', { d: 'M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9' }], ['circle', { cx: 15, cy: 7.5, r: 2 }], ['circle', { cx: 9, cy: 16.5, r: 2 }]],
+}
+
+function icon(name, cls = 'icon') {
+  const el = document.createElementNS(SVG, 'svg')
+  el.setAttribute('viewBox', '0 0 24 24')
+  el.setAttribute('aria-hidden', 'true')
+  el.setAttribute('class', cls)
+  for (const [tag, attrs] of ICONS[name]) {
+    const part = document.createElementNS(SVG, tag)
+    for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v)
+    el.append(part)
+  }
+  return el
+}
+
+function logo(size) {
+  const el = document.createElementNS(SVG, 'svg')
+  el.setAttribute('viewBox', '0 0 64 64')
+  el.setAttribute('width', size)
+  el.setAttribute('height', size)
+  el.setAttribute('aria-hidden', 'true')
+  const shapes = [
+    ['rect', { width: 64, height: 64, rx: 15, fill: '#1d1d1f', class: 'tile' }],
+    ['path', { d: 'M17 17h30a5 5 0 0 1 5 5v17a5 5 0 0 1-5 5H29l-10 8v-8h-2a5 5 0 0 1-5-5V22a5 5 0 0 1 5-5z', fill: '#f5f5f7' }],
+    ['path', { d: 'M23 30.5l6 6 12-12', fill: 'none', stroke: '#1c3d7c', 'stroke-width': 5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+  ]
+  for (const [tag, attrs] of shapes) {
+    const part = document.createElementNS(SVG, tag)
+    for (const [k, v] of Object.entries(attrs)) part.setAttribute(k, v)
+    el.append(part)
+  }
+  return el
+}
+
+const spinner = () => h('span', { class: 'spin', 'aria-hidden': 'true' })
+
+const say = $('say')
+const shout = $('shout')
+function announce(text, loud = false) {
+  const region = loud ? shout : say
+  region.textContent = ''
+  setTimeout(() => { region.textContent = text }, 60)
+}
+
+// ---------------------------------------------------------------- the token
+
+const KEY = 'agentda-token'
+const kept = {
+  get() {
+    try { return sessionStorage.getItem(KEY) } catch { return null }
+  },
+  set(v) {
+    try { sessionStorage.setItem(KEY, v) } catch {}
+  },
+  drop() {
+    try { sessionStorage.removeItem(KEY) } catch {}
+  },
+}
+
+// Read once and taken out of the address bar, so it is not in the history,
+// a bookmark or a screenshot. sessionStorage keeps it for this tab only.
+let token = (() => {
+  const url = new URL(location.href)
+  const given = url.searchParams.get('token')
+  if (given === null) return kept.get()
+  url.searchParams.delete('token')
+  history.replaceState(null, '', url.pathname + url.search + url.hash)
+  if (given) kept.set(given)
+  return given || kept.get()
+})()
+
+// ------------------------------------------------------------ talking to it
+
+async function call(method, path, body) {
+  let res
+  try {
+    res = await fetch(path, {
+      method,
+      cache: 'no-store',
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw Object.assign(new Error('Agentda is not answering. Check that it is still running, then try again.'), { offline: true })
+  }
+  let data = null
+  try {
+    data = await res.json()
+  } catch {}
+  if (res.status === 401) {
+    lockOut()
+    throw Object.assign(new Error('This link no longer works.'), { status: 401 })
+  }
+  if (!res.ok) {
+    const message = typeof data?.error === 'string' && data.error.trim() ? data.error : `Agentda answered with an error (${res.status}). Try again.`
+    throw Object.assign(new Error(message), { status: res.status, kind: data?.kind })
+  }
+  return data
+}
+
+function safeUrl(raw) {
+  try {
+    // No base: a relative or scheme-relative address is refused, not resolved.
+    const u = new URL(String(raw).trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
+  } catch {
+    return null
+  }
+}
+
+function outLink(href, text) {
+  const safe = safeUrl(href)
+  if (!safe) return h('span', {}, text)
+  return h('a', { class: 'out', href: safe, target: '_blank', rel: 'noopener noreferrer' }, text, icon('out'))
+}
+
+function problem(el, err) {
+  el.replaceChildren(icon('alert'), h('span', {}, inline(cap(err.message ?? String(err)))))
+  el.hidden = false
+}
+
+// ------------------------------------------------------------------ views
+
+let view = null
+let st = null
+let bot = 'assistant'
+let firstRun = false
+// In a sentence the default name reads as if a word were missing, as in
+// "Assistant only reaches what you connect here", so there it is your
+// assistant. A name the person chose is used as they wrote it.
+const botName = (start = false) => {
+  const name = st?.assistant?.name?.trim()
+  if (name && !/^assistant$/i.test(name)) return name
+  return start ? 'Your assistant' : 'your assistant'
+}
+
+function show(name) {
+  for (const id of ['gate', 'setup', 'chat']) $(id).hidden = id !== name
+  view = name
+}
+
+const GATES = {
+  none: ['Open Agentda from its link', 'This page needs the link Agentda printed in the terminal when it started. It looks like this:'],
+  expired: ['This link no longer works', 'Agentda did not accept it. Open the newest link it printed in the terminal. It looks like this:'],
+  offline: ['Agentda is not answering', 'It may have stopped. Start it again and this page reconnects by itself.'],
+  nobot: ['There is no assistant to talk to', 'Agentda installs one the first time it starts with an empty bots folder. Restart Agentda, or add a bot from the full control panel.'],
+  error: ['This page could not load', ''],
+}
+
+function showGate(kind, detail) {
+  const [title, text] = GATES[kind]
+  $('gate-title').textContent = title
+  $('gate-text').replaceChildren(kind === 'error' ? inline(`${cap(detail ?? '').replace(/[^.!?]$/, '$&.')} Reload the page to try again.`) : text)
+  $('gate-example').hidden = kind !== 'none' && kind !== 'expired'
+  $('gate-example').textContent = `${location.origin}/?token=…`
+  $('gate-start').hidden = kind === 'nobot' || kind === 'error'
+  const was = view
+  show('gate')
+  if (was && was !== 'gate') $('gate-title').focus()
+}
+
+// A link that stopped working stops everything: nothing on the page can do
+// anything without it, and the stream would only keep knocking.
+function lockOut() {
+  token = null
+  kept.drop()
+  clearTimeout(retry)
+  if (es) es.close()
+  es = null
+  for (const d of document.querySelectorAll('dialog[open]')) d.close()
+  showGate('expired')
+}
+
+// ------------------------------------------------------------- markdown
+
+// A reply is whatever a model wrote, and a model can be talked into writing
+// anything: nothing here may take quadratic time on one long line, or recurse
+// once per character. Trailing spaces are trimmed off in code, not matched,
+// because a pattern that both keeps and drops them backtracks on every split.
+// The s flag is for a line separator inside a line: where . stops at one,
+// (.*)$ fails only after trying every split of the run before it.
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/s
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*)$/s
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
+const QUOTE = /^ {0,3}>/
+const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/s
+const SEPARATOR = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?$/
+const DEEPEST = 8
+const AUTOLINK = /<(https?:\/\/[^\s<>]+)>/iy
+const BARE = /https?:\/\/[^\s<>"'`]+/iy
+
+const width = (s) => s.replace(/\t/g, '    ').length
+const indentOf = (line) => width(/^[ \t]*/.exec(line)[0])
+const isFence = (line) => {
+  const m = FENCE.exec(line)
+  return !!m && !(m[1][0] === '`' && m[2].includes('`'))
+}
+const isTable = (lines, i) => lines[i].includes('|') && SEPARATOR.test((lines[i + 1] ?? '').trimEnd()) && (lines[i + 1] ?? '').includes('-')
+const opens = (lines, i) => isFence(lines[i]) || HEADING.test(lines[i]) || RULE.test(lines[i]) || QUOTE.test(lines[i]) || ITEM.test(lines[i]) || isTable(lines, i)
+
+function markdown(src) {
+  const out = document.createDocumentFragment()
+  try {
+    blocks(String(src).replace(/\r\n?/g, '\n').split('\n'), out)
+  } catch {
+    // A reply this cannot draw is still shown, as written: one that throws
+    // would otherwise stop every later load of the thread at that message.
+    out.replaceChildren(h('p', { class: 'raw' }, String(src)))
+  }
+  return out
+}
+
+function blocks(lines, into, depth = 0) {
+  let i = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    if (!line.trim()) {
+      i++
+      continue
+    }
+    if (isFence(line)) {
+      const mark = FENCE.exec(line)[1]
+      const closes = (l) => {
+        const t = l.trim()
+        return t.length >= mark.length && [...t].every((c) => c === mark[0])
+      }
+      const body = []
+      i++
+      while (i < lines.length && !closes(lines[i])) body.push(lines[i++])
+      i++
+      into.append(h('pre', { tabindex: '0' }, h('code', {}, body.join('\n'))))
+      continue
+    }
+    const head = HEADING.exec(line)
+    if (head) {
+      // A closing run of #s is markup only after a space.
+      let text = head[2].trimEnd()
+      let end = text.length
+      while (end && text[end - 1] === '#') end--
+      if (!end || /[ \t]/.test(text[end - 1])) text = text.slice(0, end).trimEnd()
+      into.append(h('p', { class: 'md-h' }, inline(text)))
+      i++
+      continue
+    }
+    if (RULE.test(line)) {
+      into.append(h('hr'))
+      i++
+      continue
+    }
+    // Deeper than anyone quotes, the rest is drawn as text.
+    if (QUOTE.test(line) && depth < DEEPEST) {
+      const body = []
+      while (i < lines.length && QUOTE.test(lines[i])) body.push(lines[i++].replace(/^ {0,3}> ?/, ''))
+      const quote = h('blockquote')
+      blocks(body, quote, depth + 1)
+      into.append(quote)
+      continue
+    }
+    if (isTable(lines, i)) {
+      i = tableBlock(lines, i, into)
+      continue
+    }
+    if (ITEM.test(line)) {
+      i = listBlock(lines, i, into)
+      continue
+    }
+    const p = h('p')
+    do {
+      if (p.firstChild) p.append(h('br'))
+      p.append(inline(lines[i].trim()))
+      i++
+    } while (i < lines.length && lines[i].trim() && !opens(lines, i))
+    into.append(p)
+  }
+}
+
+function listBlock(lines, i, into) {
+  const first = ITEM.exec(lines[i])
+  const indent = width(first[1])
+  const ordered = /\d/.test(first[2])
+  const el = h(ordered ? 'ol' : 'ul')
+  if (ordered && parseInt(first[2], 10) !== 1) el.setAttribute('start', String(parseInt(first[2], 10)))
+  let li = null
+  while (i < lines.length) {
+    const line = lines[i]
+    const m = ITEM.exec(line)
+    if (m && width(m[1]) === indent && /\d/.test(m[2]) === ordered) {
+      li = h('li', {}, inline(m[3]))
+      el.append(li)
+      i++
+      continue
+    }
+    if (m && width(m[1]) > indent) {
+      i = listBlock(lines, i, li)
+      continue
+    }
+    if (!line.trim()) {
+      // A blank line ends the list unless what follows still belongs to it.
+      let j = i + 1
+      while (j < lines.length && !lines[j].trim()) j++
+      if (j === lines.length) break
+      const n = ITEM.exec(lines[j])
+      const goesOn = n ? width(n[1]) > indent || (width(n[1]) === indent && /\d/.test(n[2]) === ordered) : indentOf(lines[j]) > indent
+      if (!goesOn) break
+      i = j
+      continue
+    }
+    if (!opens(lines, i)) {
+      li.append(h('br'), inline(line.trim()))
+      i++
+      continue
+    }
+    break
+  }
+  into.append(el)
+  return i
+}
+
+function cells(row) {
+  let s = row.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1)
+  const out = []
+  let cur = ''
+  let code = false
+  for (let k = 0; k < s.length; k++) {
+    const c = s[k]
+    if (c === '\\' && s[k + 1] === '|') {
+      cur += '|'
+      k++
+    } else if (c === '|' && !code) {
+      out.push(cur.trim())
+      cur = ''
+    } else {
+      if (c === '`') code = !code
+      cur += c
+    }
+  }
+  out.push(cur.trim())
+  return out
+}
+
+function tableBlock(lines, i, into) {
+  const head = cells(lines[i])
+  const align = cells(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? 'center' : /-+:$/.test(c) ? 'right' : ''))
+  const cell = (tag, text, k) => {
+    const el = h(tag, {}, inline(text))
+    if (align[k]) el.style.textAlign = align[k]
+    return el
+  }
+  const body = h('tbody')
+  i += 2
+  while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+    // What a row leaves out is one empty cell across the rest, not one per
+    // column: a wide head over many short rows is head × rows cells.
+    const values = cells(lines[i]).slice(0, head.length)
+    const row = h('tr', {}, values.map((v, k) => cell('td', v, k)))
+    if (values.length < head.length) row.append(h('td', { colspan: head.length - values.length }))
+    body.append(row)
+    i++
+  }
+  into.append(h('div', { class: 'md-table', tabindex: '0' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t, k) => cell('th', t, k)))), body)))
+  return i
+}
+
+// Where each bracket on the line closes, nesting counted, in one pass: looked
+// for from every [ in turn, a line of them is a pass per [.
+function pairs(s, open, close) {
+  const at = new Map()
+  const opened = []
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === '\\') k++
+    else if (s[k] === open) opened.push(k)
+    else if (s[k] === close && opened.length) at.set(opened.pop(), k)
+  }
+  return at
+}
+
+function trimUrl(url) {
+  const count = (c) => url.split(c).length - 1
+  const opened = { ')': count('('), ']': count('[') }
+  const shut = { ')': count(')'), ']': count(']') }
+  for (;;) {
+    const last = url.at(-1)
+    if (/[.,;:!?'"*_]/.test(last)) url = url.slice(0, -1)
+    else if ((last === ')' || last === ']') && opened[last] < shut[last]) {
+      shut[last]--
+      url = url.slice(0, -1)
+    } else return url
+  }
+}
+
+const loose = (s, start, after) => !/\w/.test(s[start - 1] ?? '') && !/\w/.test(s[after] ?? '')
+
+function inline(s, links = true) {
+  const out = document.createDocumentFragment()
+  let buf = ''
+  const put = (node) => {
+    if (buf) out.append(buf)
+    buf = ''
+    out.append(node)
+  }
+  let square = null
+  let round = null
+  let i = 0
+  while (i < s.length) {
+    const c = s[i]
+    if (c === '\\' && /[!-/:-@[-`{-~]/.test(s[i + 1] ?? '')) {
+      buf += s[i + 1]
+      i += 2
+      continue
+    }
+    if (c === '`') {
+      let n = 1
+      while (s[i + n] === '`') n++
+      // More backticks than anyone puts around code are text. Looked for, every
+      // run longer than all the runs after it is a search to the end of the line.
+      const end = n <= 8 ? s.indexOf('`'.repeat(n), i + n) : -1
+      if (end > -1) {
+        put(h('code', {}, s.slice(i + n, end)))
+        i = end + n
+      } else {
+        buf += s.slice(i, i + n)
+        i += n
+      }
+      continue
+    }
+    if (c === '[' && links) {
+      square ??= pairs(s, '[', ']')
+      const close = square.get(i) ?? -1
+      let end = -1
+      if (close > -1 && s[close + 1] === '(') {
+        round ??= pairs(s, '(', ')')
+        end = round.get(close + 1) ?? -1
+      }
+      if (end > -1) {
+        const target = s.slice(close + 2, end).trim().split(/\s+/)[0].replace(/^<|>$/g, '')
+        const href = safeUrl(target)
+        const label = inline(s.slice(i + 1, close), false)
+        put(href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : h('span', {}, label))
+        i = end + 1
+        continue
+      }
+    }
+    if (c === '<' && links) {
+      AUTOLINK.lastIndex = i
+      const m = AUTOLINK.exec(s)
+      const href = m && safeUrl(m[1])
+      if (href) {
+        put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, m[1]))
+        i += m[0].length
+        continue
+      }
+    }
+    if ((c === '*' || c === '_' || c === '~') && s[i + 1] === c) {
+      const end = s.indexOf(c + c, i + 2)
+      if (end > i + 2 && !/\s/.test(s[i + 2]) && !/\s/.test(s[end - 1]) && (c !== '_' || loose(s, i, end + 2))) {
+        put(h(c === '~' ? 'del' : 'strong', {}, inline(s.slice(i + 2, end), links)))
+        i = end + 2
+        continue
+      }
+    }
+    if (c === '*' || c === '_') {
+      const end = s.indexOf(c, i + 1)
+      if (end > i + 1 && !/\s/.test(s[i + 1]) && !/\s/.test(s[end - 1]) && (c !== '_' || loose(s, i, end + 1))) {
+        put(h('em', {}, inline(s.slice(i + 1, end), links)))
+        i = end + 1
+        continue
+      }
+    }
+    if ((c === 'h' || c === 'H') && links && !/[\w/]/.test(s[i - 1] ?? '')) {
+      BARE.lastIndex = i
+      const m = BARE.exec(s)
+      const url = m && trimUrl(m[0])
+      const href = url && safeUrl(url)
+      if (href) {
+        put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, url))
+        i += url.length
+        continue
+      }
+      // Refused, all of it is text: every h further in would look to its end again.
+      if (m) {
+        buf += m[0]
+        i += m[0].length
+        continue
+      }
+    }
+    buf += c
+    i++
+  }
+  if (buf) out.append(buf)
+  return out
+}
+
+// ------------------------------------------------- tools, in the person's words
+
+// The name is whatever the model wrote: the s flag is there for the same
+// reason as in markdown.
+const parts = (tool) => {
+  const m = /^mcp__(.+?)__(.+)$/s.exec(String(tool))
+  return m ? [m[1], m[2]] : ['', String(tool)]
+}
+
+const SERVICES = { github: 'GitHub', gmail: 'Gmail', gcalendar: 'Calendar', gdrive: 'Drive' }
+const serviceName = (server, name) =>
+  server === 'agentda' ? (name.startsWith('memory') ? 'Memory' : 'Files') : (own(SERVICES, server) ?? (server ? cap(server.replace(/[_-]+/g, ' ')) : 'This computer'))
+
+const STEPS = {
+  'github:user_get': 'Checking your GitHub account',
+  'github:repos_list': 'Listing your repositories',
+  'github:issues_list': 'Listing GitHub issues',
+  'github:issue_get': 'Reading an issue',
+  'github:issue_comments': 'Reading the comments on an issue',
+  'github:prs_list': 'Listing pull requests',
+  'github:pr_get': 'Reading a pull request',
+  'github:pr_diff': 'Reading the changes in a pull request',
+  'github:file_get': 'Reading a file on GitHub',
+  'github:code_search': 'Searching code on GitHub',
+  'github:issues_search': 'Searching GitHub issues',
+  'github:commits_list': 'Listing commits',
+  'github:runs_list': 'Checking workflow runs',
+  'github:issue_create': 'Creating an issue',
+  'github:issue_comment': 'Commenting on an issue',
+  'github:issue_update': 'Updating an issue',
+  'github:pr_create': 'Opening a pull request',
+  'github:pr_review': 'Reviewing a pull request',
+  'github:pr_merge': 'Merging a pull request',
+  'github:file_put': 'Committing a file',
+  'github:branch_create': 'Creating a branch',
+  'gmail:profile_get': 'Checking your Gmail account',
+  'gmail:messages_list': 'Searching your email',
+  'gmail:message_get': 'Reading an email',
+  'gmail:thread_get': 'Reading an email thread',
+  'gmail:labels_list': 'Listing your Gmail labels',
+  'gmail:message_send': 'Sending an email',
+  'gmail:draft_create': 'Saving a draft',
+  'gmail:message_labels_modify': 'Changing the labels on an email',
+  'gmail:message_trash': 'Moving an email to the trash',
+  'gcalendar:calendars_list': 'Listing your calendars',
+  'gcalendar:events_list': 'Checking your calendar',
+  'gcalendar:event_get': 'Reading an event',
+  'gcalendar:freebusy_query': 'Checking when you are free',
+  'gcalendar:event_create': 'Creating an event',
+  'gcalendar:event_update': 'Changing an event',
+  'gcalendar:event_quick_add': 'Adding an event',
+  'gcalendar:event_delete': 'Deleting an event',
+  'gdrive:files_search': 'Searching Drive',
+  'gdrive:file_get': 'Looking up a file in Drive',
+  'gdrive:file_read': 'Reading a file in Drive',
+  'gdrive:file_share': 'Sharing a file',
+  'gdrive:file_create': 'Creating a file in Drive',
+  'gdrive:file_update': 'Updating a file in Drive',
+  'gdrive:folder_create': 'Creating a folder in Drive',
+  'gdrive:file_trash': 'Moving a file to the trash',
+  'agentda:memory_read': 'Reading its notes',
+  'agentda:memory_write': 'Saving a note',
+  'agentda:skill_list': 'Looking through its skills',
+  'agentda:skill_read': 'Reading a skill',
+  'agentda:file_list': 'Listing files',
+  'agentda:file_read': 'Reading a file',
+  'agentda:file_write': 'Writing a file',
+  ':Bash': 'Running a command',
+  ':Read': 'Reading a file',
+  ':Write': 'Writing a file',
+  ':Edit': 'Editing a file',
+  ':Grep': 'Searching files',
+  ':Glob': 'Looking for files',
+  ':WebSearch': 'Searching the web',
+  ':WebFetch': 'Reading a web page',
+}
+
+const words = (name) => name.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().trim()
+
+function stepWords(tool) {
+  const [server, name] = parts(tool)
+  return own(STEPS, `${server}:${name}`) ?? `${cap(words(name))} · ${serviceName(server, name)}`
+}
+
+const OUTBOUND_GITHUB = 'It posts on GitHub as you, where others can see it.'
+const PUSHED = 'Everyone with access to the repository sees it, and it can start the repository’s workflows.'
+const INVITES = 'It changes your calendar, and Google may email the guests.'
+const ACTIONS = {
+  'github:issue_create': ['Create issue', OUTBOUND_GITHUB],
+  'github:issue_comment': ['Comment on issue', OUTBOUND_GITHUB],
+  'github:pr_create': ['Open pull request', OUTBOUND_GITHUB],
+  'github:pr_review': ['Review pull request', OUTBOUND_GITHUB],
+  'github:issue_update': ['Update issue', 'It changes an issue as you, and everyone with access to the repository sees the change.'],
+  'github:file_put': ['Commit file', `It commits a file as you. ${PUSHED}`],
+  'github:branch_create': ['Create branch', `It creates a branch as you. ${PUSHED}`],
+  'github:pr_merge': ['Merge pull request', 'It merges the pull request, which is hard to undo.'],
+  'gmail:message_send': ['Send email', 'It sends an email from your account.'],
+  'gmail:draft_create': ['Save draft', 'It saves a draft in your Gmail. Nothing is sent.'],
+  'gmail:message_labels_modify': ['Change labels', 'It changes the labels on an email.'],
+  'gmail:message_trash': ['Trash email', 'It moves an email to the trash.'],
+  'gcalendar:event_create': ['Create event', INVITES],
+  'gcalendar:event_update': ['Change event', INVITES],
+  'gcalendar:event_quick_add': ['Add event', 'It adds an event to your calendar.'],
+  'gcalendar:event_delete': ['Delete event', 'It deletes an event from your calendar.'],
+  'gdrive:file_share': ['Share file', 'It gives someone else access to a file.'],
+  'gdrive:file_create': ['Create file', 'It creates a file in your Drive.'],
+  'gdrive:file_update': ['Update file', 'It changes a file in your Drive, and everyone the file is shared with sees the change.'],
+  'gdrive:folder_create': ['Create folder', 'It creates a folder in your Drive.'],
+  'gdrive:file_trash': ['Trash file', 'It moves a file to the trash.'],
+  'agentda:memory_write': ['Save note', 'It keeps a note that is read back in every later chat.'],
+  'agentda:file_write': ['Write file', 'It writes a file on this computer.'],
+  ':Bash': ['Run command', 'It runs a command on this computer.'],
+  ':Write': ['Write file', 'It writes a file on this computer.'],
+  ':Edit': ['Edit file', 'It changes a file on this computer.'],
+}
+const VERBS = {
+  create: 'Create', update: 'Update', delete: 'Delete', send: 'Send', put: 'Put', write: 'Write', trash: 'Trash',
+  share: 'Share', merge: 'Merge', comment: 'Comment on', modify: 'Change', add: 'Add', remove: 'Remove', post: 'Post',
+  move: 'Move', rename: 'Rename', close: 'Close', archive: 'Archive', upload: 'Upload', invite: 'Invite', reply: 'Reply to',
+  set: 'Set', edit: 'Edit', run: 'Run', publish: 'Publish', cancel: 'Cancel',
+}
+
+function describe(tool, reason) {
+  const [server, name] = parts(tool)
+  const known = own(ACTIONS, `${server}:${name}`)
+  const service = serviceName(server, name)
+  if (known) return { title: known[0], service, why: known[1] }
+  const w = words(name).split(' ')
+  const verb = own(VERBS, w.at(-1))
+  return {
+    title: verb && w.length > 1 ? `${verb} ${w.slice(0, -1).join(' ')}` : cap(w.join(' ')),
+    service,
+    why: /always-ask/.test(reason ?? '') ? 'This kind of action always asks first, even in Auto mode.' : 'It can change something outside this chat.',
+  }
+}
+const cardTitle = (tool) => {
+  const d = describe(tool)
+  return `${d.title} · ${d.service}`
+}
+
+const LABELS = {
+  to: 'To', cc: 'Cc', bcc: 'Bcc', subject: 'Subject', title: 'Title', summary: 'Title', name: 'Name', number: 'Number',
+  head: 'From branch', base: 'Into branch', branch: 'Branch', path: 'File', start: 'Starts', end: 'Ends',
+  timeZone: 'Time zone', location: 'Where', attendees: 'Guests', emailAddress: 'Person', domain: 'Domain',
+  role: 'Access', type: 'Share with', event: 'Verdict', merge_method: 'Merge method', labels: 'Labels',
+  assignees: 'Assignees', state: 'State', draft: 'Draft', calendarId: 'Calendar', eventId: 'Event', fileId: 'File',
+  parentId: 'Folder', mimeType: 'Kind', threadId: 'Thread', inReplyTo: 'In reply to', references: 'References',
+  meet: 'Google Meet', sendUpdates: 'Email the guests', sendNotificationEmail: 'Tell them by email',
+  convertToGoogleDoc: 'As a Google Doc', content: 'Content', description: 'Description', emailMessage: 'Note to them',
+  text: 'Text', file: 'File', messageId: 'Email', addLabelIds: 'Add labels', removeLabelIds: 'Remove labels', sha: 'Replaces version',
+}
+const ORDER = ['to', 'cc', 'bcc', 'subject', 'title', 'summary', 'name', 'number', 'head', 'base', 'branch', 'path', 'start', 'end', 'timeZone', 'location', 'attendees', 'emailAddress', 'domain', 'role', 'type', 'event', 'merge_method', 'labels', 'assignees', 'state', 'draft']
+const LONG = ['body', 'content', 'description', 'emailMessage', 'text']
+
+function termFor(server, name, key) {
+  if (key === 'body') return server === 'gmail' ? 'Message' : name === 'issue_comment' ? 'Comment' : name === 'pr_review' ? 'Review' : 'Body'
+  if (key === 'message' && server === 'github') return 'Commit message'
+  return own(LABELS, key) ?? cap(words(key))
+}
+
+const plain = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x)
+
+function valueText(v) {
+  if (v === null || v === undefined) return ''
+  if (typeof v === 'string') return v
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No'
+  if (typeof v === 'number') return String(v)
+  if (Array.isArray(v) && v.every(plain)) return v.join(', ')
+  return JSON.stringify(v, null, 2)
+}
+
+// Two things keep a card from being read as it would be sent, and both are
+// said in words instead. A run of empty lines pushes what follows out of the
+// box, where the end of an email can wait for someone who reads only the top.
+// A direction control shows text in an order it is not in: a file that reads
+// as invoiceexe.pdf can be one whose name ends in exe. Labels made from a
+// tool name go through here too: the model wrote the name.
+function plainly(text) {
+  const out = []
+  let at = 0
+  for (const m of text.matchAll(/\n(?:[^\S\n]*\n){3,}|[\u202A-\u202E\u2066-\u2069]/g)) {
+    out.push(text.slice(at, m.index))
+    if (m[0][0] === '\n') out.push('\n', h('span', { class: 'none' }, `(${m[0].split('\n').length - 2} empty lines)`), '\n')
+    else out.push(h('span', { class: 'none' }, '(direction mark)'))
+    at = m.index + m[0].length
+  }
+  out.push(text.slice(at))
+  return out
+}
+
+// The arguments as the model wrote them, laid out to be read before deciding.
+// Nothing is reworded: what is shown is what would be sent, but for what
+// plainly() says in words. replaces: what a note would be written over.
+function fields(tool, input, replaces) {
+  const [server, name] = parts(tool)
+  const dl = h('dl', { class: 'fields' })
+  const add = (key, v) => {
+    const text = valueText(v)
+    const nested = typeof v === 'object' && v !== null && !(Array.isArray(v) && v.every(plain))
+    const term = termFor(server, name, key)
+    if (!LONG.includes(key) && !nested && text.length <= 140 && !text.includes('\n')) {
+      dl.append(h('dt', {}, term), h('dd', {}, text === '' ? h('span', { class: 'none' }, '(empty)') : plainly(text)))
+      return
+    }
+    dl.append(
+      h('dt', { class: 'long' }, term),
+      h('dd', { class: 'long' }, h('div', { class: nested ? 'block code' : 'block', tabindex: '0', 'aria-label': `${term}, full text` }, text === '' ? '(empty)' : plainly(text))),
+    )
+  }
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    if (input !== undefined) add('input', input)
+    return dl
+  }
+  let keys = Object.keys(input).filter((k) => input[k] !== undefined && input[k] !== null)
+  if (typeof input.owner === 'string' && typeof input.repo === 'string') {
+    dl.append(h('dt', {}, 'Repository'), h('dd', {}, plainly(`${input.owner}/${input.repo}`)))
+    keys = keys.filter((k) => k !== 'owner' && k !== 'repo')
+  }
+  const rank = (k) => (ORDER.includes(k) ? ORDER.indexOf(k) : LONG.includes(k) ? 1000 : 500)
+  for (const k of keys.sort((a, b) => rank(a) - rank(b))) add(k, input[k])
+  // Approved, the note is all the file holds: what it held is gone.
+  if (typeof replaces === 'string' && replaces) {
+    dl.append(
+      h('dt', { class: 'long' }, plainly(`Replaces what ${input.file} holds now:`)),
+      h('dd', { class: 'long' }, h('div', { class: 'block', tabindex: '0', 'aria-label': `What ${input.file} holds now` }, plainly(replaces))),
+    )
+  }
+  return dl
+}
+
+// ----------------------------------------------------------- the thread
+
+const thread = $('thread')
+const list = $('list')
+const empty = $('empty')
+const seen = new Map()
+const drafts = new Map()
+const turns = new Map()
+const cards = new Map()
+// Cards a note in the thread says were answered. One raised and answered while
+// the page read the thread is in that read as its note, and the stream brings
+// the card after it.
+const answered = new Set()
+// Turns the last full read holds as ended, by what they logged. Their
+// activity held back while it loaded is history, and drawn again it repeats
+// the steps. The turn it caught running goes by the numbers on its activity.
+const logged = new Set()
+let running = null
+
+const nearBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120
+const toEnd = () => {
+  thread.scrollTop = thread.scrollHeight
+}
+
+// Not in the thread yet: where it goes depends on who asks.
+function newTurn(id) {
+  const label = h('span', {}, 'Working')
+  const mark = spinner()
+  const steps = h('ul', { class: 'step-list' })
+  const details = h('details', { class: 'steps', open: true }, h('summary', {}, mark, label), steps)
+  const el = h('div', { class: 'turn' }, details)
+  const t = { id, el, details, label, mark, steps, live: null, text: '', frame: 0, seq: 0 }
+  turns.set(id, t)
+  running = t
+  return t
+}
+
+// Into a turn's group, above the text still streaming. A group emptied at its
+// end has left the thread, and comes back for anything logged to it late.
+function inTurn(t, el) {
+  if (!t.el.isConnected) list.append(t.el)
+  if (t.live) t.live.before(el)
+  else t.el.append(el)
+}
+
+function setStep(li, state) {
+  li.dataset.state = state
+  const mark = li.querySelector('.mark')
+  const tag = li.querySelector('.tag')
+  mark.replaceChildren(
+    // One spinner per turn, on its summary; a step under way is a still dot.
+    state === 'run' || state === 'wait' ? h('span', { class: 'dot' }) : state === 'ok' ? icon('check') : icon('cross'),
+  )
+  tag.textContent = state === 'fail' ? 'failed' : state === 'denied' ? 'denied' : ''
+}
+
+// Nothing runs while a card waits on the person, so the turn says that rather
+// than spinning on as if it were busy.
+function paintTurn(t) {
+  if (!t || t.ended) return
+  const held = openCards().some((c) => c.turn === t)
+  t.label.textContent = held ? 'Waiting for you' : 'Working'
+  t.mark.hidden = held
+}
+
+// step: where the daemon has it in the turn, which is what its end names.
+function addStep(t, tool, step) {
+  const li = h('li', { class: 'step' }, h('span', { class: 'mark' }), h('span', { class: 'what' }, plainly(stepWords(tool))), h('span', { class: 'tag' }))
+  li.dataset.tool = tool
+  li.dataset.step = step
+  setStep(li, 'run')
+  t.steps.append(li)
+  return li
+}
+
+// A card names only its tool, so it waits on that tool's newest step.
+const openStep = (t, tool) => [...t.steps.children].reverse().find((li) => li.dataset.tool === tool && li.dataset.state === 'run')
+
+function drawLive(t) {
+  if (!t.live) {
+    t.live = h('div', { class: 'reply' })
+    t.el.append(t.live)
+    announce(`${botName(true)} is replying.`)
+  }
+  if (t.frame) return
+  t.frame = requestAnimationFrame(() => {
+    t.frame = 0
+    if (!t.live) return
+    const pinned = nearBottom()
+    t.live.replaceChildren(markdown(closeTail(t.text)))
+    if (pinned) toEnd()
+  })
+}
+
+// Mid-stream the last line often has bold or code opened but not yet closed;
+// closing it for the draw keeps raw asterisks from flashing up.
+function closeTail(text) {
+  const lines = text.split('\n')
+  // Inside a code block that is still open, everything is literal.
+  if (lines.filter((l) => FENCE.test(l)).length % 2) return text
+  const last = lines.at(-1)
+  if ((last.match(/`/g) ?? []).length % 2) return text + '`'
+  if ((last.match(/\*\*/g) ?? []).length % 2) return text + '**'
+  return text
+}
+
+function endTurn(t) {
+  if (t.ended) return
+  t.ended = true
+  if (t.frame) cancelAnimationFrame(t.frame)
+  t.frame = 0
+  // Streamed text nobody logged is not the reply: a provider that failed over
+  // streamed it before giving up.
+  t.live?.remove()
+  t.live = null
+  const steps = [...t.steps.children]
+  for (const li of steps) if (li.dataset.state === 'run' || li.dataset.state === 'wait') setStep(li, 'ok')
+  if (!steps.length) t.details.remove()
+  else {
+    const failed = steps.filter((li) => li.dataset.state === 'fail').length
+    t.label.textContent = `${steps.length === 1 ? '1 step' : `${steps.length} steps`}${failed ? ` · ${failed} failed` : ''}`
+    t.mark.replaceWith(icon('chevron', 'icon chev'))
+  }
+  if (!t.el.children.length) t.el.remove()
+  if (running === t) running = null
+}
+
+function onActivity(a) {
+  if (a.chat !== `desktop:${bot}` || !a.turn) return
+  let t = turns.get(a.turn)
+  // A turn's activity is numbered in the order it happened, and the read
+  // says how far it got: anything at or below that, or drawn already, is in.
+  if (t && a.seq <= t.seq) return
+  if (!t) {
+    if (logged.has(a.turn) || a.kind === 'end' || a.kind === 'tool-done') return
+    t = newTurn(a.turn)
+    list.append(t.el)
+  }
+  t.seq = a.seq
+  if (a.kind === 'start') running = t
+  else if (a.kind === 'text') {
+    t.text += a.text ?? ''
+    drawLive(t)
+  } else if (a.kind === 'tool') addStep(t, a.name, a.step)
+  else if (a.kind === 'tool-done') {
+    // The step it names and no other: two steps can share a tool. One whose
+    // card was denied has said so already.
+    const li = [...t.steps.children].find((x) => x.dataset.step === String(a.step))
+    if (li?.dataset.state === 'run' || li?.dataset.state === 'wait') setStep(li, a.ok === false ? 'fail' : 'ok')
+  } else if (a.kind === 'end') endTurn(t)
+}
+
+// Who said what is plain to see from the layout, and said in words for a
+// screen reader.
+function bubble(text) {
+  return h('div', { class: 'me' }, h('span', { class: 'vh' }, 'You said: '), text)
+}
+
+function stepsSummary(tools) {
+  const failed = tools.filter((x) => x.ok === false).length
+  const ul = h('ul', { class: 'step-list' })
+  for (const x of tools) {
+    const li = h('li', { class: 'step' }, h('span', { class: 'mark' }), h('span', { class: 'what' }, plainly(stepWords(x.name))), h('span', { class: 'tag' }))
+    setStep(li, x.ok === false ? 'fail' : 'ok')
+    ul.append(li)
+  }
+  const text = `${tools.length === 1 ? '1 step' : `${tools.length} steps`}${failed ? ` · ${failed} failed` : ''}`
+  return h('details', { class: 'steps' }, h('summary', {}, icon('chevron', 'icon chev'), h('span', {}, text)), ul)
+}
+
+const quiet = (text, name) => h('div', { class: 'note' }, name ? icon(name) : null, h('p', {}, inline(text)))
+
+function errorNote(m) {
+  const meta = m.meta ?? {}
+  const provider = st?.providers?.find((p) => p.id === meta.provider)
+  let text = m.text.replace(/^[\w-]+: /, '')
+  if (meta.error === 'auth') text = `${provider?.label ?? 'The provider'} refused the API key. Open Connections to check it, or add a new one.`
+  const fix = meta.error === 'auth' || meta.error === 'limit'
+    ? h('button', { class: 'btn', type: 'button', onclick: (e) => openDrawer(e.currentTarget) }, 'Open Connections')
+    : null
+  return h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, inline(cap(text))), fix))
+}
+
+function note(m) {
+  const meta = m.meta ?? {}
+  if (meta.kind === 'approval') {
+    // Every card answered in this thread logs one of these, however it was
+    // answered. A card still on the page says it itself.
+    const card = cards.get(meta.approval)
+    if (card) return void settle(card, meta)
+    answered.add(meta.approval)
+    const [line, mark] = outcome(cardTitle(meta.tool), meta)
+    return h('div', { class: 'note' }, icon(mark), h('p', {}, plainly(line)))
+  }
+  if (meta.kind === 'error') return errorNote(m)
+  if (meta.kind === 'warning' && m.text === '(no reply)') return quiet('No reply came back. Try again, or ask in other words.', 'alert')
+  if (meta.kind === 'skipped') return quiet(cap(m.text.replace(/^\(skipped: ([\s\S]*)\)$/, 'Skipped: $1')), 'alert')
+  return quiet(m.text, meta.kind === 'warning' ? 'alert' : null)
+}
+
+function addMessage(m, { quietly = false } = {}) {
+  if (!m || (m.chat && m.chat !== `desktop:${bot}`) || seen.has(m.id)) return
+  const meta = m.meta ?? {}
+  let el
+  if (m.role === 'user') {
+    // Drawn already if the send was answered first; otherwise drawn here.
+    el = (meta.clientId && drafts.get(meta.clientId)) || bubble(m.text)
+    drafts.delete(meta.clientId)
+    if (!el.isConnected) list.append(el)
+  } else if (m.role === 'bot') {
+    el = h('div', { class: 'reply' }, h('p', { class: 'vh' }, `${botName(true)} said:`), markdown(m.text))
+    const t = meta.turn && turns.get(meta.turn)
+    if (t) {
+      // In place of the text streamed for it.
+      cancelAnimationFrame(t.frame)
+      t.frame = 0
+      inTurn(t, el)
+      t.live?.remove()
+      t.live = null
+    } else if (meta.tools?.length) list.append(h('div', { class: 'turn' }, stepsSummary(meta.tools), el))
+    else list.append(el)
+    if (!quietly) announce(`${botName(true)} said: ${m.text.slice(0, 600)}`)
+  } else {
+    el = note(m)
+    if (!el) return
+    const t = meta.turn && turns.get(meta.turn)
+    if (t) inTurn(t, el)
+    else list.append(el)
+    if (!quietly && (meta.kind === 'error' || meta.kind === 'warning')) announce(el.querySelector('p').textContent, meta.kind === 'error')
+  }
+  el.dataset.id = m.id
+  seen.set(m.id, el)
+  updateEmpty()
+}
+
+// ------------------------------------------------------------------ cards
+
+function addCard(c, { quietly = false } = {}) {
+  if (!c?.id || c.chat !== `desktop:${bot}` || cards.has(c.id) || answered.has(c.id)) return
+  const d = describe(c.tool, c.reason)
+  const id = uid()
+  const approve = h('button', { class: 'btn primary', type: 'button' }, 'Approve')
+  const deny = h('button', { class: 'btn', type: 'button' }, 'Deny')
+  const change = h('button', { class: 'btn plain', type: 'button', 'aria-expanded': 'false', 'aria-controls': `${id}-amend` }, 'Ask for a change')
+  const instruction = h('input', { class: 'input', id: `${id}-what`, autocomplete: 'off', enterkeyhint: 'send' })
+  const sendBack = h('button', { class: 'btn strong', type: 'submit' }, 'Ask for this change')
+  const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel')
+  const amend = h('form', { class: 'amend', id: `${id}-amend`, hidden: true },
+    h('label', { for: instruction.id }, 'What should change?'),
+    h('div', { class: 'inline' }, instruction, sendBack, cancel))
+  const err = h('p', { class: 'error', role: 'alert', hidden: true })
+  const by = h('p', { class: 'by' })
+  const el = h('article', { class: 'card', 'aria-labelledby': `${id}-title` },
+    h('div', { class: 'card-top' }, h('span', { class: 'waiting' }, h('span', { class: 'dot' }), 'Waiting for you')),
+    h('h2', { id: `${id}-title` }, plainly(d.title), h('span', { class: 'svc-name' }, plainly(` · ${d.service}`))),
+    c.bot && c.bot !== bot ? h('p', { class: 'by' }, `Asked by ${c.bot}`) : null,
+    fields(c.tool, c.input, c.replaces),
+    h('p', { class: 'why' }, `${d.why} Nothing happens until you approve.`),
+    by,
+    h('div', { class: 'card-actions' }, approve, deny, change),
+    amend,
+    err)
+  const card = { id: c.id, el, err, title: `${d.title} · ${d.service}`, buttons: [approve, deny, change, sendBack, cancel, instruction], done: false, busy: false, step: null }
+  // The one time on the card, and the one that says what happens at it.
+  if (Number.isFinite(c.expiresAt)) by.textContent = `No answer by ${clock(c.expiresAt)} counts as Deny.`
+  else by.hidden = true
+  approve.addEventListener('click', () => answer(card, 'allow'))
+  deny.addEventListener('click', () => answer(card, 'deny'))
+  const showAmend = (on) => {
+    amend.hidden = !on
+    change.setAttribute('aria-expanded', String(on))
+    if (on) instruction.focus()
+  }
+  change.addEventListener('click', () => showAmend(amend.hidden))
+  cancel.addEventListener('click', () => {
+    showAmend(false)
+    change.focus()
+  })
+  amend.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const what = instruction.value.trim()
+    if (!what) return void problem(err, new Error('Say what should change first.'))
+    answer(card, 'amend', what)
+  })
+  cards.set(c.id, card)
+  // A card waits inside the turn that asked, read back after a reload too.
+  const t = running
+  if (t) {
+    inTurn(t, el)
+    card.step = openStep(t, c.tool) ?? null
+    if (card.step) setStep(card.step, 'wait')
+    card.turn = t
+    paintTurn(t)
+  } else list.append(el)
+  if (!quietly) announce(`Waiting for your approval: ${card.title}.`)
+  updateEmpty()
+  updateHint()
+}
+
+async function answer(card, decision, instruction) {
+  if (card.done || card.busy) return
+  card.busy = true
+  card.err.hidden = true
+  for (const b of card.buttons) b.disabled = true
+  try {
+    const r = await call('POST', '/api/approve', decision === 'amend' ? { id: card.id, decision, instruction } : { id: card.id, decision })
+    // Settled by this request, it is this answer. Otherwise someone answered
+    // it first, or its time ran out, and what the stream said about it,
+    // amendment and all, usually closed the card already.
+    settle(card, r?.settled ? { decision: decision === 'allow' ? 'allow' : 'deny', source: 'human-tap', amendment: decision === 'amend' ? instruction : undefined } : { gone: true })
+  } catch (err) {
+    if (err.status !== 401) problem(card.err, err)
+  } finally {
+    card.busy = false
+    if (!card.done) for (const b of card.buttons) b.disabled = false
+  }
+}
+
+// From a resolved event, a logged note's meta, or this page's own answer: each
+// says how the card was answered.
+function outcome(title, r) {
+  if (r.gone) return [`Already answered somewhere else, or expired · ${title}`, 'cross']
+  if (r.amendment) return [`Asked for a change · ${title}: “${r.amendment}”`, 'cross']
+  const yes = r.decision === 'allow'
+  if (r.source === 'human-text') return [`${yes ? 'Approved' : 'Denied'} by your reply · ${title}`, yes ? 'check' : 'cross']
+  if (r.source === 'timeout') return [`Denied automatically · ${title}`, 'cross']
+  return [`${yes ? 'Approved' : 'Denied'} · ${title}`, yes ? 'check' : 'cross']
+}
+
+// One quiet line once it is answered, whoever answered it. The payload stays
+// behind it, for anyone who wants to see what they agreed to.
+function settle(card, r) {
+  if (card.done) return
+  card.done = true
+  const [line, mark] = outcome(card.title, r)
+  const had = card.el.contains(document.activeElement)
+  const body = card.el.querySelector('.fields')
+  const summary = h('summary', {}, icon(mark), h('span', {}, plainly(line)))
+  const done = h('details', { class: 'done' }, summary, h('div', { class: 'done-body' }, body))
+  card.el.replaceWith(done)
+  card.el = done
+  if (card.step) setStep(card.step, r.decision === 'allow' && !r.gone ? 'run' : 'denied')
+  paintTurn(card.turn)
+  if (had) summary.focus()
+  announce(line)
+  updateHint()
+}
+
+const openCards = () => [...cards.values()].filter((c) => !c.done)
+const hint = $('hint')
+function updateHint() {
+  const newest = openCards().at(-1)
+  hint.hidden = !newest
+  hint.replaceChildren(...(newest ? ['Type yes or no to answer “', ...plainly(newest.title), '”, or use its buttons.'] : []))
+  document.title = newest ? 'Waiting for you · Agentda' : 'Agentda'
+}
+
+// ------------------------------------------------------- the whole thread
+
+function renderThread(data) {
+  if (running?.frame) cancelAnimationFrame(running.frame)
+  seen.clear()
+  turns.clear()
+  cards.clear()
+  answered.clear()
+  running = null
+  list.replaceChildren(empty)
+  logged.clear()
+  // The turn under way in this thread, as far as it has got. Busy alone says
+  // nothing about this thread: the bot may be answering somewhere else. Made
+  // before the messages, so anything it has logged already lands in it.
+  const r = data.running
+  const now = r?.turn ? newTurn(r.turn) : null
+  if (now) {
+    for (const [i, s] of (r.steps ?? []).entries()) {
+      const li = addStep(now, s.name, i)
+      if (s.ok !== undefined) setStep(li, s.ok === false ? 'fail' : 'ok')
+    }
+    now.text = r.text ?? ''
+    now.seq = r.seq
+    if (now.text) drawLive(now)
+  }
+  for (const m of data.messages ?? []) {
+    if (m.meta?.turn) logged.add(m.meta.turn)
+    addMessage(m, { quietly: true })
+  }
+  if (now && !now.el.isConnected) list.append(now.el)
+  for (const c of data.pending ?? []) addCard(c, { quietly: true })
+  updateEmpty()
+  updateHint()
+  toEnd()
+}
+
+function clearThread() {
+  const keep = [...openCards().map((c) => c.el), ...(running ? [running.el] : [])]
+  for (const [id, c] of cards) if (c.done) cards.delete(id)
+  for (const [id, t] of turns) if (t !== running) turns.delete(id)
+  seen.clear()
+  drafts.clear()
+  list.replaceChildren(empty, ...keep)
+  updateEmpty()
+}
+
+// --------------------------------------------------------------- composer
+
+const input = $('input')
+const sendButton = $('send')
+const composer = $('composer')
+const fine = matchMedia('(pointer: fine)')
+const newId = () =>
+  crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+const unsent = $('unsent')
+let sending = false
+
+// While the line shows, it says why the words are still in the box, and the
+// box is described by it and marked as not sent.
+function notSent(err) {
+  if (err) problem(unsent, err)
+  unsent.hidden = !err
+  input.setAttribute('aria-describedby', err ? 'unsent hint' : 'hint')
+  if (err) input.setAttribute('aria-invalid', 'true')
+  else input.removeAttribute('aria-invalid')
+}
+
+function grow() {
+  input.style.height = 'auto'
+  input.style.height = `${Math.min(input.scrollHeight, Math.round(innerHeight * 0.4))}px`
+  sendButton.disabled = sending || !input.value.trim()
+}
+
+// The words stay in the box until Agentda has them. Refused as too long, or
+// lost with the connection, they are still there to shorten or send again.
+async function send() {
+  const text = input.value
+  if (!text.trim() || !token || sending) return
+  const clientId = newId()
+  // The card in view: a yes or a no typed now is meant for it, and the
+  // daemon answers that card or says why it can't. With none in view the
+  // words are for the model, a yes too: the daemon would give it to its
+  // newest card, which may be one this page has not drawn yet.
+  const card = openCards().at(-1)?.id
+  const el = bubble(text)
+  drafts.set(clientId, el)
+  sending = true
+  notSent()
+  grow()
+  let failed = null
+  try {
+    await call('POST', '/api/send', { bot, text, clientId, ...(card ? { card } : { literal: true }) })
+  } catch (err) {
+    failed = err
+  }
+  sending = false
+  // Unless its logged copy came back meanwhile, and only the answer was lost.
+  if (failed && drafts.get(clientId) === el) {
+    drafts.delete(clientId)
+    if (failed.status !== 401) notSent(failed)
+    return grow()
+  }
+  if (input.value === text) input.value = ''
+  grow()
+  // Steps fold away here rather than as the reply lands, where folding them
+  // would pull the text up under the reader.
+  for (const t of turns.values()) if (t.ended) t.details.open = false
+  if (drafts.get(clientId) === el) list.append(el)
+  updateEmpty()
+  toEnd()
+}
+
+input.addEventListener('input', () => {
+  if (!unsent.hidden) notSent()
+  grow()
+})
+input.addEventListener('keydown', (e) => {
+  // keyCode 229 is Safari's Enter that ends an IME composition.
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  send()
+})
+composer.addEventListener('submit', (e) => {
+  e.preventDefault()
+  send()
+})
+
+// --------------------------------------------------------- empty state
+
+function ideas() {
+  const out = []
+  const s = st?.services
+  if (s?.github?.connected) out.push('What pull requests do I have open?', 'Which issues are assigned to me?')
+  const g = s?.google
+  if (g?.connected) {
+    const ok = (k) => g.services?.[k]?.ok !== false
+    if (ok('gmail')) out.push('Summarise my unread email from today')
+    if (ok('gcalendar')) out.push('What is on my calendar today?')
+    if (ok('gdrive')) out.push('Find the document I edited last in Drive')
+  }
+  if (out.length < 3) out.push('What can you help me with?')
+  if (out.length < 2) out.push('Draft a short email saying I will be ten minutes late')
+  return out.slice(0, 4)
+}
+
+let shownIdeas = ''
+function updateEmpty() {
+  const blank = list.children.length === 1
+  empty.hidden = !blank
+  if (!blank || !st) return
+  $('empty-title').textContent = 'Ask in plain words.'
+  $('empty-text').textContent = `${botName(true)} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`
+  const next = ideas()
+  const s = st.services
+  $('unlock').hidden = !!(s?.github?.connected || s?.google?.connected)
+  if (next.join('\n') === shownIdeas) return
+  shownIdeas = next.join('\n')
+  $('ideas').replaceChildren(...next.map((text) => h('button', {
+    class: 'idea',
+    type: 'button',
+    onclick: () => {
+      input.value = text
+      grow()
+      input.focus()
+      input.setSelectionRange(text.length, text.length)
+    },
+  }, text)))
+}
+
+// ------------------------------------------------------------------ setup
+
+const MAIN = ['openai-api', 'anthropic-api', 'gemini-api']
+let statusSeq = 0
+let soon = 0
+
+function applyStatus(next) {
+  st = next
+  const a = st.assistant
+  if (a) bot = a.id
+  $('bot-name').textContent = a?.name || 'Assistant'
+  $('bot-model').textContent = runsOn()
+  input.placeholder = `Message ${botName()}`
+  updateBanner()
+  stepModel.update()
+  stepServices.update()
+  drawer.update()
+  updateEmpty()
+}
+
+async function refresh() {
+  const n = ++statusSeq
+  const next = await call('GET', '/api/setup')
+  if (n === statusSeq) applyStatus(next)
+  return next
+}
+
+function refreshSoon() {
+  clearTimeout(soon)
+  soon = setTimeout(() => refresh().catch(() => {}), 120)
+}
+
+function runsOn() {
+  const a = st?.assistant
+  if (!a) return ''
+  if (!a.ready) return 'Not set up yet'
+  if (a.provider === 'ollama') return `${a.model ?? 'A local model'} · on this computer`
+  if (a.provider === 'claude') return 'Claude Code · your Claude login'
+  const p = st.providers?.find((x) => x.id === a.provider)
+  return p ? `${a.model ?? p.defaultModel} · ${p.label}` : a.provider
+}
+
+function runsOnSentence() {
+  const a = st?.assistant
+  if (!a?.ready) return `${botName(true)} has no model it can run on yet.`
+  if (a.provider === 'ollama') return `${botName(true)} runs on ${a.model ?? 'a local model'}, a model on this computer.`
+  if (a.provider === 'claude') return `${botName(true)} runs on Claude Code, with your Claude login.`
+  const p = st.providers?.find((x) => x.id === a.provider)
+  return p ? `${botName(true)} runs on ${a.model ?? p.defaultModel} from ${p.label}.` : `${botName(true)} runs on ${a.provider}.`
+}
+
+function updateBanner() {
+  const a = st?.assistant
+  const off = !!a && !a.ready
+  $('banner').hidden = !off
+  if (!off) return
+  const p = st.providers?.find((x) => x.id === a.provider)
+  $('banner-text').textContent =
+    a.provider === 'ollama'
+      ? `${botName(true)} cannot answer: Ollama is not running on this computer. Start it, or choose another model.`
+      : a.provider === 'claude'
+        ? `${botName(true)} cannot answer: Claude Code is not installed here. Choose another model.`
+        : `${botName(true)} cannot answer yet: there is no ${p?.label ?? a.provider} key. Add one, or choose another model.`
+}
+
+function openSetup(step, { first = false, expand } = {}) {
+  firstRun = first
+  show('setup')
+  $('setup-count').textContent = first ? `Step ${step} of 2` : ''
+  $('setup-body').replaceChildren(step === 1 ? stepModel.el : stepServices.el)
+  stepModel.update()
+  stepServices.update()
+  scrollTo(0, 0)
+  if (expand) stepModel.expand(expand, true, true)
+  else $('setup-body').querySelector('h1').focus()
+}
+
+function openChat() {
+  firstRun = false
+  show('chat')
+  updateEmpty()
+  toEnd()
+  // On a touch screen the box would bring the keyboard up over the thread; the
+  // heading keeps a screen reader's place instead.
+  if (fine.matches) input.focus()
+  else $('bot-name').focus()
+}
+
+// One row of the model list: a disclosure button and what it opens.
+function row(title) {
+  const name = h('span', {}, title)
+  // Heard between the name and the state, which run together otherwise.
+  const gap = h('span', { class: 'vh' })
+  const state = h('span', { class: 'row-state' })
+  const body = h('div', { class: 'row-body', id: uid(), hidden: true })
+  const head = h('button', { class: 'row-head', type: 'button', 'aria-expanded': 'false', 'aria-controls': body.id }, name, gap, state, icon('chevron', 'icon chev'))
+  const el = h('div', { class: 'row' }, head, body)
+  const r = { el, head, name, gap, state, body }
+  head.addEventListener('click', () => stepModel.expand(r, head.getAttribute('aria-expanded') !== 'true'))
+  return r
+}
+
+function setState(r, text, on) {
+  r.gap.textContent = text ? ', ' : ''
+  r.state.replaceChildren(...(on ? [icon('check'), text] : [text]))
+  r.state.classList.toggle('on', !!on)
+}
+
+function invalid(field, error) {
+  if (error) {
+    field.setAttribute('aria-invalid', 'true')
+    field.setAttribute('aria-describedby', error.id)
+  } else {
+    field.removeAttribute('aria-invalid')
+    field.removeAttribute('aria-describedby')
+  }
+}
+
+function keyRow(id) {
+  const r = row(id)
+  r.id = id
+  let busy = false
+  let replacing = false
+  const key = h('input', { class: 'input', type: 'password', id: uid(), autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' })
+  const save = h('button', { class: 'btn strong', type: 'submit' }, 'Check and save')
+  const where = h('span')
+  const progress = h('p', { class: 'progress', hidden: true }, spinner(), h('span'))
+  const error = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+  // Where the key comes from, before the box it goes in.
+  const form = h('form', {}, h('p', { class: 'from' }, where), h('label', { for: key.id }, 'API key'), key, h('div', { class: 'actions' }, save), progress, error)
+  const source = h('p', { class: 'about' })
+  const model = h('select', { class: 'select', id: uid() })
+  const listModels = h('button', { class: 'btn', type: 'button' }, 'Show the other models')
+  const modelBox = h('div', {}, h('label', { for: model.id }, 'Model'), model)
+  const use = h('button', { class: 'btn strong', type: 'button' })
+  const replace = h('button', { class: 'btn', type: 'button' }, 'Replace key')
+  const done = h('p', { class: 'said', role: 'status' })
+  const moreError = h('p', { class: 'error', role: 'alert', hidden: true })
+  const actions = h('div', { class: 'actions' }, use, listModels, replace)
+  r.body.append(source, modelBox, actions, form, done, moreError)
+  r.focusTarget = () => [key, model, use, listModels, replace].find(visible) ?? r.head
+
+  const spec = () => st.providers.find((p) => p.id === id)
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    if (busy) return
+    const p = spec()
+    busy = true
+    save.disabled = true
+    error.hidden = true
+    invalid(key)
+    moreError.hidden = true
+    done.textContent = ''
+    progress.lastChild.textContent = `Checking with ${p.label}. This can take up to 15 seconds.`
+    progress.hidden = false
+    try {
+      const res = await call('POST', '/api/setup/provider', { provider: id, key: key.value })
+      key.value = ''
+      replacing = false
+      busy = false
+      done.textContent = `Saved. ${botName(true)} uses ${res.model} now.`
+      await refresh().catch(() => {})
+      const next = visible(model) ? model : r.head
+      next.focus()
+    } catch (err) {
+      if (err.status !== 401) {
+        problem(error, err)
+        invalid(key, error)
+        key.focus()
+      }
+    } finally {
+      busy = false
+      save.disabled = false
+      progress.hidden = true
+      r.update()
+    }
+  })
+
+  model.addEventListener('change', async () => {
+    const chosen = model.value
+    model.disabled = true
+    moreError.hidden = true
+    done.textContent = ''
+    try {
+      await call('POST', '/api/setup/use', { provider: id, model: chosen })
+      done.textContent = `Saved. ${botName(true)} uses ${chosen} now.`
+      await refresh().catch(() => {})
+    } catch (err) {
+      if (err.status !== 401) problem(moreError, err)
+      r.update()
+    } finally {
+      model.disabled = false
+    }
+  })
+
+  use.addEventListener('click', async () => {
+    use.disabled = true
+    moreError.hidden = true
+    try {
+      await call('POST', '/api/setup/use', { provider: id })
+      done.textContent = `Saved. ${botName(true)} uses ${spec().label} now.`
+      await refresh().catch(() => {})
+      r.head.focus()
+    } catch (err) {
+      if (err.status !== 401) problem(moreError, err)
+    } finally {
+      use.disabled = false
+    }
+  })
+
+  listModels.addEventListener('click', async () => {
+    listModels.disabled = true
+    listModels.replaceChildren(spinner(), 'Checking…')
+    moreError.hidden = true
+    try {
+      const next = await call('POST', '/api/setup/check')
+      statusSeq++
+      applyStatus(next)
+      if (!modelBox.hidden) model.focus()
+    } catch (err) {
+      if (err.status !== 401) problem(moreError, err)
+    } finally {
+      listModels.disabled = false
+      listModels.replaceChildren('Show the other models')
+    }
+  })
+
+  replace.addEventListener('click', () => {
+    replacing = true
+    r.update()
+    key.focus()
+  })
+
+  r.update = () => {
+    const p = spec()
+    if (!p) return
+    // Picked but without a key is not in use: nothing runs on it yet.
+    const inUse = st.assistant?.provider === id && p.connected
+    r.name.textContent = p.label
+    setState(r, inUse ? 'In use' : p.connected ? (p.error ? 'Last check failed' : 'Key added') : '', inUse)
+    if (where.dataset.url !== p.keyUrl) {
+      where.dataset.url = p.keyUrl
+      where.replaceChildren(outLink(p.keyUrl, `Get a key from ${p.label}`))
+    }
+    source.hidden = !p.connected
+    source.textContent = p.connected
+      ? `${p.source === 'env' ? 'The key comes from the environment Agentda was started with.' : 'The key is saved on this computer.'}${p.error ? ` The last check said: ${p.error}` : ''}`
+      : ''
+    if (busy) return
+    form.hidden = p.connected && !replacing
+    replace.hidden = !p.connected || replacing
+    use.hidden = !p.connected || inUse
+    use.textContent = `Use ${p.label}`
+    actions.hidden = use.hidden && replace.hidden && !(p.connected && inUse && !p.models?.length)
+    const current = st.assistant?.model ?? p.defaultModel
+    const models = p.models?.length ? [...p.models, ...(p.models.includes(current) ? [] : [current])] : null
+    modelBox.hidden = !(p.connected && inUse && models)
+    listModels.hidden = !(p.connected && inUse && !models)
+    if (models && model.dataset.list !== models.join('\n')) {
+      model.dataset.list = models.join('\n')
+      model.replaceChildren(...models.map((m) => h('option', { value: m }, m)))
+    }
+    if (models && document.activeElement !== model) model.value = current
+  }
+  return r
+}
+
+function localRow() {
+  const r = row('A model on this computer')
+  const pick = h('select', { class: 'select', id: uid() })
+  const toolless = h('p', { class: 'about', id: uid(), hidden: true })
+  const use = h('button', { class: 'btn strong', type: 'button' }, 'Use this model')
+  const actions = h('div', { class: 'actions' }, use)
+  const done = h('p', { class: 'said', role: 'status' })
+  const error = h('p', { class: 'error', role: 'alert', hidden: true })
+  r.body.append(
+    h('p', { class: 'about' }, 'Runs with Ollama on this computer. No key and no cost, but slower than the hosted models, and it may follow instructions less well.'),
+    h('div', {}, h('label', { for: pick.id }, 'Model'), pick),
+    toolless,
+    actions,
+    done,
+    error,
+  )
+  r.focusTarget = () => pick
+  const sync = () => {
+    const chosen = pick.selectedOptions[0]
+    actions.hidden = !chosen || chosen.disabled || (st.assistant?.provider === 'ollama' && st.assistant.model === pick.value)
+  }
+  pick.addEventListener('change', sync)
+  use.addEventListener('click', async () => {
+    const model = pick.value
+    const had = document.activeElement === use
+    use.disabled = true
+    error.hidden = true
+    done.textContent = ''
+    try {
+      await call('POST', '/api/setup/use', { provider: 'ollama', model })
+      done.textContent = `Saved. ${botName(true)} uses ${model} now.`
+      await refresh().catch(() => {})
+    } catch (err) {
+      if (err.status !== 401) problem(error, err)
+    } finally {
+      use.disabled = false
+      sync()
+      // The button pressed is gone now, so focus stays with the choice.
+      if (had && actions.hidden) pick.focus()
+    }
+  })
+  r.update = () => {
+    const o = st.local?.ollama
+    r.el.hidden = !(o?.running && o.models.length)
+    if (r.el.hidden) return
+    const inUse = st.assistant?.provider === 'ollama' && !!st.assistant.ready
+    setState(r, inUse ? 'In use' : '', inUse)
+    // A model that can't use tools can't look anything up, so it is listed
+    // last and can't be chosen. When Ollama doesn't say, every one is offered.
+    const can = o.tools ? o.models.filter((m) => o.tools.includes(m)) : o.models
+    const cannot = o.models.filter((m) => !can.includes(m))
+    const offered = JSON.stringify([can, cannot])
+    if (pick.dataset.list !== offered) {
+      const keep = pick.value
+      pick.dataset.list = offered
+      pick.replaceChildren(
+        ...can.map((m) => h('option', { value: m }, m)),
+        cannot.length ? h('optgroup', { label: 'Can’t use tools' }, cannot.map((m) => h('option', { value: m, disabled: true }, m))) : null,
+      )
+      if (can.includes(keep)) pick.value = keep
+      else if (!can.length) pick.value = cannot[0]
+    }
+    if (inUse && o.models.includes(st.assistant.model) && document.activeElement !== pick && !pick.dataset.touched) pick.value = st.assistant.model
+    toolless.hidden = !cannot.length
+    // Read out with the list, but not once it is hidden: a hidden line it
+    // names would still be read, out of date.
+    if (cannot.length) pick.setAttribute('aria-describedby', toolless.id)
+    else pick.removeAttribute('aria-describedby')
+    // gemma4, not llama3.1:8b: in every measured run llama3.1:8b passed 4 to
+    // 8 of the assistant's 20 requests, and gemma4 17 to 20.
+    toolless.replaceChildren(...(can.length
+      ? [`Models that can’t use tools can’t be chosen: ${botName()} needs tools to look things up for you.`]
+      : [`None of these models can use tools, which ${botName()} needs to look things up for you. Pull one that can with `, h('code', {}, 'ollama pull gemma4'), ', then come back here.']))
+    sync()
+  }
+  pick.addEventListener('input', () => {
+    pick.dataset.touched = '1'
+  })
+  return r
+}
+
+function claudeRow() {
+  const r = row('Your Claude login')
+  const use = h('button', { class: 'btn strong', type: 'button' }, 'Use Claude')
+  const done = h('p', { class: 'said', role: 'status' })
+  const error = h('p', { class: 'error', role: 'alert', hidden: true })
+  r.body.append(h('p', { class: 'about' }, 'Uses Claude Code on this computer, with the account you logged in to it with. No key needed here.'), h('div', { class: 'actions' }, use), done, error)
+  r.focusTarget = () => use
+  use.addEventListener('click', async () => {
+    use.disabled = true
+    error.hidden = true
+    try {
+      await call('POST', '/api/setup/use', { provider: 'claude' })
+      done.textContent = `Saved. ${botName(true)} uses your Claude login now.`
+      await refresh().catch(() => {})
+    } catch (err) {
+      if (err.status !== 401) problem(error, err)
+    } finally {
+      use.disabled = st.assistant?.provider === 'claude'
+    }
+  })
+  r.update = () => {
+    r.el.hidden = !st.local?.claude?.installed
+    const inUse = st.assistant?.provider === 'claude'
+    setState(r, inUse ? 'In use' : '', inUse)
+    use.disabled = inUse
+  }
+  return r
+}
+
+const stepModel = (() => {
+  const rows = new Map()
+  const main = h('div', { class: 'group' })
+  const extra = h('div', { class: 'group' })
+  const more = h('details', { class: 'more' }, h('summary', {}, 'More providers', icon('chevron')), extra)
+  const local = localRow()
+  const claude = claudeRow()
+  const noKey = h('div', {}, h('h2', { class: 'group-label' }, 'No key needed'), h('div', { class: 'group' }, local.el, claude.el))
+  const lede = h('p', { class: 'lede' })
+  const next = h('button', { class: 'btn primary', type: 'button', onclick: () => openSetup(2, { first: true }) }, 'Continue')
+  const back = h('button', { class: 'btn', type: 'button', onclick: () => openChat() }, 'Back to chat')
+  const foot = h('div', { class: 'setup-foot' }, back, next)
+  const el = h('div', {},
+    h('h1', { tabindex: '-1' }, 'Choose a model'),
+    lede,
+    h('h2', { class: 'group-label' }, 'With an API key'),
+    main,
+    h('p', { class: 'group-note' }, 'Each company bills you for what you use through its key, apart from any chat subscription you have with them.'),
+    more,
+    noKey,
+    foot)
+  const all = () => [...rows.values(), local, claude]
+
+  // Opened by its own button, focus stays on the button, as a disclosure's
+  // does. Opened from elsewhere (Add key in Connections), it goes to the field.
+  function expand(target, on, focus = false) {
+    const r = typeof target === 'string' ? rows.get(target) : target
+    for (const x of all()) {
+      const yes = x === r && on
+      x.head.setAttribute('aria-expanded', String(yes))
+      x.body.hidden = !yes
+    }
+    if (r && on && r.el.closest('details')) r.el.closest('details').open = true
+    if (r && on && focus) r.focusTarget().focus()
+  }
+
+  function update() {
+    if (!st) return
+    const providers = [...st.providers].sort((a, b) => (MAIN.indexOf(a.id) + 1 || 99) - (MAIN.indexOf(b.id) + 1 || 99))
+    for (const p of providers) {
+      if (!rows.has(p.id)) {
+        const r = keyRow(p.id)
+        rows.set(p.id, r)
+        const into = MAIN.includes(p.id) ? main : extra
+        into.append(r.el)
+      }
+      rows.get(p.id).update()
+    }
+    more.hidden = !extra.children.length
+    if (!more.open && [...extra.children].some((x) => x.querySelector('.row-state.on'))) more.open = true
+    local.update()
+    claude.update()
+    noKey.hidden = local.el.hidden && claude.el.hidden
+    lede.textContent = `${botName(true)} needs a model to think with. Paste an API key from one of these companies${noKey.hidden ? '' : ', or use one that runs on this computer'}.`
+    next.hidden = !(firstRun && st.assistant?.ready)
+    back.hidden = firstRun
+    foot.hidden = next.hidden && back.hidden
+  }
+
+  return { el, update, expand }
+})()
+
+// GitHub, in the setup and in Connections alike.
+function githubBlock(level) {
+  const state = h('span', { class: 'svc-state' })
+  const heading = h(level, { id: uid() }, 'GitHub')
+  const pat = h('input', { class: 'input', type: 'password', id: uid(), autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' })
+  const connect = h('button', { class: 'btn strong', type: 'submit' }, 'Connect')
+  const progress = h('p', { class: 'progress', hidden: true }, spinner(), 'Checking the token with GitHub.')
+  const error = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+  const form = h('form', {},
+    h('ol', { class: 'howto' },
+      h('li', {}, 'On GitHub, create a fine-grained personal access token for the repositories it should see.',
+        h('div', {}, outLink('https://github.com/settings/personal-access-tokens/new', 'Create a token on GitHub'))),
+      h('li', {}, 'Give it read access to Contents and Metadata. To let it open issues and pull requests, also give Issues and Pull requests read and write access.'),
+      h('li', {}, 'Paste it here.',
+        h('label', { for: pat.id }, 'Personal access token'),
+        h('div', { class: 'inline' }, pat, connect),
+        progress,
+        error)))
+  const who = h('p', { class: 'who', tabindex: '-1' })
+  const said = h('p', { class: 'said' })
+  const disconnect = h('button', { class: 'btn', type: 'button' }, 'Disconnect', h('span', { class: 'vh' }, ' GitHub'))
+  const on = h('div', {}, who, said, h('div', { class: 'inline gap-top' }, disconnect))
+  const about = h('p', { class: 'about' })
+  const el = h('section', { class: 'svc', 'aria-labelledby': heading.id }, h('div', { class: 'svc-head' }, heading, state), about, on, form)
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    if (connect.disabled) return
+    connect.disabled = true
+    error.hidden = true
+    invalid(pat)
+    progress.hidden = false
+    try {
+      const res = await call('POST', '/api/setup/github', { token: pat.value })
+      pat.value = ''
+      who.textContent = `Connected as ${res.account}`
+      await refresh().catch(() => {})
+      who.focus()
+    } catch (err) {
+      if (err.status !== 401) {
+        problem(error, err)
+        invalid(pat, error)
+        pat.focus()
+      }
+    } finally {
+      connect.disabled = false
+      progress.hidden = true
+    }
+  })
+
+  disconnect.addEventListener('click', () =>
+    confirmThen({
+      title: 'Disconnect GitHub?',
+      text: `Agentda forgets the token, and ${botName()} can no longer reach GitHub. You can connect again with a token at any time.`,
+      action: 'Disconnect',
+      run: async () => {
+        await call('DELETE', '/api/setup/github')
+        await refresh().catch(() => {})
+      },
+      after: () => pat,
+    }))
+
+  return {
+    el,
+    update() {
+      const g = st?.services?.github
+      if (!g) return
+      about.textContent = `Lets ${botName()} read your repositories, issues and pull requests. Anything it would post or change waits for your approval.`
+      state.textContent = g.connected ? (g.error ? 'Last check failed' : 'Connected') : 'Not connected'
+      state.classList.toggle('on', g.connected && !g.error)
+      on.hidden = !g.connected
+      form.hidden = g.connected
+      who.textContent = g.account ? `Connected as ${g.account}` : 'Connected'
+      said.hidden = !(g.source === 'env' || g.error)
+      said.textContent = [g.source === 'env' ? 'The token comes from the environment Agentda was started with. Change it there.' : '', g.error ? `The last check said: ${g.error}` : ''].filter(Boolean).join(' ')
+      disconnect.hidden = g.source === 'env'
+    },
+  }
+}
+
+let consentUrl = null
+
+function googleBlock(level) {
+  const state = h('span', { class: 'svc-state' })
+  const heading = h(level, { id: uid() }, 'Google')
+  const error = h('p', { class: 'error', role: 'alert', hidden: true })
+  const file = h('input', { type: 'file', accept: '.json,application/json', class: 'vh', tabindex: '-1', 'aria-hidden': 'true' })
+  const choose = h('button', { class: 'btn strong', type: 'button' }, 'Choose the JSON file')
+  const paste = h('textarea', { class: 'input', id: uid(), spellcheck: 'false', autocomplete: 'off' })
+  const savePaste = h('button', { class: 'btn', type: 'submit' }, 'Save client')
+  const pasteBox = h('details', { class: 'paste' },
+    h('summary', {}, 'Or paste what is in it'),
+    h('form', {}, h('label', { for: paste.id }, 'Client JSON'), paste, h('div', { class: 'inline gap-top' }, savePaste)))
+  const client = h('div', {},
+    h('ol', { class: 'howto' },
+      h('li', {}, 'In Google Cloud Console, create a project, turn on the Gmail, Calendar and Drive APIs, and set up the OAuth consent screen. While the app is in Testing, add yourself as a test user.',
+        h('div', {}, outLink('https://console.cloud.google.com/apis/credentials', 'Open Google Cloud Console'))),
+      h('li', {}, 'Under Credentials, create an OAuth client ID of the type Desktop app, and download its JSON file.'),
+      h('li', {}, 'Choose that file here.', h('div', { class: 'inline' }, choose, file), pasteBox)))
+  const connect = h('button', { class: 'btn strong', type: 'button' }, 'Connect Google')
+  const other = h('button', { class: 'btn plain', type: 'button' }, 'Use a different client')
+  const ready = h('div', {}, h('p', {}, 'Client saved. Connect to sign in with the Google account to use; Google opens in a new tab.'), h('div', { class: 'inline gap-top' }, connect, other))
+  const reopen = h('span')
+  const signing = h('div', {}, h('p', { class: 'progress' }, spinner(), h('span', {}, 'Waiting for you to finish signing in with Google, in the other tab. This page updates by itself.')), h('div', { class: 'actions-top' }, reopen))
+  const who = h('p', { class: 'who', tabindex: '-1' })
+  const services = h('ul', { class: 'svc-list' })
+  const testing = h('p', { class: 'fine' }, 'While the consent screen is in Testing, Google signs Agentda out after 7 days. Publish the app in Google Cloud Console to stay connected.')
+  const disconnect = h('button', { class: 'btn', type: 'button' }, 'Disconnect', h('span', { class: 'vh' }, ' Google'))
+  const remove = h('button', { class: 'btn', type: 'button' }, 'Remove client')
+  const on = h('div', {}, who, services, testing, h('div', { class: 'inline gap-top' }, disconnect, remove))
+  const said = h('p', { class: 'said' })
+  const about = h('p', { class: 'about' })
+  const el = h('section', { class: 'svc', 'aria-labelledby': heading.id }, h('div', { class: 'svc-head' }, heading, state), about, client, ready, signing, on, said, error)
+  let replacing = false
+
+  async function saveClient(body) {
+    error.hidden = true
+    try {
+      await call('POST', '/api/setup/google/client', body)
+      paste.value = ''
+      replacing = false
+      pasteBox.open = false
+      await refresh().catch(() => {})
+      connect.focus()
+    } catch (err) {
+      if (err.status !== 401) problem(error, err)
+    }
+  }
+
+  choose.addEventListener('click', () => file.click())
+  file.addEventListener('change', () => {
+    const f = file.files?.[0]
+    file.value = ''
+    if (!f) return
+    if (f.size > 100_000) return void problem(error, new Error('That file is too big to be a Google client file. Choose the JSON file Google Cloud Console downloaded.'))
+    const reader = new FileReader()
+    reader.addEventListener('load', () => saveClient({ json: String(reader.result) }))
+    reader.addEventListener('error', () => problem(error, new Error('That file could not be read. Choose it again.')))
+    reader.readAsText(f)
+  })
+  pasteBox.querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (!paste.value.trim()) return void problem(error, new Error('Paste the JSON first.'))
+    saveClient({ json: paste.value })
+  })
+  other.addEventListener('click', () => {
+    replacing = true
+    paint()
+    choose.focus()
+  })
+  connect.addEventListener('click', async () => {
+    connect.disabled = true
+    error.hidden = true
+    try {
+      const { url } = await call('POST', '/api/setup/google/connect')
+      const href = safeUrl(url)
+      if (!href) throw new Error('Agentda did not send a sign-in address that is a web link. Try again.')
+      consentUrl = href
+      window.open(href, '_blank', 'noopener,noreferrer')
+      await refresh().catch(() => {})
+    } catch (err) {
+      if (err.status !== 401) problem(error, err)
+    } finally {
+      connect.disabled = false
+    }
+  })
+  disconnect.addEventListener('click', () =>
+    confirmThen({
+      title: 'Disconnect Google?',
+      text: `Agentda forgets the sign-in, and ${botName()} can no longer reach Gmail, Calendar or Drive. The client stays, so connecting again takes one click.`,
+      action: 'Disconnect',
+      run: async () => {
+        await call('DELETE', '/api/setup/google')
+        await refresh().catch(() => {})
+      },
+      after: () => connect,
+    }))
+  remove.addEventListener('click', () =>
+    confirmThen({
+      title: 'Remove the Google client?',
+      text: 'Agentda forgets the sign-in and the client. To connect again you will need the JSON file from Google Cloud Console.',
+      action: 'Remove client',
+      run: async () => {
+        await call('DELETE', '/api/setup/google?client=1')
+        await refresh().catch(() => {})
+      },
+      after: () => choose,
+    }))
+
+  function paint() {
+    const g = st?.services?.google
+    if (!g) return
+    about.textContent = `Lets ${botName()} read and search your email, calendar and Drive. Anything it would send, change or delete waits for your approval.`
+    const svc = g.services ? Object.entries({ gmail: 'Gmail', gcalendar: 'Calendar', gdrive: 'Drive' }) : []
+    const broken = svc.filter(([k]) => g.services[k] && !g.services[k].ok).length
+    const works = g.error ? 'Sign-in did not finish' : broken && broken === svc.length ? 'Not working' : broken ? 'Partly working' : 'Connected'
+    state.textContent = g.connected ? works : g.pending ? 'Waiting for you' : g.client ? 'Client saved' : 'Not connected'
+    state.classList.toggle('on', g.connected && !g.error && !broken)
+    client.hidden = !(!g.client || replacing) || g.connected
+    ready.hidden = !g.client || replacing || g.connected || g.pending
+    signing.hidden = !g.pending
+    if (reopen.dataset.url !== (consentUrl ?? '')) {
+      reopen.dataset.url = consentUrl ?? ''
+      reopen.replaceChildren(consentUrl ? outLink(consentUrl, 'Open Google sign-in again') : '')
+    }
+    on.hidden = !g.connected
+    who.textContent = g.account ? `Connected as ${g.account}` : 'Connected'
+    services.replaceChildren(...svc.map(([k, name]) => {
+      const s = g.services[k]
+      return h('li', {}, h('span', { class: 'name' }, name), h('span', { class: 'state' }, !s ? 'Not checked' : s.ok ? 'Works' : `Not working: ${s.error ?? 'no reason given'}`))
+    }))
+    services.hidden = !svc.length
+    said.hidden = !(g.error || g.source === 'env')
+    said.textContent = [g.source === 'env' ? 'The sign-in comes from the environment Agentda was started with. Change it there.' : '', g.error ? `Google sign-in did not finish: ${g.error}` : ''].filter(Boolean).join(' ')
+    disconnect.hidden = g.source === 'env'
+    remove.hidden = g.source === 'env'
+  }
+  return { el, update: paint }
+}
+
+const stepServices = (() => {
+  const github = githubBlock('h2')
+  const google = googleBlock('h2')
+  const el = h('div', {},
+    h('h1', { tabindex: '-1' }, 'Connect your services'),
+    h('p', { class: 'lede' }),
+    github.el,
+    google.el,
+    h('div', { class: 'setup-foot' },
+      h('button', { class: 'btn grow', type: 'button', onclick: () => openSetup(1, { first: true }) }, 'Back'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => openChat() }, 'Start chatting')))
+  return {
+    el,
+    update() {
+      el.querySelector('.lede').textContent = `${botName(true)} only reaches what you connect here. Both are optional, and you can connect them later from Connections.`
+      github.update()
+      google.update()
+    },
+  }
+})()
+
+// -------------------------------------------------------- Connections
+
+const drawerEl = $('connections')
+const drawer = (() => {
+  const model = h('p')
+  const change = h('button', { class: 'btn', type: 'button' }, 'Change model')
+  const keys = h('ul', { class: 'keys' })
+  const rows = new Map()
+  const github = githubBlock('h3')
+  const google = googleBlock('h3')
+  const check = h('button', { class: 'btn strong', type: 'button' }, 'Check all now')
+  const checked = h('p', { class: 'said', role: 'status' })
+  const checkError = h('p', { class: 'error', role: 'alert', hidden: true })
+  // In this tab, with nothing in the address: the panel finds the token in
+  // this tab's session, which a new tab would not have.
+  const panel = h('a', { class: 'btn plain ink panel-link', href: '/advanced' }, 'Open the full control panel', icon('chevron'))
+  const section = (title, ...kids) => {
+    const id = uid()
+    return h('section', { class: 'svc', 'aria-labelledby': id }, h('div', { class: 'svc-head' }, h('h3', { id }, title)), ...kids)
+  }
+  $('connections-body').append(
+    section('Model', model, h('div', { class: 'inline' }, change)),
+    section('API keys', keys),
+    github.el,
+    google.el,
+    section('Check', h('p', { class: 'about' }, 'Tries every key and service now and says what each one answers.'), h('div', { class: 'inline' }, check), checked, checkError),
+    panel,
+  )
+
+  change.addEventListener('click', () => {
+    drawerEl.close()
+    openSetup(1)
+  })
+  check.addEventListener('click', async () => {
+    check.disabled = true
+    check.replaceChildren(spinner(), 'Checking…')
+    checkError.hidden = true
+    checked.textContent = 'Checking every key and service. This can take up to 15 seconds.'
+    try {
+      const next = await call('POST', '/api/setup/check')
+      statusSeq++
+      applyStatus(next)
+    } catch (err) {
+      if (err.status !== 401) problem(checkError, err)
+      paintChecked()
+    } finally {
+      check.disabled = false
+      check.replaceChildren('Check all now')
+    }
+  })
+  function paintChecked() {
+    const at = st?.checkedAt
+    if (!at) return void (checked.textContent = 'Not checked since Agentda started.')
+    const day = new Date(at).toDateString() === new Date().toDateString()
+    checked.textContent = `Last checked ${day ? 'at' : 'on'} ${day ? clock(at) : new Date(at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.`
+  }
+
+  function keyItem(id) {
+    const name = h('strong')
+    const where = h('span')
+    const last = h('span')
+    // Heard after the visible words: every row has the same two buttons.
+    const forWhom = h('span', { class: 'vh' })
+    const whose = h('span', { class: 'vh' })
+    const add = h('button', { class: 'btn', type: 'button' }, 'Add key', forWhom)
+    const remove = h('button', { class: 'btn', type: 'button' }, 'Remove', whose)
+    const el = h('li', { class: 'key' }, h('div', { class: 'key-text' }, name, where, last), add, remove)
+    add.addEventListener('click', () => {
+      drawerEl.close()
+      openSetup(1, { expand: id })
+    })
+    remove.addEventListener('click', () => {
+      const p = st.providers.find((x) => x.id === id)
+      confirmThen({
+        title: `Remove the ${p.label} key?`,
+        text: `Agentda forgets it.${st.assistant?.provider === id ? ` ${botName(true)} runs on ${p.label} now, so it cannot answer until you add a key or choose another model.` : ''} API keys are shown only once, so keep a copy if you want it back.`,
+        action: 'Remove key',
+        run: async () => {
+          await call('DELETE', `/api/setup/provider/${encodeURIComponent(id)}`)
+          await refresh().catch(() => {})
+        },
+        after: () => add,
+      })
+    })
+    return {
+      el,
+      update(p) {
+        name.textContent = p.label
+        forWhom.textContent = ` for ${p.label}`
+        whose.textContent = ` the ${p.label} key`
+        where.textContent = !p.connected ? 'Not added' : p.source === 'env' ? 'From the environment Agentda was started with' : 'Saved on this computer'
+        last.textContent = p.error ? `The last check said: ${p.error}` : p.connected && p.models ? 'Works' : ''
+        last.hidden = !last.textContent
+        add.hidden = p.connected
+        remove.hidden = p.source !== 'stored'
+      },
+    }
+  }
+
+  return {
+    update() {
+      if (!st) return
+      model.textContent = runsOnSentence()
+      const providers = [...st.providers].sort((a, b) => (MAIN.indexOf(a.id) + 1 || 99) - (MAIN.indexOf(b.id) + 1 || 99))
+      for (const p of providers) {
+        if (!rows.has(p.id)) {
+          rows.set(p.id, keyItem(p.id))
+          keys.append(rows.get(p.id).el)
+        }
+        rows.get(p.id).update(p)
+      }
+      github.update()
+      google.update()
+      if (!check.disabled) paintChecked()
+    },
+  }
+})()
+
+let opener = null
+function openDrawer(from) {
+  opener = from ?? document.activeElement
+  drawer.update()
+  if (!drawerEl.open) drawerEl.showModal()
+  $('connections-close').focus()
+}
+
+const visible = (el) => !!el && el.isConnected && el.getClientRects().length > 0
+
+function trap(e) {
+  if (e.key !== 'Tab') return
+  const items = [...e.currentTarget.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter(
+    (x) => !x.disabled && visible(x),
+  )
+  if (!items.length) return
+  const first = items[0]
+  const last = items.at(-1)
+  if (e.shiftKey && (document.activeElement === first || !e.currentTarget.contains(document.activeElement))) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+drawerEl.addEventListener('keydown', trap)
+drawerEl.addEventListener('click', (e) => {
+  if (e.target === drawerEl) drawerEl.close()
+})
+drawerEl.addEventListener('close', () => {
+  const back = opener
+  opener = null
+  if (visible(back)) back.focus()
+  else if (view === 'chat') input.focus()
+})
+$('connections-close').append(icon('cross'))
+$('connections-close').addEventListener('click', () => drawerEl.close())
+
+// ---------------------------------------------------------- confirm sheet
+
+const sheet = $('confirm')
+let asking = null
+function confirmThen(opts) {
+  asking = { ...opts, from: document.activeElement }
+  $('confirm-title').textContent = opts.title
+  $('confirm-text').textContent = opts.text
+  $('confirm-go').textContent = opts.action
+  $('confirm-error').hidden = true
+  sheet.showModal()
+  $('confirm-cancel').focus()
+}
+sheet.addEventListener('keydown', trap)
+sheet.addEventListener('close', () => {
+  const p = asking
+  asking = null
+  if (!p) return
+  const target = visible(p.from) ? p.from : p.after?.()
+  if (visible(target)) target.focus()
+  else if (drawerEl.open) $('connections-close').focus()
+  else if (view === 'chat') input.focus()
+})
+$('confirm-cancel').addEventListener('click', () => sheet.close())
+$('confirm-go').addEventListener('click', async () => {
+  const go = $('confirm-go')
+  if (!asking || go.disabled) return
+  go.disabled = true
+  try {
+    await asking.run()
+    sheet.close()
+  } catch (err) {
+    if (err.status !== 401) problem($('confirm-error'), err)
+  } finally {
+    go.disabled = false
+  }
+})
+
+$('new-chat').addEventListener('click', () =>
+  confirmThen({
+    title: 'Start a new chat?',
+    text: `This clears the conversation here, and ${botName()} forgets it too. Notes it saved to its memory stay.`,
+    action: 'Start new chat',
+    run: async () => {
+      await call('DELETE', `/api/chat/${encodeURIComponent(bot)}`)
+      clearThread()
+    },
+  }))
+$('open-connections').addEventListener('click', (e) => openDrawer(e.currentTarget))
+$('unlock-open').addEventListener('click', (e) => openDrawer(e.currentTarget))
+$('banner-fix').addEventListener('click', () => openSetup(1))
+
+// ------------------------------------------------------------ live updates
+
+const EVENTS = ['chat', 'chat-cleared', 'activity', 'approval', 'resolved', 'setup', 'bots']
+let es = null
+let retry = 0
+let loading = false
+let again = false
+let routed = false
+let down = false
+const backlog = []
+
+function online(on) {
+  for (const el of document.querySelectorAll('.net')) el.hidden = on
+  $('bot-model').hidden = !on
+  if (on && down) announce('Connected to Agentda again.')
+  if (!on && !down) announce('Lost the connection to Agentda. Reconnecting.')
+  down = !on
+}
+
+function listen() {
+  es?.close()
+  const source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`)
+  es = source
+  source.addEventListener('open', () => {
+    if (es !== source) return
+    online(true)
+    reload()
+  })
+  source.addEventListener('error', () => {
+    if (es !== source) return
+    online(false)
+    // Closed for good means the server answered, and not with a stream: most
+    // likely the token. Anything else the browser retries by itself.
+    if (source.readyState === EventSource.CLOSED) {
+      es = null
+      recheck()
+    } else if (!routed && view !== 'gate') showGate('offline')
+  })
+  for (const type of EVENTS) {
+    source.addEventListener(type, (e) => {
+      if (es !== source) return
+      let data
+      try {
+        data = JSON.parse(e.data)
+      } catch {
+        return
+      }
+      if (loading) backlog.push([type, data])
+      else handle(type, data)
+    })
+  }
+}
+
+async function recheck() {
+  clearTimeout(retry)
+  try {
+    await call('GET', '/api/setup')
+    retry = setTimeout(listen, 2000)
+  } catch (err) {
+    if (err.status === 401) return
+    if (!routed && view !== 'gate') showGate('offline')
+    retry = setTimeout(recheck, 3000)
+  }
+}
+
+function handle(type, d) {
+  const pinned = nearBottom()
+  if (type === 'chat' && d.bot === bot) addMessage(d.message)
+  else if (type === 'chat-cleared' && d.bot === bot) clearThread()
+  else if (type === 'activity') onActivity(d)
+  else if (type === 'approval') addCard(d)
+  else if (type === 'resolved') {
+    const card = cards.get(d.id)
+    if (card) settle(card, d)
+  } else if (type === 'setup' || type === 'bots') refreshSoon()
+  if (pinned) toEnd()
+}
+
+// Events sent while the stream was down are gone, so every (re)connect reads
+// the whole state again, and whatever arrives meanwhile waits for it.
+async function reload() {
+  if (loading) return void (again = true)
+  loading = true
+  try {
+    const status = await call('GET', '/api/setup')
+    statusSeq++
+    applyStatus(status)
+    if (!status.assistant) return void showGate('nobot')
+    renderThread(await call('GET', `/api/chat/${encodeURIComponent(bot)}`))
+    if (!routed) {
+      routed = true
+      if (status.assistant.ready) openChat()
+      else openSetup(1, { first: true })
+    } else if (view === 'gate') openChat()
+  } catch (err) {
+    if (err.status === 401) return
+    if (!routed) showGate(err.offline ? 'offline' : 'error', err.message)
+    else announce(err.message, true)
+  } finally {
+    loading = false
+    for (const [type, data] of backlog.splice(0)) handle(type, data)
+    // Held back, a turn's activity repeats what was read. From here it is new.
+    logged.clear()
+    if (again) {
+      again = false
+      reload()
+    }
+  }
+}
+
+// A form here never navigates: the policy forbids it, and nothing needs it.
+document.addEventListener('submit', (e) => e.preventDefault(), true)
+
+$('gate-logo').append(logo(56))
+$('setup-brand').prepend(logo(24))
+$('avatar').append(logo(32))
+$('empty-logo').append(logo(44))
+$('send').append(icon('up'))
+$('open-connections').prepend(icon('sliders'))
+$('new-chat').prepend(icon('compose'))
+
+if (token) listen()
+else showGate('none')
+</script>
+</body>
+</html>

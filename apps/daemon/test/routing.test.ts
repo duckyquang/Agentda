@@ -60,14 +60,26 @@ describe('who a reply hands work to', () => {
     expect(plan.ignored).toBe(0)
   })
 
-  it('names a bot that does not exist rather than failing quietly', () => {
-    const plan = planDispatch('@nobody: look this up', chief, bots)
-    expect(plan.targets).toEqual([])
-    expect(plan.unknown).toEqual(['nobody'])
+  it('reads a GitHub mention at the end of a reply as text, not as work for a bot that does not exist', () => {
+    // What a summary of an issue thread looks like, ending on a quote.
+    const plan = planDispatch('Two comments on #12.\n@octocat: looks good to me\n@hubot: needs a test', chief, bots)
+    expect(plan).toEqual({ targets: [], ignored: 0 })
+  })
+
+  it('does not count quoted mentions in the middle of a reply as stray handoffs either', () => {
+    const text = 'The thread so far:\n@octocat: looks good to me\n@hubot: needs a test\nNothing else is open.'
+    expect(planDispatch(text, chief, bots)).toEqual({ targets: [], ignored: 0 })
+    // A bot's name in the same place is still worth reporting.
+    expect(planDispatch(`@scout: check the names\n${text}`, chief, bots).ignored).toBe(1)
+  })
+
+  it('hands off to a bot named before a trailing mention', () => {
+    const plan = planDispatch('Over to you.\n@scout: check the names\n@octocat: thanks for the report', chief, bots)
+    expect(plan.targets.map((t) => [t.persona.id, t.note])).toEqual([['scout', 'check the names']])
   })
 
   it('finds nothing in an ordinary reply', () => {
-    expect(planDispatch('Nothing to hand off. Mail me @ work.', chief, bots)).toEqual({ targets: [], ignored: 0, unknown: [] })
+    expect(planDispatch('Nothing to hand off. Mail me @ work.', chief, bots)).toEqual({ targets: [], ignored: 0 })
   })
 })
 
@@ -193,6 +205,21 @@ describe('one turn at a time per bot', () => {
     await s.run('chief', async () => 'done')
     await new Promise((r) => setTimeout(r, 5))
     expect(s.busy).toBe(0)
+  })
+
+  it('waits for queued work to finish, but no longer than it was told to', async () => {
+    const s = new Serial()
+    const done: string[] = []
+    void s.run('chief', async () => void done.push('quick'))
+    void s.run('scout', () => new Promise((r) => setTimeout(r, 30)).then(() => void done.push('slower')))
+    await s.idle(1000)
+    expect(done.sort()).toEqual(['quick', 'slower'])
+
+    // A turn waiting on a model can take minutes; shutdown cannot.
+    void s.run('chief', () => new Promise(() => {}))
+    const started = Date.now()
+    await s.idle(50)
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })
 

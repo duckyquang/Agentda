@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "packageManager": "pnpm@9.15.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.9.0"
   },
   "scripts": {
     "chat": "tsx apps/cli/src/chat.ts",
@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "daemon": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/daemon/src/index.ts",
+    "start": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/daemon/src/index.ts",
     "test:live": "node --env-file-if-exists=.env.local node_modules/vitest/vitest.mjs run --no-file-parallelism",
     "connect": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/cli/src/connect.ts"
   },

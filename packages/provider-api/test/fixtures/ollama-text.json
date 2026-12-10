@@ -1,0 +1,1 @@
+{"id":"chatcmpl-626","object":"chat.completion","created":1796763969,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"message":{"role":"assistant","content":"Pineapple"},"finish_reason":"stop"}],"usage":{"prompt_tokens":17,"completion_tokens":4,"total_tokens":21}}

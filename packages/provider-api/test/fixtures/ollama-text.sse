@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-334","object":"chat.completion.chunk","created":1796762470,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"P"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-334","object":"chat.completion.chunk","created":1796762470,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"ine"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-334","object":"chat.completion.chunk","created":1796762470,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"apple"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-334","object":"chat.completion.chunk","created":1796762470,"model":"llama3.1:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

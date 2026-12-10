@@ -1,0 +1,201 @@
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.797383Z","message":{"role":"assistant","content":"","thinking":"Thinking"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.815105Z","message":{"role":"assistant","content":"","thinking":" Process"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.839025Z","message":{"role":"assistant","content":"","thinking":":"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.868098Z","message":{"role":"assistant","content":"","thinking":"\n1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.885508Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.920306Z","message":{"role":"assistant","content":"","thinking":"  **"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.937517Z","message":{"role":"assistant","content":"","thinking":"Understand"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.954991Z","message":{"role":"assistant","content":"","thinking":" the"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.972515Z","message":{"role":"assistant","content":"","thinking":" request"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:14.989929Z","message":{"role":"assistant","content":"","thinking":":**"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.007301Z","message":{"role":"assistant","content":"","thinking":" The"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.02476Z","message":{"role":"assistant","content":"","thinking":" user"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.042142Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.059587Z","message":{"role":"assistant","content":"","thinking":" asking"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.076965Z","message":{"role":"assistant","content":"","thinking":" if"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.11182Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.129229Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.146642Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.164066Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.181482Z","message":{"role":"assistant","content":"","thinking":" prime"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.198851Z","message":{"role":"assistant","content":"","thinking":" number"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.216248Z","message":{"role":"assistant","content":"","thinking":" and"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.233713Z","message":{"role":"assistant","content":"","thinking":" requires"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.251122Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.268557Z","message":{"role":"assistant","content":"","thinking":" \""},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.285978Z","message":{"role":"assistant","content":"","thinking":"yes"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.303427Z","message":{"role":"assistant","content":"","thinking":"\""},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.320836Z","message":{"role":"assistant","content":"","thinking":" or"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.338223Z","message":{"role":"assistant","content":"","thinking":" \""},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.355677Z","message":{"role":"assistant","content":"","thinking":"no"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.37307Z","message":{"role":"assistant","content":"","thinking":"\""},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.390515Z","message":{"role":"assistant","content":"","thinking":" answer"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.407883Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.444033Z","message":{"role":"assistant","content":"","thinking":"\n2"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.462363Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.497622Z","message":{"role":"assistant","content":"","thinking":"  **"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.514907Z","message":{"role":"assistant","content":"","thinking":"Define"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.532568Z","message":{"role":"assistant","content":"","thinking":" \""},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.550027Z","message":{"role":"assistant","content":"","thinking":"prime"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.567511Z","message":{"role":"assistant","content":"","thinking":" number"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.584922Z","message":{"role":"assistant","content":"","thinking":"\":"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.602354Z","message":{"role":"assistant","content":"","thinking":"**"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.619767Z","message":{"role":"assistant","content":"","thinking":" A"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.637216Z","message":{"role":"assistant","content":"","thinking":" prime"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.654659Z","message":{"role":"assistant","content":"","thinking":" number"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.672055Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.689399Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.706848Z","message":{"role":"assistant","content":"","thinking":" natural"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.724276Z","message":{"role":"assistant","content":"","thinking":" number"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.741623Z","message":{"role":"assistant","content":"","thinking":" greater"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.759051Z","message":{"role":"assistant","content":"","thinking":" than"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.793935Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.811363Z","message":{"role":"assistant","content":"","thinking":" that"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.82876Z","message":{"role":"assistant","content":"","thinking":" has"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.846156Z","message":{"role":"assistant","content":"","thinking":" no"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.863588Z","message":{"role":"assistant","content":"","thinking":" positive"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.881045Z","message":{"role":"assistant","content":"","thinking":" divisors"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.898472Z","message":{"role":"assistant","content":"","thinking":" other"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.915919Z","message":{"role":"assistant","content":"","thinking":" than"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.950656Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.968085Z","message":{"role":"assistant","content":"","thinking":" and"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:15.985486Z","message":{"role":"assistant","content":"","thinking":" itself"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.002896Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.037725Z","message":{"role":"assistant","content":"","thinking":"\n3"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.055146Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.089957Z","message":{"role":"assistant","content":"","thinking":"  **"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.107371Z","message":{"role":"assistant","content":"","thinking":"Test"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.142285Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.159699Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.177141Z","message":{"role":"assistant","content":"","thinking":" for"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.194542Z","message":{"role":"assistant","content":"","thinking":" divis"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.211917Z","message":{"role":"assistant","content":"","thinking":"ibility"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.229342Z","message":{"role":"assistant","content":"","thinking":":**"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.281627Z","message":{"role":"assistant","content":"","thinking":"\n    *"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.316445Z","message":{"role":"assistant","content":"","thinking":"   Is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.333773Z","message":{"role":"assistant","content":"","thinking":" it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.351019Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.368549Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.403536Z","message":{"role":"assistant","content":"","thinking":" 2"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.420894Z","message":{"role":"assistant","content":"","thinking":"?"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.438351Z","message":{"role":"assistant","content":"","thinking":" No"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.455778Z","message":{"role":"assistant","content":"","thinking":" ("},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.474119Z","message":{"role":"assistant","content":"","thinking":"it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.490685Z","message":{"role":"assistant","content":"","thinking":"'"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.508029Z","message":{"role":"assistant","content":"","thinking":"s"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.525462Z","message":{"role":"assistant","content":"","thinking":" odd"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.542862Z","message":{"role":"assistant","content":"","thinking":")."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.59487Z","message":{"role":"assistant","content":"","thinking":"\n    *"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.629305Z","message":{"role":"assistant","content":"","thinking":"   Is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.646688Z","message":{"role":"assistant","content":"","thinking":" it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.664221Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.681755Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.716855Z","message":{"role":"assistant","content":"","thinking":" 3"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.734329Z","message":{"role":"assistant","content":"","thinking":"?"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.751739Z","message":{"role":"assistant","content":"","thinking":" Sum"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.769226Z","message":{"role":"assistant","content":"","thinking":" of"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.786577Z","message":{"role":"assistant","content":"","thinking":" digits"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.804019Z","message":{"role":"assistant","content":"","thinking":":"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.838876Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.856324Z","message":{"role":"assistant","content":"","thinking":" +"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.891138Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.908493Z","message":{"role":"assistant","content":"","thinking":" ="},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.943371Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.96078Z","message":{"role":"assistant","content":"","thinking":"0"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.978166Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:16.995569Z","message":{"role":"assistant","content":"","thinking":" No"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.012975Z","message":{"role":"assistant","content":"","thinking":" ("},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.030374Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.047785Z","message":{"role":"assistant","content":"","thinking":"0"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.065202Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.082647Z","message":{"role":"assistant","content":"","thinking":" not"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.099984Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.117352Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.152187Z","message":{"role":"assistant","content":"","thinking":" 3"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.16971Z","message":{"role":"assistant","content":"","thinking":")."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.221992Z","message":{"role":"assistant","content":"","thinking":"\n    *"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.256825Z","message":{"role":"assistant","content":"","thinking":"   Is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.274243Z","message":{"role":"assistant","content":"","thinking":" it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.291686Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.308982Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.343758Z","message":{"role":"assistant","content":"","thinking":" 5"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.36122Z","message":{"role":"assistant","content":"","thinking":"?"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.378498Z","message":{"role":"assistant","content":"","thinking":" No"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.395959Z","message":{"role":"assistant","content":"","thinking":" ("},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.413484Z","message":{"role":"assistant","content":"","thinking":"it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.430913Z","message":{"role":"assistant","content":"","thinking":" doesn"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.448325Z","message":{"role":"assistant","content":"","thinking":"'"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.465836Z","message":{"role":"assistant","content":"","thinking":"t"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.483198Z","message":{"role":"assistant","content":"","thinking":" end"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.500618Z","message":{"role":"assistant","content":"","thinking":" in"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.535372Z","message":{"role":"assistant","content":"","thinking":" 0"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.552818Z","message":{"role":"assistant","content":"","thinking":" or"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.587677Z","message":{"role":"assistant","content":"","thinking":" 5"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.605106Z","message":{"role":"assistant","content":"","thinking":")."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.657408Z","message":{"role":"assistant","content":"","thinking":"\n    *"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.692236Z","message":{"role":"assistant","content":"","thinking":"   Is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.70964Z","message":{"role":"assistant","content":"","thinking":" it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.727675Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.74447Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.779266Z","message":{"role":"assistant","content":"","thinking":" 7"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.796679Z","message":{"role":"assistant","content":"","thinking":"?"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.814098Z","message":{"role":"assistant","content":"","thinking":" $"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.831522Z","message":{"role":"assistant","content":"","thinking":"9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.848974Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.86641Z","message":{"role":"assistant","content":"","thinking":" /"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.90122Z","message":{"role":"assistant","content":"","thinking":" 7"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.918641Z","message":{"role":"assistant","content":"","thinking":" ="},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.953416Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.970865Z","message":{"role":"assistant","content":"","thinking":"3"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:17.988252Z","message":{"role":"assistant","content":"","thinking":"$."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.005706Z","message":{"role":"assistant","content":"","thinking":" Yes"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.023113Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.058145Z","message":{"role":"assistant","content":"","thinking":"\n4"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.075506Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.110303Z","message":{"role":"assistant","content":"","thinking":"  **"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.127661Z","message":{"role":"assistant","content":"","thinking":"Conclusion"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.145041Z","message":{"role":"assistant","content":"","thinking":":**"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.162421Z","message":{"role":"assistant","content":"","thinking":" Since"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.197219Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.214644Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.232072Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.249496Z","message":{"role":"assistant","content":"","thinking":" divisible"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.266916Z","message":{"role":"assistant","content":"","thinking":" by"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.301744Z","message":{"role":"assistant","content":"","thinking":" 7"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.319174Z","message":{"role":"assistant","content":"","thinking":" ("},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.336562Z","message":{"role":"assistant","content":"","thinking":"and"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.371467Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.388789Z","message":{"role":"assistant","content":"","thinking":"3"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.406225Z","message":{"role":"assistant","content":"","thinking":"),"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.423672Z","message":{"role":"assistant","content":"","thinking":" it"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.441061Z","message":{"role":"assistant","content":"","thinking":" has"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.458519Z","message":{"role":"assistant","content":"","thinking":" divisors"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.475912Z","message":{"role":"assistant","content":"","thinking":" other"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.493299Z","message":{"role":"assistant","content":"","thinking":" than"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.528111Z","message":{"role":"assistant","content":"","thinking":" 1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.545569Z","message":{"role":"assistant","content":"","thinking":" and"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.580388Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.5978Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.615205Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.64999Z","message":{"role":"assistant","content":"","thinking":"\n5"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.667452Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.702234Z","message":{"role":"assistant","content":"","thinking":"  **"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.721701Z","message":{"role":"assistant","content":"","thinking":"Answer"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.739373Z","message":{"role":"assistant","content":"","thinking":" generation"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.756894Z","message":{"role":"assistant","content":"","thinking":":**"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.792089Z","message":{"role":"assistant","content":"","thinking":" 9"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.809594Z","message":{"role":"assistant","content":"","thinking":"1"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.827004Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.844434Z","message":{"role":"assistant","content":"","thinking":" a"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.861869Z","message":{"role":"assistant","content":"","thinking":" composite"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.879283Z","message":{"role":"assistant","content":"","thinking":" number"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.896755Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.914166Z","message":{"role":"assistant","content":"","thinking":" Therefore"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.931625Z","message":{"role":"assistant","content":"","thinking":","},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.949001Z","message":{"role":"assistant","content":"","thinking":" the"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.966492Z","message":{"role":"assistant","content":"","thinking":" answer"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:18.983831Z","message":{"role":"assistant","content":"","thinking":" is"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:19.001151Z","message":{"role":"assistant","content":"","thinking":" no"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:19.018524Z","message":{"role":"assistant","content":"","thinking":"."},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:19.053201Z","message":{"role":"assistant","content":"No"},"done":false}
+{"model":"gemma4:latest","created_at":"2026-12-09T20:46:19.070989Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":4541346416,"load_duration":4451041,"prompt_eval_count":29,"prompt_eval_duration":185144000,"eval_count":249,"eval_duration":4347746000}

@@ -57,12 +57,14 @@ and a machine that answers approval cards.
 
 ## What is in the image, and what isn't
 
-Node, the workspace, and its dependencies. About 120 MB.
+Node, the workspace, and its dependencies. About 120 MB when it was built on 2026-08-21;
+not measured since.
 
 Not included: Playwright's browser (so browser hands need `playwright install chromium` in a
-derived image), the vendor CLIs (see above), and any container runtime — so a bot's
-[virtual desktop](../desktop-image/README.md) does not work from inside this one without
-giving it a Docker socket, which is a much bigger decision than it looks.
+derived image), git and ssh (so a bot with `code = true` has no working git tools here
+without a derived image that installs them), the vendor CLIs (see above), and any container
+runtime — so a bot's [virtual desktop](../desktop-image/README.md) does not work from inside
+this one without giving it a Docker socket, which is a much bigger decision than it looks.
 
 ## Verified
 
@@ -73,7 +75,12 @@ not run against a real API key — see [USER_REQUEST.md](../../USER_REQUEST.md).
 
 Not rebuilt since. The chat page, the token kept in `/data/control-token`, the assistant
 installed on first start, and the connectors added on 2026-12-08 have never run in this
-image. The Dockerfile copies each workspace package's `package.json` before installing, and
-its list predates `packages/mcp-connectors` and `packages/mcp-code`, so whether it still
-builds is not known. `docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .`
-would tell.
+image. On 2026-12-10 two things in the build were put right, neither of them built yet. The
+Dockerfile copies each workspace package's `package.json` before installing, and its list
+now covers every package, `packages/mcp-connectors` and `packages/mcp-code` included. And
+the ignore file is now `Dockerfile.dockerignore`: under its old name, `.dockerignore`, it
+was never read, so `COPY . .` took in whatever the checkout held, the builder's own
+`node_modules`, `.git` and any `.env.local` among it. Docker reads the new name only with
+BuildKit, its default builder in Docker Desktop and since Engine 23. Whether the image
+still builds and runs is not known.
+`docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .` would tell.

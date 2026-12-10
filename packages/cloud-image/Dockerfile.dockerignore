@@ -1,0 +1,17 @@
+# Named after the Dockerfile, since beside it that is the only name docker
+# reads. A plain .dockerignore counts only at the root of the context, and the
+# README builds with the repository root as the context.
+.git
+# What .gitignore keeps out of the repository stays out of the image too: this
+# machine's installed modules and build output, the keys in .env.local, and a
+# bot's logged-in browser sessions. Docker matches from the root of the
+# context, so what git matches at any depth takes a leading **/ here.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/*.log
+**/.DS_Store
+**/browser-profile
+**/.env*.local
+**/.env
+apps/desktop/src-tauri/target

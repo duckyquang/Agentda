@@ -24,6 +24,8 @@ COPY apps/desktop/package.json apps/desktop/
 COPY packages/core/package.json packages/core/
 COPY packages/mcp-agentda/package.json packages/mcp-agentda/
 COPY packages/mcp-browser/package.json packages/mcp-browser/
+COPY packages/mcp-code/package.json packages/mcp-code/
+COPY packages/mcp-connectors/package.json packages/mcp-connectors/
 COPY packages/mcp-desktop/package.json packages/mcp-desktop/
 COPY packages/mcp-email/package.json packages/mcp-email/
 COPY packages/provider-api/package.json packages/provider-api/
@@ -56,7 +58,8 @@ VOLUME ["/data"]
 USER agentda
 EXPOSE 4599
 
-# The control API binds to loopback inside the container. Reaching it from
-# outside is a deliberate act — a tailnet, or an SSH tunnel — and never a
-# published port on a public interface. The README says why at length.
+# The control API listens on every address inside the container, so what
+# reaches it is only what `docker run -p` publishes: loopback, for an SSH
+# tunnel, or a tailnet address, never a public interface. The README says why
+# at length.
 CMD ["node", "node_modules/tsx/dist/cli.mjs", "apps/daemon/src/index.ts"]

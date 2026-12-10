@@ -1,11 +1,15 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { loadPersona, loadSkills, readSkill, skillsBriefing } from '../src/index'
+
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
 function bot() {
   const dir = mkdtempSync(join(tmpdir(), 'agentda-skills-'))
+  roots.push(dir)
   writeFileSync(join(dir, 'bot.toml'), 'id = "b"\n')
   const add = (name: string, src: string) => {
     mkdirSync(join(dir, 'skills', name), { recursive: true })

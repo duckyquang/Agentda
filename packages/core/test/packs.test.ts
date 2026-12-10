@@ -1,10 +1,21 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { afterAll, describe, expect, it } from 'vitest'
 import { decide, defaultPolicy, loadPacks, missingEnv, type Persona, packGrants, refuseOnCodex, withPacks } from '../src/index'
 
-const packsRoot = () => mkdtempSync(join(tmpdir(), 'agentda-packs-'))
+// SYNTHETIC: the packs, the bot and the environments are written here. Each
+// pack goes to a temp folder and loads from there for real, and no server
+// starts. Only the last test reads the packs that ship in packs/.
+
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+const packsRoot = () => {
+  const root = mkdtempSync(join(tmpdir(), 'agentda-packs-'))
+  roots.push(root)
+  return root
+}
 
 function writePack(root: string, id: string, body: string) {
   mkdirSync(join(root, id), { recursive: true })
@@ -35,6 +46,21 @@ args = ["-y", "some-mailer"]
 env_required = ["MAILER_TOKEN"]
 read_only = ["list_messages"]
 outbound = ["send_message"]
+`
+
+const GRAPH = `
+id = "graph"
+name = "Graph"
+description = "keeps a graph"
+[[servers]]
+name = "graph"
+command = "npx"
+args = ["-y", "some-graph"]
+env_required = ["GRAPH_TOKEN"]
+env_optional = ["GRAPH_FILE"]
+env = { GRAPH_MODE = "plain" }
+read_only = ["read_graph"]
+outbound = []
 `
 
 const persona = (over: Partial<Persona> = {}): Persona =>
@@ -128,5 +154,39 @@ describe('tool packs', () => {
   it('leaves a bot with no packs exactly as it was', () => {
     const before = persona()
     expect(withPacks(before, [])).toBe(before)
+  })
+})
+
+// A pack's server gets the machine's settings and what its entry carries,
+// nothing else from the daemon, so what the pack declares is all it gets.
+describe('what a pack server is handed', () => {
+  it('hands on an optional variable the pack names, when it is set', () => {
+    const root = packsRoot()
+    writePack(root, 'graph', GRAPH)
+    const grants = packGrants(loadPacks(root), { GRAPH_TOKEN: 't', GRAPH_FILE: '/srv/graph.jsonl' } as NodeJS.ProcessEnv)
+    expect(grants.servers.graph.env).toEqual({ GRAPH_TOKEN: 't', GRAPH_FILE: '/srv/graph.jsonl', GRAPH_MODE: 'plain' })
+  })
+
+  it('attaches without an optional variable, and leaves it out rather than passing it empty', () => {
+    const root = packsRoot()
+    writePack(root, 'graph', GRAPH)
+    const p = withPacks(persona({ packs: ['graph'] }), loadPacks(root), { GRAPH_TOKEN: 't', GRAPH_FILE: '' } as NodeJS.ProcessEnv)
+    expect(p.packNotices).toBeUndefined()
+    expect(p.packServers!.graph.env).toEqual({ GRAPH_TOKEN: 't', GRAPH_MODE: 'plain' })
+  })
+
+  it('never hands on a variable the pack does not name, such as another service’s key', () => {
+    const root = packsRoot()
+    writePack(root, 'graph', GRAPH)
+    const env = { GRAPH_TOKEN: 't', GRAPH_FILE: 'g', AGENTDA_CANARY_SECRET: 'canary', OPENAI_API_KEY: 'sk-canary', GITHUB_TOKEN: 'ghp-canary' }
+    const p = withPacks(persona({ packs: ['graph'] }), loadPacks(root), env as NodeJS.ProcessEnv)
+    expect(Object.keys(p.packServers!.graph.env ?? {}).sort()).toEqual(['GRAPH_FILE', 'GRAPH_MODE', 'GRAPH_TOKEN'])
+  })
+
+  it('names what the shipped servers read when set, so the graph stays where MEMORY_FILE_PATH puts it', () => {
+    const shipped = loadPacks(fileURLToPath(new URL('../../../packs', import.meta.url)))
+    const optional = Object.fromEntries(shipped.flatMap((p) => p.servers.map((s) => [s.name, s.envOptional ?? []])))
+    // From each server's own code (version 1.0.0 of each, as npx runs them).
+    expect(optional).toEqual({ files: [], graph: ['MEMORY_FILE_PATH'], thinking: ['DISABLE_THOUGHT_LOGGING'] })
   })
 })

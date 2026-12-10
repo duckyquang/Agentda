@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   compileRoutine,
   defaultPolicy,
@@ -38,6 +38,9 @@ const RECORDED: RawAction[] = [
 ]
 
 const compiled = () => compileRoutine(RECORDED, { recordedAt: '2026-08-21T09:00:00Z', recordedUrl: 'http://127.0.0.1:1234/invoices' })
+
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
 describe('compiling a recording into a routine', () => {
   it('keeps the durable handles and drops the ephemeral ref', () => {
@@ -97,7 +100,9 @@ describe('compiling a recording into a routine', () => {
 
   it('round-trips through the file a human would edit', () => {
     const { routine, notes } = compiled()
-    const path = join(mkdtempSync(join(tmpdir(), 'agentda-routine-')), 'r.toml')
+    const root = mkdtempSync(join(tmpdir(), 'agentda-routine-'))
+    roots.push(root)
+    const path = join(root, 'r.toml')
     writeFileSync(path, renderRoutineToml(routine, notes))
     const back = loadRoutine(path)
     expect(back.steps.map((s) => s.verb)).toEqual(routine.steps.map((s) => s.verb))

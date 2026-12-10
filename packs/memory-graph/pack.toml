@@ -9,5 +9,7 @@ name = "graph"
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-memory"]
 env_required = []
+# Where the graph is kept. Unset, the server keeps it inside npx's own cache.
+env_optional = ["MEMORY_FILE_PATH"]
 read_only = ["read_graph", "search_nodes", "open_nodes"]
 outbound = []

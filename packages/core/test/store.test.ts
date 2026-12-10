@@ -1,10 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it } from 'vitest'
 import { SessionStore } from '../src/store'
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-store-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-store-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 it('round-trips and survives reopen', () => {

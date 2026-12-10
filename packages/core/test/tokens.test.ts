@@ -1,10 +1,16 @@
-import { mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { TokenStore } from '../src/index'
 
-const store = () => new TokenStore(join(mkdtempSync(join(tmpdir(), 'agentda-tok-')), 'telegram.json'))
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+const store = () => {
+  const root = mkdtempSync(join(tmpdir(), 'agentda-tok-'))
+  roots.push(root)
+  return new TokenStore(join(root, 'telegram.json'))
+}
 const REAL_SHAPE = '8123456789:AAHfake-token-material-that-is-long-enough'
 
 describe('per-persona token registry', () => {

@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import {
   createRoom,
   loadRoom,
@@ -17,7 +17,13 @@ import {
   roomPrompt,
 } from '../src/index'
 
-const tmp = () => mkdtempSync(join(tmpdir(), 'agentda-room-'))
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+const tmp = () => {
+  const root = mkdtempSync(join(tmpdir(), 'agentda-room-'))
+  roots.push(root)
+  return root
+}
 
 function writeRoom(root: string, id: string, body: string): string {
   const dir = join(root, id)

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -234,20 +234,46 @@ const tomlValue = (v: unknown): string => {
   throw new Error(`cannot write ${typeof v} to bot.toml`)
 }
 
+// How many lines the value starting on line `at` takes up. People write a long
+// array one item to a line, and replacing only its first line leaves the rest
+// behind as a file that no longer parses. Brackets inside strings and comments
+// are stepped over, not counted.
+function valueLines(lines: string[], at: number): number {
+  let depth = 0
+  for (let i = at; i < lines.length; i++) {
+    for (const [tok] of lines[i].matchAll(/"(?:[^"\\]|\\.)*"|'[^']*'|#.*|[[\]]/g)) {
+      if (tok === '[') depth++
+      else if (tok === ']') depth--
+    }
+    if (depth <= 0) return i - at + 1
+  }
+  return 1
+}
+
 // Replaces top-level keys in place, appending the ones that are missing ABOVE
 // the first table header — an appended key after `[[routines]]` would silently
 // become part of that routine instead of the bot.
 export function setConfigValues(cfgPath: string, values: Record<string, unknown>): void {
-  let lines = readFileSync(cfgPath, 'utf8').split('\n')
+  const src = readFileSync(cfgPath, 'utf8')
+  // The bot's own keys, as the parser sees them. A line that sets a key the
+  // bot does not have belongs to a routine or a trigger, and stays as it is.
+  let own: string[] | undefined
+  try {
+    own = Object.keys(parseToml(src))
+  } catch {
+    // A file that no longer parses is patched by name, as it always was: the
+    // patch may be what mends it.
+  }
+  let lines = src.split('\n')
   for (const [key, value] of Object.entries(values)) {
-    const at = lines.findIndex((l) => new RegExp(`^\\s*${key}\\s*=`).test(l))
+    const at = !own || own.includes(key) ? lines.findIndex((l) => new RegExp(`^\\s*${key}\\s*=`).test(l)) : -1
     if (value === null || value === undefined) {
-      if (at >= 0) lines.splice(at, 1)
+      if (at >= 0) lines.splice(at, valueLines(lines, at))
       continue
     }
     const rendered = `${key} = ${tomlValue(value)}`
     if (at >= 0) {
-      lines[at] = rendered
+      lines.splice(at, valueLines(lines, at), rendered)
     } else {
       const firstTable = lines.findIndex((l) => /^\s*\[/.test(l))
       lines.splice(firstTable === -1 ? lines.length : firstTable, 0, rendered)
@@ -310,6 +336,22 @@ export function createPersona(botsDir: string, spec: { id: string; name?: string
   writeFileSync(join(dir, 'prompt.md'), spec.prompt ?? `You are ${spec.name ?? spec.id}.\n`)
   const { id, ...patch } = spec
   return updatePersona(loadPersona(dir), patch)
+}
+
+// Gives the user a bot that was written ahead of time, as their own copy to
+// edit. Only the four things that make up a bot are taken: a template folder
+// someone has run a bot out of also holds that bot's browser profile and undo
+// history, and those are not part of what a bot is.
+export function installPersona(templateDir: string, botsDir: string): Persona {
+  const { id } = loadPersona(templateDir)
+  if (!VALID_ID.test(id)) throw new Error('bot id must be lowercase letters, digits or dashes (max 32)')
+  const dir = join(botsDir, id)
+  if (existsSync(dir)) throw new Error(`a bot called ${id} already exists`)
+  mkdirSync(dir, { recursive: true })
+  for (const part of ['bot.toml', 'prompt.md', 'memory', 'skills']) {
+    if (existsSync(join(templateDir, part))) cpSync(join(templateDir, part), join(dir, part), { recursive: true })
+  }
+  return loadPersona(dir)
 }
 
 // Deleting a bot deletes its memory, which is the user's own writing and the

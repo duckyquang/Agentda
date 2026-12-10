@@ -20,6 +20,9 @@ export interface Resolution {
   // Which human, once there is more than one — "platform:user_id". Absent for
   // the decisions no human made.
   by?: string
+  // The change the person asked for, when that was their answer. The reason
+  // carries it to the model; this is for whoever shows how the card ended.
+  amendment?: string
 }
 
 // The gate's runtime half: turns a decision into a resolved outcome, blocking on
@@ -114,12 +117,17 @@ export class ApprovalQueue {
   // same thread. One implementation for every surface: Telegram text, a
   // transcribed voice note, and the desktop composer all end up here, which is
   // why the parsing does not live in any one bridge.
+  //
+  // A surface that shows cards can name the one the person was reading. Then
+  // the answer is for that card or for none: a newer card they have not seen
+  // yet must not take a "yes" meant for another.
   answerByText(
     text: string,
-    filter: { bot?: string; chat?: string | null } = {},
+    filter: { bot?: string; chat?: string | null; card?: string } = {},
     by?: string,
   ): { id: string; tool: string; decision: 'allow' | 'deny'; amendment?: string } | undefined {
-    const target = this.open(filter)[0]
+    const open = this.open(filter)
+    const target = filter.card === undefined ? open[0] : open.find((r) => r.id === filter.card)
     if (!target) return undefined
     const answer = parseApprovalReply(text)
     if (!answer) return undefined
@@ -128,14 +136,9 @@ export class ApprovalQueue {
         ? { decision: 'allow', source: 'human-text', reason: 'approved in chat', by }
         : answer.kind === 'deny'
           ? { decision: 'deny', source: 'human-text', reason: 'denied in chat', by }
-          : { decision: 'deny', source: 'human-text', reason: amendmentReason(answer.instruction), by }
+          : { decision: 'deny', source: 'human-text', reason: amendmentReason(answer.instruction), by, amendment: answer.instruction }
     if (!this.settle(target.id, r)) return undefined
-    return {
-      id: target.id,
-      tool: target.tool,
-      decision: r.decision,
-      amendment: answer.kind === 'amend' ? answer.instruction : undefined,
-    }
+    return { id: target.id, tool: target.tool, decision: r.decision, amendment: r.amendment }
   }
 
   // Called by the bridge when a human taps or types an answer.

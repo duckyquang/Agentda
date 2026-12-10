@@ -1,13 +1,17 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { resolveInScope, safeMemoryName } from '../src/index'
+
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
 // The file tools' whole promise is "this bot touches these directories and
 // nothing else". These are the ways that promise breaks.
 function world() {
   const root = mkdtempSync(join(tmpdir(), 'agentda-scope-'))
+  roots.push(root)
   mkdirSync(join(root, 'work', 'sub'), { recursive: true })
   mkdirSync(join(root, 'secrets'), { recursive: true })
   writeFileSync(join(root, 'work', 'notes.md'), 'fine')

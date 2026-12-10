@@ -1,7 +1,7 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, openDb, Owners, type Persona } from '../src/index'
 
 // The rules every platform has to enforce identically (FR-18). They are tested
@@ -33,8 +33,13 @@ function fakeTransport() {
   return { transport, sent, edits, cards, closed }
 }
 
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+
 function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'approver' | 'member' } = {}) {
-  const db = openDb(join(mkdtempSync(join(tmpdir(), 'agentda-bridge-')), 'd.db'))
+  const root = mkdtempSync(join(tmpdir(), 'agentda-bridge-'))
+  roots.push(root)
+  const db = openDb(join(root, 'd.db'))
   const owners = new Owners(db)
   if (opts.paired) owners.claim('testchat', owners.mintCode('testchat', opts.role ?? 'owner'), opts.paired)
   const queue = new ApprovalQueue(db, { timeoutMs: 5000 })

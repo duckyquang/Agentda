@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { chmodSync, existsSync, type FSWatcher, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { resolveInScope } from './scope'
 
 // Event triggers: a bot started by something happening, not by the clock.
@@ -225,6 +225,9 @@ export class DirWatch {
     this.watcher = watch(this.root, { recursive: true }, (_event, name) => {
       if (!name) return
       const file = join(this.root, name.toString())
+      // macOS reports a change to the watched directory itself under its own
+      // name, which would show up as a file that was never there.
+      if (name.toString() === basename(this.root) && !existsSync(file)) return
       // Ignore what editors and git churn through constantly.
       if (/(^|\/)(\.git|node_modules)(\/|$)|~$|\.swp$|\.tmp$/.test(file)) return
       this.pending.add(file)

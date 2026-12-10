@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ApprovalQueue } from '../src/approvals'
 import { openDb } from '../src/db'
 import { HookServer } from '../src/hook-server'
@@ -10,7 +10,11 @@ import { SessionStore } from '../src/store'
 import { TurnRunner } from '../src/runner'
 import { AdapterError, type AgentEvent, type ProviderAdapter } from '../src/index'
 
-const root = mkdtempSync(join(tmpdir(), 'agentda-failover-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-failover-'))
+})
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 // Adapters that fail or succeed on command, so the chain logic is tested

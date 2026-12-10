@@ -82,6 +82,19 @@ export function openDb(path: string): Database.Database {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       expires_at TEXT NOT NULL
     );
+
+    -- One-to-one chat. Kept because nothing else holds it: an API provider has
+    -- no session to resume, and the page loses its thread on a reload.
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      bot TEXT NOT NULL,
+      chat TEXT NOT NULL,
+      role TEXT NOT NULL,              -- user | bot | note
+      text TEXT NOT NULL,
+      meta_json TEXT,
+      ts INTEGER NOT NULL              -- epoch milliseconds
+    );
+    CREATE INDEX IF NOT EXISTS chat_messages_bot_chat ON chat_messages (bot, chat, id);
   `)
   // Existing databases predate decided_by. Adding it here rather than in a
   // migration runner because it is one column and the alternative is a

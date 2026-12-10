@@ -1,0 +1,296 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ApprovalQueue } from '../src/approvals'
+import { openDb } from '../src/db'
+import { HookServer } from '../src/hook-server'
+import { AdapterError, type AgentEvent, type ProviderAdapter } from '../src/index'
+import { loadPersona } from '../src/persona'
+import { TurnRunner } from '../src/runner'
+import { SessionStore } from '../src/store'
+
+// SYNTHETIC: every provider here is a stand-in that does what the test needs.
+
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-runner-'))
+})
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+// What one attempt was handed. The prompt and the MCP config are read while
+// the turn runs, because the files are gone once it is over.
+interface Seen {
+  provider: string
+  runDir: string
+  system: string
+  mcp?: string
+  history: unknown
+  finished: boolean
+}
+
+// Adapters that record what they were given and then answer or fail on
+// command, so nothing here spends a token.
+function adapter(name: string, behavior: 'ok' | 'limit' | 'auth', seen: Seen[]): ProviderAdapter {
+  return {
+    name,
+    capabilities: { streaming: false, tools: true, midTurnGating: true },
+    async *startTurn(_input: string, opts: any = {}): AsyncGenerator<AgentEvent> {
+      const turn: Seen = {
+        provider: name,
+        runDir: dirname(opts.systemPromptFile),
+        system: readFileSync(opts.systemPromptFile, 'utf8'),
+        mcp: opts.mcpConfig && readFileSync(opts.mcpConfig, 'utf8'),
+        history: opts.history,
+        finished: false,
+      }
+      seen.push(turn)
+      if (behavior !== 'ok') throw new AdapterError(behavior, `${name} ${behavior}`)
+      yield { type: 'tool_call', name: 'mcp__agentda__memory_read', input: {} }
+      yield { type: 'text', text: `answered by ${name}` }
+      yield { type: 'result', sessionId: `${name}-session`, raw: {} }
+      turn.finished = true
+    },
+  }
+}
+
+const agentdaServer = () => ({ agentda: { command: 'node', args: [] } })
+
+let n = 0
+function setup(
+  botToml: string,
+  behaviors: Record<string, 'ok' | 'limit' | 'auth'>,
+  deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {},
+) {
+  const dir = join(root, `bot-${n++}`)
+  mkdirSync(join(dir, 'memory'), { recursive: true })
+  mkdirSync(join(dir, 'skills', 'weekly-report'), { recursive: true })
+  writeFileSync(join(dir, 'bot.toml'), `id = "bot"\n${botToml}\n`)
+  writeFileSync(join(dir, 'prompt.md'), 'You are a test bot.')
+  writeFileSync(join(dir, 'memory', 'notes.md'), 'the owner likes short answers')
+  writeFileSync(join(dir, 'skills', 'weekly-report', 'SKILL.md'), 'How to write the Friday report.')
+  const persona = loadPersona(dir)
+  const dbPath = join(dir, 'state.db')
+  const db = openDb(dbPath)
+  const queue = new ApprovalQueue(db, {})
+  const hook = new HookServer(queue, () => ({ bot: 'bot', chat: null, policy: persona.policy, paused: false }), 's')
+  const seen: Seen[] = []
+  const runner = new TurnRunner({
+    db,
+    sessions: new SessionStore(dbPath),
+    queue,
+    hook,
+    adapters: new Map(Object.entries(behaviors).map(([name, b]) => [name, adapter(name, b, seen)])),
+    ...deps,
+  })
+  return { persona, runner, hook, seen }
+}
+
+describe('the run directory', () => {
+  it('is gone once a turn has succeeded, because it held pack credentials and the whole prompt', async () => {
+    const s = setup('provider = "openai-api"', { 'openai-api': 'ok' })
+    // As withPacks leaves a bot: the token sits in the server entry, and from
+    // there it is written into mcp.json.
+    const persona = {
+      ...s.persona,
+      packServers: { github: { command: 'node', args: [], env: { GITHUB_TOKEN: 'ghp_not_a_real_token' } } },
+    }
+    const res = await s.runner.run(persona, 'chat', 'hello')
+    expect(res.text).toBe('answered by openai-api')
+
+    const [turn] = s.seen
+    expect(turn.mcp).toContain('ghp_not_a_real_token')
+    expect(turn.system).toContain('the owner likes short answers')
+    expect(existsSync(turn.runDir)).toBe(false)
+  })
+
+  it('is gone after a failed turn too', async () => {
+    const s = setup('provider = "openai-api"', { 'openai-api': 'auth' })
+    const res = await s.runner.run(s.persona, 'chat', 'hello')
+    expect(res.error?.kind).toBe('auth')
+    expect(s.seen).toHaveLength(1)
+    expect(existsSync(s.seen[0].runDir)).toBe(false)
+  })
+
+  it('is gone when the turn dies before the provider is even started', async () => {
+    const s = setup(
+      'provider = "openai-api"',
+      { 'openai-api': 'ok' },
+      {
+        briefing: () => {
+          throw new Error('the briefing broke')
+        },
+      },
+    )
+    const wrote = vi.spyOn(s.hook, 'writeSettings')
+    await expect(s.runner.run(s.persona, 'chat', 'hello')).rejects.toThrow('the briefing broke')
+    const runDir = wrote.mock.calls[0][0]!
+    expect(runDir).toContain('agentda-run-')
+    expect(existsSync(runDir)).toBe(false)
+    expect(s.seen).toEqual([])
+  })
+
+  it('goes at shutdown for a turn whose gate is a call in this process, and stays for a CLI that asks a hook inside it', async () => {
+    // Turns that start and then wait, as a reply still being written does.
+    const started: { name: string; runDir: string }[] = []
+    let release = () => {}
+    const held = new Promise<void>((r) => (release = r))
+    const waiting = (name: string): ProviderAdapter => ({
+      name,
+      capabilities: { streaming: false, tools: true, midTurnGating: true },
+      async *startTurn(_input: string, opts: any = {}): AsyncGenerator<AgentEvent> {
+        started.push({ name, runDir: dirname(opts.systemPromptFile) })
+        await held
+        yield { type: 'result', sessionId: `${name}-session`, raw: {} }
+      },
+    })
+    const ollama = waiting('ollama')
+    const s = setup('provider = "ollama"', {}, { adapters: new Map([['ollama', ollama], ['claude', waiting('claude')]]) })
+    const turns = [s.runner.run(s.persona, 'chat', 'hello'), s.runner.run(s.persona, 'other', 'hello', { provider: 'claude' })]
+    await vi.waitFor(() => expect(started).toHaveLength(2))
+    const dir = (name: string) => started.find((t) => t.name === name)!.runDir
+
+    s.runner.removeRunDirs((a) => a === ollama)
+    expect(existsSync(dir('ollama'))).toBe(false)
+    expect(existsSync(dir('claude'))).toBe(true)
+
+    release()
+    await Promise.all(turns)
+    expect(existsSync(dir('claude'))).toBe(false)
+  })
+
+  it('outlasts a listener that throws, so a provider is never cut off with its gate hook taken away', async () => {
+    const s = setup('provider = "claude"', { claude: 'ok' })
+    const res = await s.runner.run(s.persona, 'chat', 'hello', {
+      onEvent: (e) => {
+        if (e.type === 'tool_call') throw new Error('the listener broke')
+      },
+    })
+    // Had the loop ended at the throw, the adapter would have been abandoned
+    // mid-stream: a CLI is killed without being waited for, and a tool call it
+    // had already started would find no hook to ask.
+    expect(s.seen[0].finished).toBe(true)
+    expect(res).toMatchObject({ text: 'answered by claude', toolCalls: ['mcp__agentda__memory_read'], sessionId: 'claude-session' })
+    expect(res.error).toBeUndefined()
+    expect(existsSync(s.seen[0].runDir)).toBe(false)
+  })
+})
+
+describe('the system prompt', () => {
+  it('tells only the Claude CLI to call ToolSearch, a tool no other provider has', async () => {
+    const claude = setup('provider = "claude"', { claude: 'ok' }, { mcpEntries: agentdaServer })
+    await claude.runner.run(claude.persona, 'chat', 'hello')
+    expect(claude.seen[0].system).toMatch(/# Your tools\n.*call ToolSearch/)
+
+    const api = setup('provider = "openai-api"', { 'openai-api': 'ok' }, { mcpEntries: agentdaServer })
+    await api.runner.run(api.persona, 'chat', 'hello')
+    expect(api.seen[0].system).toMatch(/# Your tools\n.*already in your tool list/)
+    expect(api.seen[0].system).toContain('mcp__agentda__memory_read')
+    expect(api.seen[0].system).not.toContain('ToolSearch')
+  })
+
+  it('briefs for the provider that is running after a failover, not the bot’s first choice', async () => {
+    const toCodex = setup('providers = ["claude", "codex"]', { claude: 'limit', codex: 'ok' }, { mcpEntries: agentdaServer })
+    await toCodex.runner.run(toCodex.persona, 'chat', 'hello')
+    expect(toCodex.seen.map((t) => t.provider)).toEqual(['claude', 'codex'])
+    expect(toCodex.seen[0].system).toContain('ToolSearch')
+    expect(toCodex.seen[1].system).toContain('You have no tools on this provider')
+    expect(toCodex.seen[1].system).not.toContain('ToolSearch')
+
+    const toClaude = setup('providers = ["codex", "claude"]', { codex: 'limit', claude: 'ok' }, { mcpEntries: agentdaServer })
+    await toClaude.runner.run(toClaude.persona, 'chat', 'hello')
+    expect(toClaude.seen[0].system).toContain('You have no tools on this provider')
+    expect(toClaude.seen[1].system).toContain('ToolSearch')
+    expect(toClaude.seen[1].system).not.toContain('You have no tools on this provider')
+  })
+
+  it('names the file tools only when a folder is in scope, since without one the server offers none', async () => {
+    const none = setup('provider = "openai-api"', { 'openai-api': 'ok' }, { mcpEntries: agentdaServer })
+    await none.runner.run(none.persona, 'chat', 'hello')
+    expect(none.seen[0].system).toContain('mcp__agentda__memory_read')
+    expect(none.seen[0].system).not.toMatch(/file_read|file tools/)
+
+    const work = join(root, `work-${n}`)
+    mkdirSync(work)
+    const scoped = setup(`provider = "openai-api"\nscope = ["${work}"]`, { 'openai-api': 'ok' }, { mcpEntries: agentdaServer })
+    await scoped.runner.run(scoped.persona, 'chat', 'hello')
+    expect(scoped.seen[0].system).toContain(`\`mcp__agentda__file_read\` / \`file_list\` / \`file_write\`: files under ${work}.`)
+  })
+
+  it('puts the caller’s briefing straight after the tool briefing, ahead of skills and memory', async () => {
+    const s = setup(
+      'provider = "openai-api"',
+      { 'openai-api': 'ok' },
+      { mcpEntries: agentdaServer, briefing: (p, provider) => `# Right now\n${p.id} is on ${provider}. GitHub is connected.` },
+    )
+    await s.runner.run(s.persona, 'chat', 'hello')
+    const { system } = s.seen[0]
+    const at = ['You are a test bot.', '# Your tools', '# Right now\nbot is on openai-api. GitHub is connected.', '# Your skills', '# Memory'].map((part) =>
+      system.indexOf(part),
+    )
+    expect(at.every((i) => i >= 0)).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+  })
+
+  it('still carries the briefing when the bot has no tools at all, which is exactly when nothing is connected', async () => {
+    const briefed: string[] = []
+    const s = setup(
+      'providers = ["claude", "openai-api"]\nallow_metered_failover = true\nagentda_tools = false',
+      { claude: 'limit', 'openai-api': 'ok' },
+      {
+        briefing: (_p, provider) => {
+          briefed.push(provider)
+          return 'No services are connected.'
+        },
+      },
+    )
+    await s.runner.run(s.persona, 'chat', 'hello')
+    expect(briefed).toEqual(['claude', 'openai-api'])
+    for (const turn of s.seen) {
+      expect(turn.mcp).toBeUndefined()
+      expect(turn.system).not.toContain('# Your tools')
+      expect(turn.system).toContain('No services are connected.')
+    }
+  })
+
+  it('is the prompt and the memory and nothing else when no briefing is supplied and no tools are attached', async () => {
+    const s = setup('provider = "openai-api"\nagentda_tools = false', { 'openai-api': 'ok' })
+    await s.runner.run(s.persona, 'chat', 'hello')
+    expect(s.seen[0].system).toBe('You are a test bot.\n\n# Memory\n## notes.md\nthe owner likes short answers')
+  })
+})
+
+describe('what a turn is given and what it reports', () => {
+  it('hands the conversation so far to every provider it tries', async () => {
+    const s = setup('providers = ["claude", "codex"]', { claude: 'limit', codex: 'ok' })
+    const history = [
+      { role: 'user' as const, content: 'list my open PRs' },
+      { role: 'assistant' as const, content: 'You have two.' },
+    ]
+    await s.runner.run(s.persona, 'chat', 'summarise the first', { history })
+    expect(s.seen.map((t) => t.history)).toEqual([history, history])
+  })
+
+  it('names the provider that ran, so an error can say whose key was rejected', async () => {
+    const rejected = setup('provider = "openai-api"', { 'openai-api': 'auth' })
+    expect(await rejected.runner.run(rejected.persona, 'chat', 'hello')).toMatchObject({ provider: 'openai-api', error: { kind: 'auth' } })
+
+    const switched = setup('providers = ["claude", "codex"]', { claude: 'limit', codex: 'ok' })
+    expect(await switched.runner.run(switched.persona, 'chat', 'hello')).toMatchObject({ provider: 'codex', text: 'answered by codex' })
+
+    const unregistered = setup('provider = "gemini-api"', {})
+    expect(await unregistered.runner.run(unregistered.persona, 'chat', 'hello')).toMatchObject({
+      provider: 'gemini-api',
+      error: { message: 'no adapter for gemini-api' },
+    })
+  })
+
+  it('names no provider for a turn the budget refused, since none ran', async () => {
+    const s = setup('provider = "claude"', { claude: 'ok' }, { guardrails: { perWindow: 0 } })
+    const res = await s.runner.run(s.persona, 'chat', 'hello')
+    expect(res.skipped).toMatch(/soft budget/)
+    expect(res.provider).toBeUndefined()
+    expect(s.seen).toEqual([])
+  })
+})

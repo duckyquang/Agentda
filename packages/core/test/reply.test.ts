@@ -1,8 +1,10 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { ApprovalQueue, defaultPolicy, openDb, parseApprovalReply } from '../src/index'
+
+// SYNTHETIC: the cards, and what is typed at them, are made up.
 
 describe('parseApprovalReply', () => {
   it('reads the ways people actually say yes', () => {
@@ -46,8 +48,12 @@ describe('parseApprovalReply', () => {
 })
 
 describe('answering a card by text', () => {
+  const roots: string[] = []
+  afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
   const setup = () => {
-    const db = openDb(join(mkdtempSync(join(tmpdir(), 'agentda-reply-')), 'd.db'))
+    const root = mkdtempSync(join(tmpdir(), 'agentda-reply-'))
+    roots.push(root)
+    const db = openDb(join(root, 'd.db'))
     const policy = { ...defaultPolicy('ask'), grants: ['Write'] }
     return { db, policy }
   }
@@ -82,6 +88,44 @@ describe('answering a card by text', () => {
     expect(q.answerByText('what would that do?', { chat: 'c1' })).toBeUndefined()
     expect(q.answerByText('yes', { chat: 'other' })).toBeUndefined()
     expect(q.pendingCount()).toBe(1)
+    q.denyAll()
+  })
+
+  it('keeps the words of a change on the resolution, for whoever shows how the card ended', async () => {
+    const { db, policy } = setup()
+    const q = new ApprovalQueue(db, { timeoutMs: 2000 })
+    const pending = q.request({ bot: 'b', chat: 'c1', tool: 'Write', input: {} }, policy)
+    await new Promise((r) => setTimeout(r, 10))
+    q.answerByText('yes but call it notes.md', { chat: 'c1' }, 'desktop')
+    expect(await pending).toMatchObject({ decision: 'deny', source: 'human-text', by: 'desktop', amendment: 'call it notes.md' })
+  })
+
+  it('answers the card the person was reading, not a newer one they have not seen', async () => {
+    const { db, policy } = setup()
+    const q = new ApprovalQueue(db, { timeoutMs: 2000 })
+    const older = q.request({ bot: 'b', chat: 'c1', tool: 'Write', input: { path: 'a' } }, policy)
+    await new Promise((r) => setTimeout(r, 10))
+    void q.request({ bot: 'b', chat: 'c1', tool: 'Write', input: { path: 'b' } }, policy)
+    await new Promise((r) => setTimeout(r, 10))
+    const [newest, read] = q.open({ chat: 'c1' })
+    expect(q.answerByText('yes', { chat: 'c1', card: read.id })).toMatchObject({ id: read.id, decision: 'allow' })
+    expect(await older).toMatchObject({ decision: 'allow' })
+    expect(q.open().map((r) => r.id)).toEqual([newest.id])
+    q.denyAll()
+  })
+
+  it('answers nothing when the card the person was reading has closed, rather than the next one', async () => {
+    const { db, policy } = setup()
+    const q = new ApprovalQueue(db, { timeoutMs: 2000 })
+    void q.request({ bot: 'b', chat: 'c1', tool: 'Write', input: {} }, policy)
+    void q.request({ bot: 'b', chat: 'other', tool: 'Write', input: {} }, policy)
+    await new Promise((r) => setTimeout(r, 10))
+    const [here] = q.open({ chat: 'c1' })
+    const [there] = q.open({ chat: 'other' })
+    expect(q.answerByText('yes', { chat: 'c1', card: 'gone-by-now' })).toBeUndefined()
+    // A card from another thread is not this thread's to answer, even by id.
+    expect(q.answerByText('yes', { chat: 'c1', card: there.id })).toBeUndefined()
+    expect(q.open().map((r) => r.id).sort()).toEqual([here.id, there.id].sort())
     q.denyAll()
   })
 })

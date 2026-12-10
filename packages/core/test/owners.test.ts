@@ -1,11 +1,15 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openDb } from '../src/db'
 import { Owners } from '../src/owners'
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-owners-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-owners-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 let n = 0
 const fresh = () => new Owners(openDb(join(dir, `o${n++}.db`)))

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ApprovalQueue } from './approvals'
@@ -15,6 +15,9 @@ export interface TurnResult {
   text: string
   toolCalls: string[]
   sessionId?: string
+  // The provider this attempt ran on. After a failover it is not the bot's
+  // first choice, and whoever reports an error has to say whose key it was.
+  provider?: string
   skipped?: string // set when a guardrail refused the turn
   error?: { kind: string; message: string; hint?: string }
   // Set when the run both read untrusted content and wrote memory (FR-26).
@@ -25,6 +28,22 @@ export interface TurnResult {
   notices?: string[]
 }
 
+interface RunOptions {
+  scheduled?: boolean
+  onEvent?: (e: AgentEvent) => void
+  // Run on one named provider instead of the bot's chain. Used by replay: a
+  // recorded routine runs on the replay adapter, and failing over to a model
+  // would hand it the routine's prompt as prose.
+  provider?: string
+  adapterOptions?: Record<string, unknown>
+  // The input itself came from outside (a webhook body, a watched file): the
+  // run is tainted from the first token, whatever tools it calls.
+  untrustedInput?: boolean
+  // What was said in this chat before, for a provider that keeps no session
+  // of its own. The CLI adapters resume theirs and ignore it.
+  history?: { role: 'user' | 'assistant'; content: string }[]
+}
+
 // Tools whose output is attacker-controllable: anything the bot reads from the
 // outside world. A run that touches one of these is "tainted" for FR-26.
 const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|feed/i
@@ -33,6 +52,9 @@ const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|fe
 // gate. Everything a surface (Telegram, CLI, scheduler) needs, in one place, so
 // the safety wiring can't be accidentally bypassed by a new caller.
 export class TurnRunner {
+  // The run folder of every attempt under way, with the adapter running it.
+  private live = new Map<string, ProviderAdapter>()
+
   constructor(
     private deps: {
       db: Db
@@ -47,6 +69,11 @@ export class TurnRunner {
       // How to launch Agentda's own MCP servers for a bot. Injected so core
       // stays free of assumptions about where the packages live.
       mcpEntries?: (p: Persona) => Record<string, { command: string; args: string[]; env?: Record<string, string> }>
+      // More system prompt, placed straight after the tool briefing, for what
+      // only the caller knows at the moment a turn starts: the date, which
+      // services are connected right now. Asked per attempt, with the provider
+      // that attempt runs on.
+      briefing?: (p: Persona, provider: string) => string
       // Fully-qualified tools whose output a stranger wrote (connector reads of
       // issues, tickets, messages). Added to the built-in pattern for FR-26.
       untrustedTools?: string[]
@@ -56,23 +83,7 @@ export class TurnRunner {
   // Walks the bot's provider chain: try each in order, moving on only for the
   // failures another provider could actually fix (auth, plan limits). Every
   // switch is announced in the thread, and a metered provider needs opt-in.
-  async run(
-    persona: Persona,
-    chat: string,
-    input: string,
-    opts: {
-      scheduled?: boolean
-      onEvent?: (e: AgentEvent) => void
-      // Run on one named provider instead of the bot's chain. Used by replay:
-      // a recorded routine runs on the replay adapter, and failing over to a
-      // model would hand it the routine's prompt as prose.
-      provider?: string
-      adapterOptions?: Record<string, unknown>
-      // The input itself came from outside (a webhook body, a watched file):
-      // the run is tainted from the first token, whatever tools it calls.
-      untrustedInput?: boolean
-    } = {},
-  ): Promise<TurnResult> {
+  async run(persona: Persona, chat: string, input: string, opts: RunOptions = {}): Promise<TurnResult> {
     if (opts.provider) return this.runOn(opts.provider, persona, chat, input, opts)
     let provider = persona.provider
     const notices: string[] = []
@@ -95,13 +106,7 @@ export class TurnRunner {
     }
   }
 
-  private async runOn(
-    providerName: string,
-    persona: Persona,
-    chat: string,
-    input: string,
-    opts: { scheduled?: boolean; onEvent?: (e: AgentEvent) => void; adapterOptions?: Record<string, unknown>; untrustedInput?: boolean } = {},
-  ): Promise<TurnResult> {
+  private async runOn(providerName: string, persona: Persona, chat: string, input: string, opts: RunOptions = {}): Promise<TurnResult> {
     const guard = { ...this.deps.guardrails, ...personalGuardrails(persona) }
     // Interactive turns bypass quiet hours: the human is right there asking.
     const effective = opts.scheduled ? guard : { ...guard, quietHours: undefined }
@@ -109,86 +114,121 @@ export class TurnRunner {
     if (!verdict.ok) return { text: '', toolCalls: [], skipped: verdict.reason }
 
     const adapter = this.deps.adapters.get(providerName)
-    if (!adapter) return { text: '', toolCalls: [], error: { kind: 'other', message: `no adapter for ${providerName}` } }
+    if (!adapter) return { text: '', toolCalls: [], provider: providerName, error: { kind: 'other', message: `no adapter for ${providerName}` } }
 
     const runDir = mkdtempSync(join(tmpdir(), 'agentda-run-'))
-    // The gate's settings are written per turn so the hook URL names the bot
-    // whose turn this is. A session id cannot identify the bot on its first
-    // tool call — it does not exist until the turn ends — and guessing there
-    // meant one bot's action being judged by another bot's policy.
-    const settingsPath = this.deps.hook.writeSettings(runDir, 'claude', persona.id)
-    const codexShim = this.deps.hook.shimPath(runDir, 'codex', persona.id)
-    const memory = readMemory(persona)
-    const mcpConfig = this.materializeMcpConfig(persona, runDir)
-    const systemFile = join(runDir, 'system.md')
-    writeFileSync(
-      systemFile,
-      [persona.prompt.trim(), toolBriefing(persona, mcpConfig), persona.agentdaTools ? skillsBriefing(persona.skills ?? []) : '', memory && `# Memory\n${memory}`]
-        .filter(Boolean)
-        .join('\n\n'),
-    )
-
-    recordTurn(this.deps.db, persona.id)
-    const resume = this.deps.sessions.get(persona.id, chat, adapter.name)
-    const text: string[] = []
-    const toolCalls: string[] = []
-    let sessionId: string | undefined
-
+    this.live.set(runDir, adapter)
     try {
-      for await (const ev of adapter.startTurn(input, {
-        resume,
-        tools: persona.tools,
-        mcpConfig,
-        settings: settingsPath,
-        appendSystemPromptFile: systemFile,
-        // Codex takes its gate as a command path and its persona inline, since
-        // it has no --append-system-prompt-file (ADR 0003).
-        hookCommand: codexShim,
-        systemPromptFile: systemFile,
-        cwd: persona.dir,
-        model: persona.model,
-        // API providers run our own loop, so the gate is a plain call — no
-        // hook, no shim, no race.
-        // forceAsk lets a caller drop one call back to Ask — a replayed step the
-        // human marked sensitive uses the same switch the global pause does.
-        gate: async (tool: string, toolInput: unknown, gateOpts?: { forceAsk?: boolean }) => {
-          const r = await this.deps.queue.request(
-            { bot: persona.id, chat, tool, input: toolInput },
-            persona.policy,
-            (this.deps.isPaused?.() ?? false) || !!gateOpts?.forceAsk,
-          )
-          return { decision: r.decision, reason: r.reason }
-        },
-        ...opts.adapterOptions,
-      })) {
-        opts.onEvent?.(ev)
-        if (ev.type === 'text') text.push(ev.text)
-        else if (ev.type === 'tool_call') toolCalls.push(ev.name)
-        else if (ev.type === 'result') {
-          sessionId = ev.sessionId
-          this.deps.sessions.set(persona.id, chat, adapter.name, ev.sessionId)
-        }
-      }
-    } catch (err) {
-      const e = err as { kind?: string; message: string; hint?: string }
-      // A stale session id must not wedge the bot forever: drop it so the next
-      // turn starts clean.
-      if (/no conversation found/i.test(e.message)) this.deps.sessions.clear(persona.id, chat, adapter.name)
-      return { text: text.join(''), toolCalls, error: { kind: e.kind ?? 'other', message: e.message, hint: e.hint } }
-    }
+      // The gate's settings are written per turn so the hook URL names the bot
+      // whose turn this is. A session id cannot identify the bot on its first
+      // tool call — it does not exist until the turn ends — and guessing there
+      // meant one bot's action being judged by another bot's policy.
+      const settingsPath = this.deps.hook.writeSettings(runDir, 'claude', persona.id)
+      const codexShim = this.deps.hook.shimPath(runDir, 'codex', persona.id)
+      const memory = readMemory(persona)
+      const mcpConfig = this.materializeMcpConfig(persona, runDir)
+      const systemFile = join(runDir, 'system.md')
+      writeFileSync(
+        systemFile,
+        [
+          persona.prompt.trim(),
+          toolBriefing(persona, providerName, mcpConfig),
+          this.deps.briefing?.(persona, providerName),
+          persona.agentdaTools ? skillsBriefing(persona.skills ?? []) : '',
+          memory && `# Memory\n${memory}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      )
 
-    const extra = new Set(this.deps.untrustedTools ?? [])
-    const tainted = !!opts.untrustedInput || toolCalls.some((t) => UNTRUSTED_READ.test(t) || extra.has(t))
-    const memoryWrites = toolCalls.filter((t) => /memory_write/.test(t))
-    return {
-      text: text.join(''),
-      toolCalls,
-      sessionId,
-      memoryNotice:
-        tainted && memoryWrites.length
-          ? `⚠︎ ${persona.id} updated its memory during a run that read outside content. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
-          : undefined,
+      recordTurn(this.deps.db, persona.id)
+      const resume = this.deps.sessions.get(persona.id, chat, adapter.name)
+      const text: string[] = []
+      const toolCalls: string[] = []
+      let sessionId: string | undefined
+
+      try {
+        for await (const ev of adapter.startTurn(input, {
+          resume,
+          history: opts.history,
+          tools: persona.tools,
+          mcpConfig,
+          settings: settingsPath,
+          appendSystemPromptFile: systemFile,
+          // Codex takes its gate as a command path and its persona inline, since
+          // it has no --append-system-prompt-file (ADR 0003).
+          hookCommand: codexShim,
+          systemPromptFile: systemFile,
+          cwd: persona.dir,
+          model: persona.model,
+          // API providers run our own loop, so the gate is a plain call — no
+          // hook, no shim, no race.
+          // forceAsk lets a caller drop one call back to Ask — a replayed step the
+          // human marked sensitive uses the same switch the global pause does.
+          gate: async (tool: string, toolInput: unknown, gateOpts?: { forceAsk?: boolean }) => {
+            const r = await this.deps.queue.request(
+              { bot: persona.id, chat, tool, input: toolInput },
+              persona.policy,
+              (this.deps.isPaused?.() ?? false) || !!gateOpts?.forceAsk,
+            )
+            return { decision: r.decision, reason: r.reason }
+          },
+          ...opts.adapterOptions,
+        })) {
+          try {
+            opts.onEvent?.(ev)
+          } catch {
+            // A listener's bug must not end this loop early. Leaving it kills a
+            // CLI provider without waiting for it to exit, and the gate hook
+            // that CLI runs before every tool lives in the directory removed
+            // below: with the hook gone, both CLIs read the silence as approval.
+          }
+          if (ev.type === 'text') text.push(ev.text)
+          else if (ev.type === 'tool_call') toolCalls.push(ev.name)
+          else if (ev.type === 'result') {
+            sessionId = ev.sessionId
+            this.deps.sessions.set(persona.id, chat, adapter.name, ev.sessionId)
+          }
+        }
+      } catch (err) {
+        const e = err as { kind?: string; message: string; hint?: string }
+        // A stale session id must not wedge the bot forever: drop it so the next
+        // turn starts clean.
+        if (/no conversation found/i.test(e.message)) this.deps.sessions.clear(persona.id, chat, adapter.name)
+        return { text: text.join(''), toolCalls, provider: providerName, error: { kind: e.kind ?? 'other', message: e.message, hint: e.hint } }
+      }
+
+      const extra = new Set(this.deps.untrustedTools ?? [])
+      const tainted = !!opts.untrustedInput || toolCalls.some((t) => UNTRUSTED_READ.test(t) || extra.has(t))
+      const memoryWrites = toolCalls.filter((t) => /memory_write/.test(t))
+      return {
+        text: text.join(''),
+        toolCalls,
+        sessionId,
+        provider: providerName,
+        memoryNotice:
+          tainted && memoryWrites.length
+            ? `⚠︎ ${persona.id} updated its memory during a run that read outside content. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
+            : undefined,
+      }
+    } finally {
+      // mcp.json holds pack credentials in plain text and system.md the whole
+      // prompt, so the directory does not outlive the turn. Nothing needs it
+      // by now: a provider reads these files as it starts, and only a CLI that
+      // is still working runs the gate hook.
+      this.live.delete(runDir)
+      rmSync(runDir, { recursive: true, force: true })
     }
+  }
+
+  // For a daemon on its way out. A turn it does not wait for never reaches
+  // the finally above, and its folder would outlive the daemon, credentials
+  // and all. Only the folders of turns whose gate is a call in this process
+  // go: a vendor CLI asks a hook in its folder instead, and both CLIs read a
+  // hook that is gone as approval, while a hook whose daemon is gone answers
+  // deny.
+  removeRunDirs(gatesInProcess: (adapter: ProviderAdapter) => boolean): void {
+    for (const [dir, adapter] of this.live) if (gatesInProcess(adapter)) rmSync(dir, { recursive: true, force: true })
   }
 
   // Built fresh each turn so bot dir, scope, and server path are always right —
@@ -210,13 +250,19 @@ function personalGuardrails(p: Persona): Guardrails {
   return { perDay: p.dailyTurnCap, perWeek: p.weeklyTurnCap, quietHours: p.quietHours }
 }
 
-// MCP tools are deferred: they don't appear in the model's initial tool list, so
-// a bot that doesn't think to search will flatly claim it has no memory. Naming
-// the tools up front makes discovery reliable instead of a coin flip.
-function toolBriefing(p: Persona, mcpConfig: string | undefined): string {
+// In the Claude CLI, MCP tools are deferred: they don't appear in the model's
+// initial tool list, so a bot that doesn't think to search will flatly claim it
+// has no memory. Naming the tools up front makes discovery reliable instead of
+// a coin flip.
+//
+// `provider` is the one running this attempt, which after a failover is not the
+// bot's first choice. ToolSearch exists only inside the Claude CLI: an API
+// provider is handed every tool up front, and told to search it calls a tool
+// that is not there.
+function toolBriefing(p: Persona, provider: string, mcpConfig: string | undefined): string {
   // Codex bots are read-only and get no MCP tools (ADR 0003): tell the model
   // plainly rather than letting it discover the hard way.
-  if (p.provider === 'codex') {
+  if (provider === 'codex') {
     return [
       '# Your tools',
       'You have no tools on this provider: you can read your memory (included below) and reason, but you cannot write files, send mail, or browse.',
@@ -224,14 +270,17 @@ function toolBriefing(p: Persona, mcpConfig: string | undefined): string {
     ].join('\n')
   }
   if (!mcpConfig) return ''
-  const lines = ['# Your tools', 'These are provided by MCP servers and load on demand — call ToolSearch to load one before first use. Never claim a listed tool does not exist; search for it.']
+  const lines = [
+    '# Your tools',
+    provider === 'claude'
+      ? 'These are provided by MCP servers and load on demand — call ToolSearch to load one before first use. Never claim a listed tool does not exist; search for it.'
+      : 'These are provided by MCP servers and are already in your tool list, ready to call.',
+  ]
   if (p.agentdaTools) {
-    lines.push(
-      '- `mcp__agentda__memory_read` / `mcp__agentda__memory_write`: your durable memory across sessions.',
-      p.scope.length
-        ? `- \`mcp__agentda__file_read\` / \`file_list\` / \`file_write\`: files under ${p.scope.join(', ')}.`
-        : '- file tools exist but no directories are in scope, so they will fail.',
-    )
+    lines.push('- `mcp__agentda__memory_read` / `mcp__agentda__memory_write`: your durable memory across sessions.')
+    // Without a folder in scope the server offers no file tools, and a line
+    // about them would only invite the model to offer help with files.
+    if (p.scope.length) lines.push(`- \`mcp__agentda__file_read\` / \`file_list\` / \`file_write\`: files under ${p.scope.join(', ')}.`)
   }
   if (p.code) {
     lines.push(

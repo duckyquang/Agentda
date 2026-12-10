@@ -18,6 +18,9 @@ export interface PackServer {
   env?: Record<string, string>
   // Environment variables the user must have set for this server to work.
   envRequired: string[]
+  // Ones it reads only when set, such as where to keep its data. A server the
+  // API loop starts gets the machine's settings and what its pack names.
+  envOptional?: string[]
   readOnly: string[] // tools that only read: safe to auto-approve
   outbound: string[] // tools that send, post, buy, or write to someone else
 }
@@ -44,6 +47,7 @@ export function loadPack(dir: string): Pack {
     args: strings(s.args),
     env: s.env && typeof s.env === 'object' ? (s.env as Record<string, string>) : undefined,
     envRequired: strings(s.env_required),
+    envOptional: strings(s.env_optional),
     readOnly: strings(s.read_only),
     outbound: strings(s.outbound),
   }))
@@ -99,7 +103,7 @@ export function packGrants(packs: Pack[], env: NodeJS.ProcessEnv = process.env):
         command: s.command,
         args: s.args,
         env: {
-          ...Object.fromEntries(s.envRequired.filter((k) => env[k]).map((k) => [k, env[k] as string])),
+          ...Object.fromEntries([...s.envRequired, ...(s.envOptional ?? [])].filter((k) => env[k]).map((k) => [k, env[k] as string])),
           ...s.env,
         },
       }
@@ -147,7 +151,8 @@ export function withPacks(persona: Persona, available: Pack[], env: NodeJS.Proce
     if (missing.length) {
       // Attaching a server whose credentials are absent gets you a bot that
       // insists its tools are broken. Say which variable, and leave it off.
-      notices.push(`${pack.id} needs ${missing.join(', ')} in the environment — not attached`)
+      // Not "in the environment": the daemon's secret store supplies it too.
+      notices.push(`${pack.id} needs ${missing.join(', ')}, so it is not attached`)
       continue
     }
     chosen.push(pack)

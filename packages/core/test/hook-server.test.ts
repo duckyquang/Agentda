@@ -1,8 +1,13 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { execFile, spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { ApprovalQueue, type BotPolicy, defaultPolicy, HookServer, openDb } from '../src/index'
+
+// SYNTHETIC: the bots, sessions and calls are made up. The gate server and the
+// shim it writes run for real on loopback.
 
 // The gate has to know WHICH bot is asking. It cannot learn that from the
 // session id: a session id is only known to us once a turn produces a result,
@@ -21,8 +26,16 @@ afterEach(async () => {
   open = undefined
 })
 
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+const tmp = (prefix: string) => {
+  const root = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(root)
+  return root
+}
+
 async function gate() {
-  const db = openDb(join(mkdtempSync(join(tmpdir(), 'agentda-hook-')), 'd.db'))
+  const db = openDb(join(tmp('agentda-hook-'), 'd.db'))
   const asked: string[] = []
   const queue = new ApprovalQueue(db, { timeoutMs: 500, ask: (r) => void asked.push(`${r.bot}/${r.chat}`) })
   const seen = new Map<string, string>() // what the daemon knows: nothing, on a first call
@@ -77,7 +90,7 @@ describe('the gate knows which bot is asking', () => {
 
   it('bakes the bot into the settings file each turn hands its CLI', async () => {
     const g = await gate()
-    const dir = mkdtempSync(join(tmpdir(), 'agentda-settings-'))
+    const dir = tmp('agentda-settings-')
     const settings = g.hook.writeSettings(dir, 'claude', 'scout')
     expect(readFileSync(join(dir, 'gate-claude.mjs'), 'utf8')).toContain(`/hook/secret/claude/scout`)
     expect(readFileSync(settings, 'utf8')).toContain('gate-claude.sh')
@@ -89,7 +102,7 @@ describe('the gate knows which bot is asking', () => {
     // filename, so the codex call replaced the file `claude --settings` was
     // given — and Claude then ran the codex shim, whose way of saying
     // "approved" is to print nothing, which is also what a broken shim does.
-    const dir = mkdtempSync(join(tmpdir(), 'agentda-settings-'))
+    const dir = tmp('agentda-settings-')
     const claude = g.hook.writeSettings(dir, 'claude', 'scout')
     g.hook.shimPath(dir, 'codex', 'scout')
     expect(readFileSync(claude, 'utf8')).toContain('gate-claude.sh')
@@ -98,9 +111,16 @@ describe('the gate knows which bot is asking', () => {
 
   it('survives a bot id that is not URL-safe, since bot.toml is hand-written', async () => {
     const g = await gate()
-    const dir = mkdtempSync(join(tmpdir(), 'agentda-settings-'))
+    const dir = tmp('agentda-settings-')
     g.hook.writeSettings(dir, 'codex', 'odd/name')
     expect(readFileSync(join(dir, 'gate-codex.mjs'), 'utf8')).toContain('odd%2Fname')
+  })
+
+  it('denies a call whose bot is not valid percent-encoding, rather than throwing where nothing catches it', async () => {
+    const g = await gate()
+    const verdict = await (await g.call('claude/%E0%A4%A')).json()
+    expect(verdict.hookSpecificOutput.permissionDecision).toBe('deny')
+    expect(g.asked).toEqual([])
   })
 
   it('still answers codex in its own dialect', async () => {
@@ -109,5 +129,80 @@ describe('the gate knows which bot is asking', () => {
     // turns into silence — a dead server has to stay a deny.
     const res = await g.call('codex/chief')
     expect(await res.text()).toBe('AGENTDA_ALLOW')
+  })
+
+  // A daemon that stops leaves a vendor CLI's run folder behind on purpose, so
+  // the CLI meets a dead gate. It waits for the hook to exit, and the hook's
+  // own deadline is as long as the CLI's: 31 s here, 30.5 min by default.
+  it('says deny and exits at once when the daemon is gone, since the CLI waits for its hook to finish', async () => {
+    const g = await gate()
+    const dir = tmp('agentda-settings-')
+    g.hook.writeSettings(dir, 'claude', 'chief')
+    g.hook.shimPath(dir, 'codex', 'chief')
+    await g.hook.close()
+    open = undefined
+    for (const provider of ['claude', 'codex']) {
+      const started = Date.now()
+      const r = spawnSync(join(dir, `gate-${provider}.sh`), [], { input: JSON.stringify({ session_id: 's', tool_name: 'Write' }), encoding: 'utf8', timeout: 10_000 })
+      expect(r.status, provider).toBe(0)
+      expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, provider).toBe('deny')
+      expect(Date.now() - started, provider).toBeLessThan(5000)
+    }
+  }, 30_000)
+
+  it('still waits as long as the person takes to answer, since the request under way holds it open', async () => {
+    const db = openDb(join(tmp('agentda-hook-'), 'd.db'))
+    const queue: ApprovalQueue = new ApprovalQueue(db, {
+      timeoutMs: 5000,
+      ask: (r) => void setTimeout(() => queue.settle(r.id, { decision: 'allow', source: 'human-tap' }), 1500),
+    })
+    const hook = new HookServer(queue, () => ({ bot: 'chief', chat: 'c', policy: { ...defaultPolicy('ask'), grants: ['Write'] }, paused: false }), 'secret')
+    open = hook
+    await hook.listen()
+    const dir = tmp('agentda-settings-')
+    const started = Date.now()
+    const [claude, codex] = await Promise.all(
+      (['claude', 'codex'] as const).map((provider) => {
+        hook.writeSettings(dir, provider, 'chief')
+        return new Promise<string>((resolve, reject) => {
+          const child = execFile(join(dir, `gate-${provider}.sh`), [], { timeout: 10_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+          child.stdin!.end(JSON.stringify({ session_id: 's', tool_name: 'Write', tool_input: {} }))
+        })
+      }),
+    )
+    expect(JSON.parse(claude).hookSpecificOutput.permissionDecision).toBe('allow')
+    expect(codex).toBe('') // approval is silence on codex
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1500)
+  }, 30_000)
+
+  // A payload arrives in as many reads as the pipe or the socket cuts it into,
+  // and a cut can fall inside a character. The card and the audit log have to
+  // show the call that runs, not U+FFFD where the cut fell.
+  const payload = Buffer.from(JSON.stringify({ session_id: 's', tool_name: 'Write', tool_input: { content: 'Tiếng Việt' } }))
+  const cut = payload.findIndex((b) => b > 0x7f) + 1
+  const written = (db: ReturnType<typeof openDb>) =>
+    JSON.parse((db.prepare('SELECT input_json FROM audit_log ORDER BY id DESC LIMIT 1').get() as { input_json: string }).input_json)
+
+  it('keeps a character the pipe cut in two whole, so the card shows the call that runs', async () => {
+    const g = await gate()
+    const dir = tmp('agentda-settings-')
+    g.hook.writeSettings(dir, 'claude', 'chief')
+    await new Promise<string>((resolve, reject) => {
+      const child = execFile(join(dir, 'gate-claude.sh'), [], { timeout: 10_000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)))
+      child.stdin!.write(payload.subarray(0, cut))
+      setTimeout(() => child.stdin!.end(payload.subarray(cut)), 1000) // after the shim's first read
+    })
+    expect(written(g.db)).toEqual({ content: 'Tiếng Việt' })
+  }, 30_000)
+
+  it('keeps a character the socket cut in two whole, so the card shows the call that runs', async () => {
+    const g = await gate()
+    await new Promise<void>((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${g.port}/hook/secret/claude/chief`, { method: 'POST' }, (res) => res.resume().on('end', resolve))
+      req.on('error', reject)
+      req.write(payload.subarray(0, cut))
+      setTimeout(() => req.end(payload.subarray(cut)), 200)
+    })
+    expect(written(g.db)).toEqual({ content: 'Tiếng Việt' })
   })
 })

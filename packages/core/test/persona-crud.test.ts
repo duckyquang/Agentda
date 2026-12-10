@@ -1,10 +1,30 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { appendRoutine, archivePersona, createPersona, loadPersona, loadPersonas, setConfigValues, updatePersona } from '../src/index'
+import { fileURLToPath } from 'node:url'
+import { afterAll, describe, expect, it } from 'vitest'
+import {
+  appendRoutine,
+  archivePersona,
+  createPersona,
+  installPersona,
+  loadPersona,
+  loadPersonas,
+  readMemory,
+  setConfigValues,
+  updatePersona,
+  writeMemory,
+} from '../src/index'
 
-const botsDir = () => mkdtempSync(join(tmpdir(), 'agentda-bots-'))
+const roots: string[] = []
+afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
+const tmp = (prefix: string) => {
+  const root = mkdtempSync(join(tmpdir(), prefix))
+  roots.push(root)
+  return root
+}
+const botsDir = () => tmp('agentda-bots-')
+const examples = fileURLToPath(new URL('../../../examples/bots', import.meta.url))
 
 describe('creating and editing a bot from the app', () => {
   it('creates a directory a human can read, and loads it straight back', () => {
@@ -85,6 +105,82 @@ describe('creating and editing a bot from the app', () => {
     expect(src).toContain('model_notes = "b"')
   })
 
+  it('edits the bot\'s own key, not one of the same name inside a routine', () => {
+    const bots = botsDir()
+    const cfg = join(bots, 'chief', 'bot.toml')
+    createPersona(bots, { id: 'chief' })
+    // The bot has no name line, so it goes by its id. The routine's label is
+    // a key the loader ignores, and it is the user's to keep.
+    const routine = '[[routines]]\nid = "am"\nname = "Morning brief"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n'
+    const written = `id = "chief"\nmode = "ask"\n\n${routine}`
+    writeFileSync(cfg, written)
+
+    expect(updatePersona(loadPersona(join(bots, 'chief')), { name: 'Chief of Staff' }).name).toBe('Chief of Staff')
+    expect(readFileSync(cfg, 'utf8')).toBe(`id = "chief"\nmode = "ask"\n\nname = "Chief of Staff"\n${routine}`)
+
+    setConfigValues(cfg, { name: null })
+    expect(readFileSync(cfg, 'utf8')).toBe(written)
+    // Nothing of the bot's is left to clear, and the routine's is not it.
+    setConfigValues(cfg, { name: null })
+    expect(readFileSync(cfg, 'utf8')).toBe(written)
+  })
+
+  it('still mends a line the user broke by hand, though the file no longer parses', () => {
+    const bots = botsDir()
+    const cfg = join(bots, 'chief', 'bot.toml')
+    const p = createPersona(bots, { id: 'chief' })
+    // A model typed without its quotes. The daemon holds the bot as it loaded
+    // it, so the app can still send the edit that puts the line right.
+    writeFileSync(cfg, 'id = "chief"\nmodel = llama3.1:8b\n')
+    expect(() => loadPersona(join(bots, 'chief'))).toThrow()
+
+    expect(updatePersona(p, { model: 'llama3.1:8b' }).model).toBe('llama3.1:8b')
+    expect(readFileSync(cfg, 'utf8')).toBe('id = "chief"\nmodel = "llama3.1:8b"\n')
+  })
+
+  it('replaces the whole of an array the user spread over several lines', () => {
+    // Both shipped examples write auto_approve one tool to a line. Replacing
+    // only the line that opens the array left the rest behind, and a bot.toml
+    // that no longer parsed.
+    for (const id of ['scout', 'coder']) {
+      const bots = botsDir()
+      cpSync(join(examples, id), join(bots, id), { recursive: true })
+      const before = loadPersona(join(bots, id))
+      expect(before.policy.autoApprove.length, id).toBeGreaterThan(1)
+
+      const after = updatePersona(before, { autoApprove: ['mcp__agentda__memory_read'] })
+      expect(after.policy.autoApprove, id).toEqual(['mcp__agentda__memory_read'])
+      expect(after.policy.alwaysAsk, id).toEqual(before.policy.alwaysAsk)
+      expect(after.dailyTurnCap, id).toBe(before.dailyTurnCap)
+    }
+  })
+
+  it('finds where such an array really ends, whatever brackets sit in its strings and comments', () => {
+    const bots = botsDir()
+    const cfg = join(bots, 'chief', 'bot.toml')
+    createPersona(bots, { id: 'chief' })
+    writeFileSync(
+      cfg,
+      [
+        'id = "chief"',
+        'auto_approve = [',
+        '  "mcp__odd__[tool]",  # a ] in a comment, and an apostrophe: don\'t',
+        "  'mcp__lit]eral',",
+        '  "mcp__esc\\"aped]",',
+        ']',
+        'scope = [ # and a [ in this one',
+        '  "/tmp/a",',
+        ']',
+        'mode = "auto" # stays',
+        '',
+      ].join('\n'),
+    )
+    expect(loadPersona(join(bots, 'chief')).policy.autoApprove).toHaveLength(3)
+
+    setConfigValues(cfg, { auto_approve: ['mcp__agentda__memory_read'], scope: null })
+    expect(readFileSync(cfg, 'utf8')).toBe('id = "chief"\nauto_approve = ["mcp__agentda__memory_read"]\nmode = "auto" # stays\n')
+  })
+
   it('drops patch keys it does not recognise instead of writing them out', () => {
     const bots = botsDir()
     const p = createPersona(bots, { id: 'chief' })
@@ -135,6 +231,74 @@ describe('creating and editing a bot from the app', () => {
     const p = createPersona(bots, { id: 'scout' })
     const one = appendRoutine(p, { id: 'pay', cron: '0 9 * * 1', prompt: 'pay' })
     expect(() => appendRoutine(one, { id: 'pay', cron: '0 10 * * 1', prompt: 'pay again' })).toThrow(/already has a routine/)
+  })
+})
+
+// A template as it looks after somebody has run a bot straight out of it: the
+// four parts of a bot, plus state that belongs to that run.
+function template(botToml = 'id = "assistant"\nname = "Assistant"\npacks = ["github", "gmail"]\n') {
+  const dir = join(tmp('agentda-template-'), 'template')
+  mkdirSync(join(dir, 'memory'), { recursive: true })
+  mkdirSync(join(dir, 'skills', 'triage'), { recursive: true })
+  mkdirSync(join(dir, 'browser-profile'))
+  writeFileSync(join(dir, 'bot.toml'), botToml)
+  writeFileSync(join(dir, 'prompt.md'), 'You help with GitHub and Google.')
+  writeFileSync(join(dir, 'memory', 'notes.md'), 'nothing yet')
+  writeFileSync(join(dir, 'skills', 'triage', 'SKILL.md'), 'How to triage an inbox.')
+  writeFileSync(join(dir, 'browser-profile', 'Cookies'), 'a logged-in session')
+  return dir
+}
+
+describe('installing a bot from a template', () => {
+  it('copies the bot under the id the template names, into a bots folder that need not exist yet', () => {
+    const bots = join(botsDir(), 'not', 'made', 'yet')
+    const p = installPersona(template(), bots)
+    expect(p).toMatchObject({
+      id: 'assistant',
+      name: 'Assistant',
+      dir: join(bots, 'assistant'),
+      prompt: 'You help with GitHub and Google.',
+      packs: ['github', 'gmail'],
+    })
+    expect(p.skills.map((s) => s.name)).toEqual(['triage'])
+    expect(readMemory(p)).toContain('nothing yet')
+    expect(loadPersonas(bots).map((x) => x.id)).toEqual(['assistant'])
+  })
+
+  it('leaves behind what is not part of a bot, like the browser profile of whoever ran the template', () => {
+    const bots = botsDir()
+    installPersona(template(), bots)
+    expect(readdirSync(join(bots, 'assistant')).sort()).toEqual(['bot.toml', 'memory', 'prompt.md', 'skills'])
+  })
+
+  it('takes a template that is nothing more than a bot.toml', () => {
+    const tpl = join(botsDir(), 'bare')
+    mkdirSync(tpl)
+    writeFileSync(join(tpl, 'bot.toml'), 'id = "bare"\n')
+    const bots = botsDir()
+    expect(installPersona(tpl, bots).id).toBe('bare')
+    expect(readdirSync(join(bots, 'bare'))).toEqual(['bot.toml'])
+  })
+
+  it('hands over a copy: editing the installed bot leaves the template as it was', () => {
+    const tpl = template()
+    updatePersona(installPersona(tpl, botsDir()), { name: 'Mine', prompt: 'changed' })
+    expect(loadPersona(tpl)).toMatchObject({ name: 'Assistant', prompt: 'You help with GitHub and Google.' })
+  })
+
+  it('refuses to install over a bot that is already there, and leaves that bot alone', () => {
+    const bots = botsDir()
+    const tpl = template()
+    const first = installPersona(tpl, bots)
+    writeMemory(first, 'notes', 'what the user taught it')
+    expect(() => installPersona(tpl, bots)).toThrow('a bot called assistant already exists')
+    expect(readMemory(first)).toContain('what the user taught it')
+  })
+
+  it('refuses a template whose id would put the copy outside the bots folder', () => {
+    const bots = join(botsDir(), 'bots')
+    expect(() => installPersona(template('id = "../escaped"\n'), bots)).toThrow(/bot id must be/)
+    expect(existsSync(join(bots, '..', 'escaped'))).toBe(false)
   })
 })
 

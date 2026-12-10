@@ -9,5 +9,7 @@ name = "thinking"
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-sequential-thinking"]
 env_required = []
+# "true" stops the server writing each thought to its stderr.
+env_optional = ["DISABLE_THOUGHT_LOGGING"]
 read_only = ["sequentialthinking"]
 outbound = []

@@ -12,8 +12,8 @@ import type { BotPolicy } from './gate'
 // PreToolUse hook. The CLI runs the hook as a subprocess and WAITS for it, so a
 // hook that blocks blocks the tool call — that is what makes a human-in-the-loop
 // gate possible at all. The hook itself must be a command, so we ship a tiny
-// curl-based shim that POSTs the hook payload to this loopback server and prints
-// whatever verdict comes back.
+// shim that POSTs the hook payload to this loopback server and prints whatever
+// verdict comes back.
 //
 // Loopback-only + a per-run secret in the URL path: anything else on the machine
 // could otherwise answer approvals.
@@ -45,8 +45,8 @@ export class HookServer {
         return
       }
       const provider = match[1] as 'claude' | 'codex'
-      const bot = match[2] ? decodeURIComponent(match[2]) : undefined
       let body = ''
+      req.setEncoding('utf8') // keeps a character split between two reads whole
       req.on('data', (c) => {
         if (body.length < 1_000_000) body += c
       })
@@ -54,7 +54,9 @@ export class HookServer {
         let verdict: { decision: 'allow' | 'deny'; reason?: string }
         try {
           const payload = JSON.parse(body)
-          const ctx = this.resolveContext(payload.session_id, bot)
+          // Decoded in here: a malformed escape throws, and outside this try
+          // nothing would catch it short of the daemon going down.
+          const ctx = this.resolveContext(payload.session_id, match[2] ? decodeURIComponent(match[2]) : undefined)
           const r = await this.queue.request(
             { bot: ctx.bot, chat: ctx.chat, tool: payload.tool_name, input: payload.tool_input },
             ctx.policy,
@@ -71,7 +73,7 @@ export class HookServer {
         // On Codex an approval is expressed as silence, but "silence" is also
         // what a failed shim produces — so the server answers with an explicit
         // ALLOW marker and the shim turns that into silence. Anything else,
-        // including a dead server or a broken curl, stays a deny.
+        // including a dead server or a broken shim, stays a deny.
         if (provider === 'codex' && verdict.decision === 'allow') {
           res.writeHead(200, { 'content-type': 'text/plain' }).end('AGENTDA_ALLOW')
           return
@@ -125,7 +127,8 @@ export class HookServer {
     // audit log, which is exactly the hole this product exists to close.
     writeFileSync(
       client,
-      `const DENY = ${JSON.stringify(
+      `import { request } from 'node:http'
+const DENY = ${JSON.stringify(
         JSON.stringify({
           hookSpecificOutput: {
             hookEventName: 'PreToolUse',
@@ -135,20 +138,31 @@ export class HookServer {
         }),
       )}
 let body = ''
+process.stdin.setEncoding('utf8') // keeps a character split between two reads whole
 process.stdin.on('data', (c) => (body += c))
 process.stdin.on('end', async () => {
   try {
-    const ctl = new AbortController()
-    const t = setTimeout(() => ctl.abort(), ${timeoutSec * 1000})
-    const res = await fetch(${JSON.stringify(url)}, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body,
-      signal: ctl.signal,
+    // node:http, not fetch: fetch gives up on a reply that has not started
+    // within five minutes, so a card answered after that was denied here
+    // while the queue recorded the person's allow.
+    //
+    // The deadline is the socket's own timer, which does not hold the process
+    // open. One that did kept a shim whose daemon had gone alive for the whole
+    // deadline after it printed deny, and the CLI waits that long for its hook
+    // to exit.
+    const text = await new Promise((resolve, reject) => {
+      const req = request(${JSON.stringify(url)}, { method: 'POST', headers: { 'content-type': 'application/json' }, timeout: ${timeoutSec * 1000} }, (res) => {
+        let text = ''
+        res.setEncoding('utf8')
+        res.on('data', (c) => (text += c))
+        res.on('end', () => resolve(res.statusCode === 200 ? text : ''))
+        res.on('error', reject)
+      })
+      req.on('timeout', () => req.destroy(new Error('timed out')))
+      req.on('error', reject)
+      req.end(body)
     })
-    clearTimeout(t)
-    const text = await res.text()
-    if (!res.ok || !text) return process.stdout.write(DENY)
+    if (!text) return process.stdout.write(DENY)
     ${provider === 'codex' ? "if (text === 'AGENTDA_ALLOW') return // approval is silence on codex" : ''}
     process.stdout.write(text)
   } catch {

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ApprovalQueue, type ApprovalRequest } from '../src/approvals'
 import { openDb } from '../src/db'
 import { defaultPolicy, type Mode } from '../src/gate'
@@ -9,7 +9,11 @@ import { defaultPolicy, type Mode } from '../src/gate'
 // Grant everything: these tests are about approval, not availability.
 const grantAll = (mode: Mode = 'ask') => ({ ...defaultPolicy(mode), grants: ['*'] })
 
-const dir = mkdtempSync(join(tmpdir(), 'agentda-approvals-'))
+// Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
+let dir: string
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), 'agentda-approvals-'))
+})
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 let n = 0

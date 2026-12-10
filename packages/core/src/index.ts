@@ -1,5 +1,6 @@
 export { SessionStore } from './store'
 export { openDb, type Db } from './db'
+export { ChatLog, type ChatMessage } from './chatlog'
 export { type BotPolicy, type DecisionSource, decide, defaultPolicy, type GateOutcome, matches, type Mode } from './gate'
 export { type ApprovalRequest, ApprovalQueue, type Resolution } from './approvals'
 export { HookServer } from './hook-server'
@@ -19,6 +20,7 @@ export {
   appendRoutine,
   archivePersona,
   createPersona,
+  installPersona,
   loadPersona,
   loadPersonas,
   memoryDir,
@@ -59,6 +61,7 @@ export {
   withPacks,
 } from './packs'
 export { TokenStore } from './tokens'
+export { SecretStore } from './secrets'
 export {
   failoverNotice,
   type FailoverStep,
@@ -73,6 +76,10 @@ export { DEFAULT_HANDOFF_CAP, type Handoff, handoffCount, parseHandoffs, recordH
 export type AgentEvent =
   | { type: 'text'; text: string } // streamed assistant text delta
   | { type: 'tool_call'; name: string; input: unknown }
+  // After a tool_call, when the adapter runs tools itself and so knows how it
+  // went. ok is false for a refusal as well as a failure. The CLI adapters run
+  // tools inside the vendor binary and never send it.
+  | { type: 'tool_result'; name: string; ok: boolean }
   | {
       // Yielded only for successful turns; failures arrive as a thrown
       // AdapterError, so there is exactly one failure signal.

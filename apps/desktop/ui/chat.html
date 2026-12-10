@@ -302,6 +302,8 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 }
 
 .turn { display: flex; flex-direction: column; gap: 14px; }
+/* A yes drawn in a turn has the room the person's words have between turns. */
+.turn > .me, .turn > .me + * { margin-top: 6px; }
 .reply { overflow-wrap: anywhere; }
 /* Resets that weigh no more than the spacing after them, so a list or a quote
    after a paragraph is spaced like any other block. */
@@ -473,6 +475,7 @@ dialog::backdrop { background: var(--veil); }
   .bar-actions .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .bar-actions .icon { width: 20px; height: 20px; }
   .list { padding: 20px 16px 16px; gap: 18px; }
+  .turn > .me, .turn > .me + * { margin-top: 4px; }
   .composer-wrap { padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
   .composer { padding-left: 16px; }
   .card { padding: 16px 16px 18px; }
@@ -1551,7 +1554,12 @@ function addMessage(m, { quietly = false } = {}) {
     // Drawn already if the send was answered first; otherwise drawn here.
     el = (meta.clientId && drafts.get(meta.clientId)) || bubble(m.text)
     drafts.delete(meta.clientId)
-    if (!el.isConnected) list.append(el)
+    // An answer to a card in a turn still running goes under that card, moved
+    // there if it was drawn at the end: below the reply it let through, a yes
+    // reads as the answer to whatever the reply ends by asking.
+    const t = cards.get(meta.answers)?.turn
+    if (t && !t.ended) inTurn(t, el)
+    else if (!el.isConnected) list.append(el)
   } else if (m.role === 'bot') {
     el = h('div', { class: 'reply' }, h('p', { class: 'vh' }, `${botName(true)} said:`), markdown(m.text))
     const t = meta.turn && turns.get(meta.turn)

@@ -308,6 +308,44 @@ async function holdRead(p: Page) {
 // A turn's steps as drawn: what each says, and where it stands.
 const steps = (turn: Locator) => turn.locator('.step').evaluateAll((els) => els.map((li) => [li.querySelector('.what')?.textContent, (li as HTMLElement).dataset.state]))
 
+// The thread as a reader meets it, top to bottom: what each side said, each
+// note, and each card by its title or by the line it settled to.
+const inOrder = (p: Page) =>
+  p.locator('#list').evaluate((list) =>
+    [...list.querySelectorAll('.me, .reply, .note, article.card h2, details.done > summary')].map((el) => {
+      const shown = [...el.childNodes].filter((n) => !(n instanceof Element && n.matches('.vh, svg'))).map((n) => n.textContent).join('')
+      return el.matches('.me') ? `you: ${shown}` : el.matches('.reply') ? `reply: ${shown}` : shown
+    }),
+  )
+
+// The newest thing the person said, as logged.
+const lastSaid = () => chatLog.list(BOT, CHAT).filter((m) => m.role === 'user').at(-1)!
+
+// The last thing in the thread, and not inside a turn.
+const lastInThread = (el: Element) => el.parentElement?.id === 'list' && !el.nextElementSibling
+
+// Asked for in words, a note's card comes up in the turn that answers.
+async function askForNote(request: string, content: string) {
+  await page.locator('#input').fill(request)
+  await page.locator('#input').press('Enter')
+  await page.locator('.me[data-id]', { hasText: request }).waitFor()
+  const t = startTurn()
+  t.act('tool', { name: 'mcp__agentda__memory_write', input: { file: 'team.md', content } })
+  const { decided, id } = await ask('mcp__agentda__memory_write', { file: 'team.md', content })
+  const card = page.locator('.turn').last().locator('article.card', { hasText: content })
+  await card.waitFor()
+  return { t, decided, id, card }
+}
+
+// What the turn says once the note is saved, and its end.
+async function finish(t: ReturnType<typeof startTurn>, reply: string) {
+  t.act('tool-done', { name: 'mcp__agentda__memory_write', ok: true })
+  const m = log('bot', reply, { turn: t.id, tools: [{ name: 'mcp__agentda__memory_write', ok: true }] })
+  t.end()
+  await page.locator(`.reply[data-id="${m.id}"]`).waitFor()
+  return m
+}
+
 beforeAll(async () => {
   if (!live) return
   dir = mkdtempSync(join(tmpdir(), 'agentda-chat-ui-'))
@@ -346,13 +384,15 @@ beforeAll(async () => {
         return cleared
       },
     },
-    // What sendToBot does: log the message, offer it to the card it was typed
-    // at (the newest when none is named), and only then hand it to a turn. A
-    // card it answers notes itself, as any card does.
+    // What sendToBot does: offer the words to the card they were typed at (the
+    // newest when none is named), log them, with that card's id if they
+    // answered it, and only then hand them to a turn. A card they answer notes
+    // itself after them, as any card does, once its answer's promise goes on.
     send: (_bot, text, opts) => {
       sent.push({ text, clientId: opts?.clientId, card: opts?.card, literal: opts?.literal })
-      log('user', text, opts?.clientId ? { clientId: opts.clientId } : undefined)
-      if (!opts?.literal) queue.answerByText(text, { chat: CHAT, card: opts?.card }, 'desktop')
+      const answered = opts?.literal ? undefined : queue.answerByText(text, { chat: CHAT, card: opts?.card }, 'desktop')
+      const meta = { ...(opts?.clientId && { clientId: opts.clientId }), ...(answered && { answers: answered.id }) }
+      log('user', text, Object.keys(meta).length ? meta : undefined)
     },
     voiceNote: async () => '',
     setMode: () => {},
@@ -851,6 +891,176 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // The daemon's own words are for other readers of the log.
     expect(await fresh.getByText('mcp__agentda__memory_write').count()).toBe(0)
     await fresh.close()
+  })
+
+  // A yes that answered a card is logged with the card's id. Drawn at the
+  // end, below the reply it let through, it reads as the answer to whatever
+  // that reply ends by asking.
+  it('draws a yes that answered a card under it, in its running turn and above the reply, when the yes’s event comes before the answer to the send', async () => {
+    const { t, decided } = await askForNote('Remember that my manager is Lena Park.', 'Manager: Lena Park')
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/api/send', async (route) => {
+      const res = await route.fetch()
+      await held
+      await route.fulfill({ response: res })
+    })
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    // Drawn from its event while the answer to the send still waits.
+    await page.locator(`.me[data-id="${lastSaid().id}"]`).waitFor()
+    release()
+    await expect.poll(() => page.locator('#input').inputValue()).toBe('')
+    await page.unroute('**/api/send')
+    await finish(t, 'Saved. Is there anyone else on the team I should note?')
+    expect((await inOrder(page)).slice(-4)).toEqual([
+      'you: Remember that my manager is Lena Park.',
+      'Approved by your reply · Save note · Memory',
+      'you: yes',
+      'reply: Saved. Is there anyone else on the team I should note?',
+    ])
+  })
+
+  it('moves a yes drawn at the end, when the answer to the send came first, under its card once its event says which card it answered', async () => {
+    const { t, decided } = await askForNote('Remember that my dentist is Dr. Okafor.', 'Dentist: Dr. Okafor')
+    // Answered before the daemon has the words, so their event comes after:
+    // the test hands them on, as a stream running late would bring them.
+    let asked!: (body: { text: string; clientId: string; card?: string }) => void
+    const posted = new Promise<{ text: string; clientId: string; card?: string }>((r) => (asked = r))
+    await page.route('**/api/send', (route) => {
+      asked(route.request().postDataJSON())
+      return route.fulfill({ status: 202, contentType: 'application/json', body: JSON.stringify({ accepted: true }) })
+    })
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    const body = await posted
+    await expect.poll(() => page.locator('#input').inputValue()).toBe('')
+    await page.unroute('**/api/send')
+    expect(await page.locator('#list > :last-child').evaluate((el) => el.matches('.me:not([data-id])'))).toBe(true)
+    deps.send(BOT, body.text, { clientId: body.clientId, card: body.card })
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    await page.locator(`.me[data-id="${lastSaid().id}"]`).waitFor()
+    await finish(t, 'Saved. Do you want a reminder before your next visit?')
+    expect((await inOrder(page)).slice(-4)).toEqual([
+      'you: Remember that my dentist is Dr. Okafor.',
+      'Approved by your reply · Save note · Memory',
+      'you: yes',
+      'reply: Saved. Do you want a reminder before your next visit?',
+    ])
+  })
+
+  // A turn is spaced for what the assistant does, more tightly than the
+  // thread is between who speaks.
+  it('gives a yes drawn in a turn the room the person’s words have outside one, on a phone too', async () => {
+    const { t, decided } = await askForNote('Remember that our designer is Mia Chen.', 'Designer: Mia Chen')
+    const asked = lastSaid()
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    const yes = lastSaid()
+    await finish(t, 'Saved. Anyone else?')
+    const room = () =>
+      page.evaluate(
+        ([asked, yes]) => {
+          const space = (a: Element, b: Element) => Math.round(b.getBoundingClientRect().top - a.getBoundingClientRect().bottom)
+          const before = document.querySelector(`.me[data-id="${asked}"]`)!
+          const given = document.querySelector(`.turn > .me[data-id="${yes}"]`)!
+          return [space(before, before.nextElementSibling!), space(given.previousElementSibling!, given), space(given, given.nextElementSibling!)]
+        },
+        [asked.id, yes.id],
+      )
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 860 })
+      const [between, above, below] = await room()
+      expect([above, below]).toEqual([between, between])
+    }
+    await page.setViewportSize({ width: 1280, height: 860 })
+  })
+
+  // By then the card is closed and not drawn, so nothing says where else the
+  // yes would go.
+  it('draws a yes that answered a card where the log has it on a page opened later, mid-turn or after it', async () => {
+    const { t, decided } = await askForNote('Remember that my gym days are Tuesdays.', 'Gym: Tuesdays')
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    await fresh.locator(`.me[data-id="${lastSaid().id}"]`).waitFor()
+    const m = await finish(t, 'Saved. Shall I put Tuesdays in your calendar too?')
+    await fresh.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    expect(chatLog.list(BOT, CHAT).slice(-4).map((x) => `${x.role}: ${x.text}`)).toEqual([
+      'user: Remember that my gym days are Tuesdays.',
+      'user: yes',
+      'note: Approved — mcp__agentda__memory_write.',
+      'bot: Saved. Shall I put Tuesdays in your calendar too?',
+    ])
+    const logged = [
+      'you: Remember that my gym days are Tuesdays.',
+      'you: yes',
+      'Approved by your reply · Save note · Memory',
+      'reply: Saved. Shall I put Tuesdays in your calendar too?',
+    ]
+    expect((await inOrder(fresh)).slice(-4)).toEqual(logged)
+    await fresh.reload()
+    await fresh.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    expect((await inOrder(fresh)).slice(-4)).toEqual(logged)
+    await fresh.close()
+  })
+
+  it('draws words typed at a card that don’t answer it at the end of the thread, below the running turn, since they are for the model', async () => {
+    const { t, decided, id, card } = await askForNote('Remember that our designer is Sam Ortiz.', 'Designer: Sam Ortiz')
+    await page.locator('#input').fill('What does this do?')
+    await page.locator('#input').press('Enter')
+    await expect.poll(() => sent.at(-1)).toMatchObject({ text: 'What does this do?', card: id })
+    const words = page.locator(`.me[data-id="${lastSaid().id}"]`)
+    await words.waitFor()
+    expect(await words.evaluate(lastInThread)).toBe(true)
+    expect(queue.open().map((r) => r.id)).toContain(id)
+    await card.getByRole('button', { name: 'Deny' }).click()
+    await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
+    const m = log('bot', 'All right, I won’t save it.', { turn: t.id, tools: [{ name: 'mcp__agentda__memory_write', ok: false }] })
+    t.end()
+    await page.locator(`.reply[data-id="${m.id}"]`).waitFor()
+    expect((await inOrder(page)).slice(-4)).toEqual([
+      'you: Remember that our designer is Sam Ortiz.',
+      'Denied · Save note · Memory',
+      'reply: All right, I won’t save it.',
+      'you: What does this do?',
+    ])
+  })
+
+  // Only the card's own turn, and only while it runs, takes the yes.
+  it('draws a yes at the end of the thread when the card it answered is in no running turn: raised outside one, or left open by one that ended', async () => {
+    const outside = await ask('mcp__agentda__memory_write', { file: 'team.md', content: 'Office: fourth floor' })
+    await page.locator('#list > article.card', { hasText: 'fourth floor' }).waitFor()
+    // Another turn under way is not the card's.
+    const other = startTurn()
+    other.act('tool', { name: 'mcp__github__prs_list', input: {} })
+    await page.locator('.turn').last().locator('.step', { hasText: 'Listing pull requests' }).waitFor()
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(outside.decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    const first = page.locator(`.me[data-id="${lastSaid().id}"]`)
+    await first.waitFor()
+    expect(await first.evaluate(lastInThread)).toBe(true)
+    other.act('tool-done', { name: 'mcp__github__prs_list', ok: true })
+    other.end()
+
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__agentda__memory_write', input: {} })
+    const left = await ask('mcp__agentda__memory_write', { file: 'team.md', content: 'Office: fifth floor' })
+    const turn = page.locator('.turn').last()
+    await turn.locator('article.card', { hasText: 'fifth floor' }).waitFor()
+    t.end()
+    await turn.locator('.steps > summary', { hasText: '1 step' }).waitFor()
+    await page.locator('#input').fill('yes')
+    await page.locator('#input').press('Enter')
+    await expect(left.decided).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
+    const second = page.locator(`.me[data-id="${lastSaid().id}"]`)
+    await second.waitFor()
+    expect(await second.evaluate(lastInThread)).toBe(true)
   })
 
   it('turns a refused key into a way to fix it: Connections, holding focus until Escape', async () => {

@@ -310,13 +310,19 @@ function sendToBot(botId: string, text: string, opts: { literal?: boolean; clien
   const p = personas.find((x) => x.id === botId)
   if (!p) return api.emit('message-out', { bot: botId, text: `no bot named ${botId}` })
   const chat = `desktop:${botId}`
-  const said = log(p.id, chat, 'user', text, opts.clientId ? { clientId: opts.clientId } : undefined)
   // Same rule as chat: type "yes" at an open card and it answers the card
   // (FR-21). The desktop has buttons too, but the composer is where your hands
   // already are. Unless the page says the words are for the model: "no" is
   // also an answer to a question the bot asked in its reply. The note saying
   // how the card ended comes from the queue, as it does for a button.
-  if (!opts.literal && queue.answerByText(text, { chat, card: opts.card }, 'desktop')) return
+  const answered = opts.literal ? undefined : queue.answerByText(text, { chat, card: opts.card }, 'desktop')
+  // Logged once that is known, naming the card it answered: the page draws
+  // such a message inside that card's turn. It still comes before the card's
+  // note, which the queue writes when the settled card's promise resumes,
+  // after this returns.
+  const meta = { ...(opts.clientId && { clientId: opts.clientId }), ...(answered && { answers: answered.id }) }
+  const said = log(p.id, chat, 'user', text, Object.keys(meta).length ? meta : undefined)
+  if (answered) return
   // Deliberately not awaited: the turn may pause on an approval for as long as
   // the human takes, and the UI shows that card meanwhile. Same path as a chat
   // message, so the desktop gets handoffs and provider notices too.

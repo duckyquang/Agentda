@@ -69,9 +69,9 @@ machine, so the local backend has **not** been run end to end against real audio
 hosted backend has not been run against a real key. Both are listed in
 [USER_REQUEST.md](../../USER_REQUEST.md).
 
-A spoken amendment goes on as words when its transcript starts with a capital, as in
-"Approve but cc Anna.", since the reply parser reads an amendment only when its first word
-is in lowercase ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
+A spoken amendment is read as one, though a transcript usually starts it with a capital and
+ends it with a full stop: "Approve but cc Anna." sends the card back with "cc Anna." as the
+change (see the last entry below). That too has run only on transcripts written by hand.
 
 ## Later changes
 
@@ -85,11 +85,10 @@ is in lowercase ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
   "transcription came back empty". Telegram then replies "I didn't hear anything in that
   voice note." and hands nothing on, and the desktop mic gets "nothing was heard in that
   recording". Otherwise only a tag or aside holding just `blank_audio` (or `blank audio`),
-  `silence`, `music` or `noise` is dropped, in any case, with spaces allowed inside and
+  `silence`, `music` or `noise` was dropped, in any case, with spaces allowed inside and
   wherever it is. So "[BLANK_AUDIO] yes", "[Music] yes", "Yes [ Silence ]" and
-  "Yes [Music]" answer a card as a yes. Whether a mark for music or noise after the yes
-  should still let it through is open ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
-  Every other mark stays as the transcriber wrote it, since one such as `[inaudible]`
+  "Yes [Music]" answered a card as a yes, until the next entry kept the marks for music and
+  noise. Every other mark stays as the transcriber wrote it, since one such as `[inaudible]`
   stands for words nobody made out: "Yes [inaudible]", "Yes [laughs]" and
   "(upbeat music) yes" go on as words, and the card waits for a tap or a clean yes. A first
   version dropped every `[…]` tag, and with it a spoken "Yes [inaudible]" approved a card
@@ -97,3 +96,21 @@ is in lowercase ([USER_REQUEST.md](../../USER_REQUEST.md), item 14).
   stubbed OpenAI and stand-in `whisper-cli` and `ffmpeg`
   (`packages/core/test/voice.test.ts`, `apps/daemon/test/telegram.test.ts`,
   `apps/daemon/test/thread-live.test.ts`), not on real audio.
+- **2026-12-10, later: only the marks for silence are dropped, and an amendment may start
+  with a capital.** Nothing heard is unchanged. Past that, only a tag or aside holding just
+  `blank_audio` (or `blank audio`) or `silence` comes out, so "[BLANK_AUDIO] yes",
+  "(Silence) yes" and "Yes [ Silence ]" still answer a card as a yes. A mark for music or
+  noise stays, since the sound may have drowned the rest of a "Yes, but…": "[Music] yes",
+  "Yes [Music]", "[NOISE] yes" and "Yes (noise)" go on as words, and the card waits for a
+  tap or a clean yes. The reply parser used to read an amendment only when its first word
+  was in lowercase, so a spoken one, which a transcriber writes as a sentence, went on as
+  words. It now reads one in any case, typed or spoken, so
+  "Yes, but call the file contacts.md." sends the card back with
+  "call the file contacts.md." as the change. A change with no letter or digit outside its
+  tags and asides is not one, so "Yes, but [inaudible]." goes on as words and the card
+  stays open. "Yes, but [inaudible] cc Anna" still sends the card back, with
+  "[inaudible] cc Anna" as the change: an amendment is a denial and a revised card to
+  approve again, so nothing runs on half-heard words. Checked with hand-written
+  transcripts and the same stand-ins (`packages/core/test/reply.test.ts`,
+  `packages/core/test/voice.test.ts`, `apps/daemon/test/thread-live.test.ts`), not on real
+  audio.

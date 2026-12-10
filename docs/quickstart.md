@@ -454,12 +454,17 @@ If a transcript has no letter or digit outside its tags in square brackets and a
 parentheses, nothing was heard, as with `[BLANK_AUDIO]` for silence, `[inaudible]`,
 `(silence)` or a lone full stop: on Telegram the bot replies "I didn't hear anything in
 that voice note.", the control panel's mic says "nothing was heard in that recording", and
-nothing reaches the bot. Otherwise only the marks that say nobody spoke are dropped, a tag
-or aside holding just `blank_audio` (or `blank audio`), `silence`, `music` or `noise`, in
-any case, so "[BLANK_AUDIO] yes" or "[Music] yes" still answers a card. Every other mark
-stays as written. A yes next to one, such as "Yes [inaudible]", where the mark stands for
-words the transcriber couldn't make out, goes to the bot as words, and the card waits for a
-tap or a clean yes.
+nothing reaches the bot. Otherwise only the marks for silence are dropped, a tag or aside
+holding just `blank_audio` (or `blank audio`) or `silence`, in any case, so
+"[BLANK_AUDIO] yes" or "(Silence) yes" still answers a card. Every other mark stays as
+written, `[Music]` and `[NOISE]` too, since the sound may have drowned some words. A yes
+next to one, such as "Yes [inaudible]" or "[Music] yes", goes to the bot as words, and the
+card waits for a tap or a clean yes.
+
+A spoken amendment is read like a typed one, capital or not:
+"Yes, but call the file contacts.md." sends the card back with "call the file contacts.md."
+as the change. A change made only of tags and asides, as in "Yes, but [inaudible].", goes
+to the bot as words, and the card stays open.
 
 ## Multi-bot
 

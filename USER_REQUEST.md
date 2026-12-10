@@ -517,8 +517,9 @@ Full walkthrough in [docs/discord.md](docs/discord.md).
 **What this unlocks:** answering an approval card by voice, "yes" or "no", from your phone.
 The pipeline is built and tested with the network stubbed, but the transcriber has never
 been run on real audio, because neither tool is installed here. A spoken amendment such as
-"approve but cc Anna" doesn't work yet: a transcript usually starts it with a capital, and
-then it goes to the bot as words (item 14).
+"approve but cc Anna" sends the card back with the change, even with the capital a
+transcript usually starts it with. That too has only run on transcripts I wrote by hand,
+never on real audio.
 
 This one isn't a credential; it's software on your machine, which is why I'm asking rather
 than doing it. **Say the word and I'll run it for you** — or run it yourself:
@@ -576,9 +577,9 @@ runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
 
 ## 14. Smaller decisions
 
-**What this decides:** fourteen things I could fix more than one way, or leave. Each changes
+**What this decides:** twelve things I could fix more than one way, or leave. Each changes
 how something behaves, so I left each as it is. None of them blocks the MVP, and the last
-five, about voice and the control panel, don't touch the chat page.
+four, about voice and the control panel, don't touch the chat page.
 
 **The token on `--open`'s command line.** `pnpm start --open` hands the printed link, token
 and all, to the program that opens your browser (`open` on macOS, `xdg-open` on Linux).
@@ -631,22 +632,6 @@ messages of yours in a row also happen when you send twice while it's busy. Sinc
 out, but an amendment such as "approve but cc Anna" answers a card too, and would go with
 them unless it's kept.
 
-**An amendment that starts with a capital.** Typed at a card as a message, "approve but cc
-Anna" sends the card back with "cc Anna" as the change to make. "Approve but cc Anna", as a
-phone keyboard types it and a transcriber usually writes it, goes to the bot as words and
-leaves the card open, since the parser reads an amendment only when its first word is in
-lowercase. The chat page's "Ask for a change" and the panel's "…or say what to change" box
-don't go through the parser, but a spoken amendment does, so it doesn't work (item 12).
-Reading a capital too would fix that, but "Yes, and [inaudible]" would then send a card
-back with "[inaudible]" as the change, as "yes, and [inaudible]" already does, unless an
-amendment made only of such marks is refused.
-
-**Music or noise after a spoken yes.** The marks for silence, music and noise are dropped
-wherever they are in a transcript, so "Yes [Music]" and "Yes [NOISE]" approve the card, as
-"Yes [ Silence ]" does. Music could cover words said after the yes, such as "but cc Anna".
-Keeping a mark for music or noise that comes after the words would leave such a yes as
-words, and the card open for a tap or a clean yes.
-
 **When the panel's mic picks its card.** A spoken yes names the newest card the panel shows
 when the recording stops, so a card drawn while you're still speaking is the one it names.
 Typing has the same window. Picking the card when recording starts would tie the yes to
@@ -681,8 +666,8 @@ measuring startup cost*, so I measured it rather than guessing: 0.8 s to a usabl
 needed when a bot actually uses a desktop, or to rebuild either image.
 
 **I rewrote eleven unpushed commits** to take the CI change out of them, so the rest could
-push with the token you have. Nothing was lost: that change is on the local `backup-with-ci`
-branch and is item 13 above.
+push with the token you have. Nothing was lost: that change landed on main on 2026-12-08,
+once you'd added the scope (item 13 above).
 
 ## If you ever want a native mobile app
 

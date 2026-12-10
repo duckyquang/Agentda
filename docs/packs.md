@@ -100,8 +100,15 @@ Two things this doesn't cover yet:
   purpose, since some of them hold registry tokens. A registry or proxy set in `~/.npmrc`
   still reaches it, since `HOME` is passed. Neither has been tried behind a proxy or a
   private registry.
-- A bot on the `claude` or `codex` CLI is different: the CLI starts the servers, and they
-  get the CLI's full environment.
+- A bot on the `claude` CLI is different: the CLI starts the servers, and they get the
+  CLI's environment. Since 2026-12-10 that is the daemon's without names that look like
+  secrets, `AGENTDA_*` or the other variables Agentda reads for a service, but with
+  Claude's own login: `ANTHROPIC_*` and `CLAUDE_*`, plus a cloud's credentials while a
+  `CLAUDE_CODE_USE_*` switch is set. It goes by name only, so a secret under a name that
+  doesn't look like one still reaches every server, and so does every variable a pack
+  declares whose name doesn't look like a secret. Anything else a server needs still goes
+  in `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only
+  against a stand-in. Codex bots get no packs (below).
 
 ## Codex
 

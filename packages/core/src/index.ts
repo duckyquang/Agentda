@@ -62,6 +62,7 @@ export {
 } from './packs'
 export { TokenStore } from './tokens'
 export { SecretStore } from './secrets'
+export { cliEnv } from './cli-env'
 export {
   failoverNotice,
   type FailoverStep,

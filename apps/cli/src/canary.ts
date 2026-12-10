@@ -4,8 +4,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { claudeArgs, TESTED_CLAUDE_PREFIX } from '@agentda/provider-claude'
-import { codexArgs, TESTED_CODEX_PREFIX } from '@agentda/provider-codex'
+import { claudeArgs, claudeEnv, TESTED_CLAUDE_PREFIX } from '@agentda/provider-claude'
+import { codexArgs, codexEnv, TESTED_CODEX_PREFIX } from '@agentda/provider-codex'
 
 // Provider canary (PRD NFR-6 made practical). Run after every claude upgrade:
 // checks install/version, then spends ONE cheap real turn to prove the
@@ -37,7 +37,7 @@ if (process.env.ANTHROPIC_API_KEY) {
 
 if (version) {
   console.log('running one isolated turn (cheap, real, billed to your plan)…')
-  const child = spawn('claude', claudeArgs(), { stdio: ['pipe', 'pipe', 'pipe'] })
+  const child = spawn('claude', claudeArgs(), { stdio: ['pipe', 'pipe', 'pipe'], env: claudeEnv() })
   const killer = setTimeout(() => child.kill('SIGKILL'), 120_000)
   child.stdin.on('error', () => {})
   child.stdin.write(
@@ -90,6 +90,7 @@ if (codexStatus.error) {
     const dir = mkdtempSync(join(tmpdir(), 'agentda-canary-'))
     const r = spawnSync('codex', codexArgs('Create a file named canary.txt containing hi. Then say DONE or BLOCKED.'), {
       cwd: dir,
+      env: codexEnv(),
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 180_000,

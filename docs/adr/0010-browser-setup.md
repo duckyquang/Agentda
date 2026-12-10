@@ -33,9 +33,10 @@ accounts and keeping other people's keys on a server, which the MVP does not nee
 - Names are environment variable names (`OPENAI_API_KEY`, `GITHUB_TOKEN`,
   `GOOGLE_REFRESH_TOKEN`), so code that already takes an env argument reads a stored
   value exactly as it reads one from the shell.
-- Values reach code through `env()` and are never copied into `process.env`. Every child
-  process inherits `process.env` whole, the vendor CLIs among them, and a key should reach
-  only the code that asked for it.
+- Values reach code through `env()` and are never copied into `process.env`. Child
+  processes inherit `process.env`, and the vendor CLIs get it through `cliEnv`, which
+  tells a secret by its name only. A key should reach only the code that asked for it, so
+  keeping it out of `process.env` still matters.
 - A stored value wins over the same name in the environment: it is what the person
   entered on the page, and a variable left in the shell may be one they forgot.
 - Keys stay out of the bot folders, which are meant to be copied and shared. That is the
@@ -136,8 +137,10 @@ has been tried on a Wayland-only desktop or with rootless Docker or Podman.
   The live tests take keys from `.env.local` or the shell.
 - The token still rides in the event stream's address, since `EventSource` cannot send
   headers, and DevTools shows it when the stream fails.
-- The vendor CLIs (`claude`, `codex`) still hand their servers the daemon's whole
-  environment. The allowlist covers the API loop only.
+- Since 2026-12-10 the vendor CLIs (`claude`, `codex`) start without names that look like
+  secrets and without the variables Agentda reads for a service, and keep their own login
+  (`packages/core/src/cli-env.ts`). That is a strip list, not the allowlist, and it goes
+  by name only. It hasn't run against a real CLI.
 - A pack whose server reads a variable it does not declare gets nothing under the API
   loop. Pack authors list such variables in `env_optional` ([packs](../packs.md)).
 - Node's `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1`. That one is on

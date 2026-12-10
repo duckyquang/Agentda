@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { AdapterError, type AdapterErrorKind, type AgentEvent, type ProviderAdapter } from '@agentda/core'
+import { AdapterError, type AdapterErrorKind, type AgentEvent, cliEnv, type ProviderAdapter } from '@agentda/core'
 
 // Failure taxonomy (PLAN Phase 0). The CLI's own structured result fields decide
 // first — api_error_status carries the HTTP status when the backend refused — and
@@ -143,6 +143,23 @@ export function claudeArgs(opts: TurnOptions = {}): string[] {
   return args
 }
 
+// The other half of what the canary spawns with. Claude logs in with its own
+// ANTHROPIC_* and CLAUDE_* names, or with a cloud's credentials once a
+// CLAUDE_CODE_USE_* switch is on (code.claude.com/docs/en/authentication).
+// Under --setting-sources "" only the environment or managed settings can
+// turn one on.
+const CLOUD = ['AWS_', 'AZURE_', 'MSI_SECRET', 'GOOGLE_APPLICATION_CREDENTIALS']
+
+export function claudeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const cloud = Object.entries(env).some(([k, v]) => k.startsWith('CLAUDE_CODE_USE_') && v)
+  return {
+    ...cliEnv(['ANTHROPIC_', 'CLAUDE_', ...(cloud ? CLOUD : [])], env),
+    // The hook must outlive the CLI's own MCP/tool timeouts while a human
+    // thinks; this knob is what keeps a 30-minute approval alive.
+    MCP_TOOL_TIMEOUT: env.MCP_TOOL_TIMEOUT ?? '3600000',
+  }
+}
+
 export class ClaudeAdapter implements ProviderAdapter {
   name = 'claude'
   capabilities = { streaming: true, tools: true, midTurnGating: true }
@@ -151,8 +168,9 @@ export class ClaudeAdapter implements ProviderAdapter {
   constructor(private bin = 'claude') {}
 
   async *startTurn(input: string, opts: TurnOptions = {}): AsyncGenerator<AgentEvent> {
+    const env = claudeEnv()
     // FR-8: a stray key silently outranks subscription login and bills the API org.
-    if (!this.warnedAboutKey && process.env.ANTHROPIC_API_KEY) {
+    if (!this.warnedAboutKey && env.ANTHROPIC_API_KEY) {
       this.warnedAboutKey = true
       yield {
         type: 'warning',
@@ -161,12 +179,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
     }
 
-    const child = spawn(this.bin, claudeArgs(opts), {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      // The hook must outlive the CLI's own MCP/tool timeouts while a human
-      // thinks; this knob is what keeps a 30-minute approval alive.
-      env: { ...process.env, MCP_TOOL_TIMEOUT: process.env.MCP_TOOL_TIMEOUT ?? '3600000' },
-    })
+    const child = spawn(this.bin, claudeArgs(opts), { stdio: ['pipe', 'pipe', 'pipe'], env })
 
     let spawnErr: AdapterError | undefined
     child.on('error', (err: NodeJS.ErrnoException) => {

@@ -69,9 +69,9 @@ const owners = new Owners(db)
 // copied and shared, a token is a password.
 const tokens = new TokenStore(join(home, 'telegram.json'))
 // API keys and service tokens saved from the setup page. They reach the code
-// that uses them through env() and are never put in process.env, which every
-// child process inherits whole, the vendor CLIs among them. A value saved
-// here wins over one from the shell.
+// that uses them through env() and are never put in process.env, which child
+// processes inherit, the vendor CLIs less only what cliEnv can tell by its
+// name. A value saved here wins over one from the shell.
 const secrets = new SecretStore(join(home, 'secrets.json'))
 const env = () => secrets.env()
 

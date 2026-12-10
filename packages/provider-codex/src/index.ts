@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { AdapterError, type AdapterErrorKind, type AgentEvent, type ProviderAdapter } from '@agentda/core'
+import { AdapterError, type AdapterErrorKind, type AgentEvent, cliEnv, type ProviderAdapter } from '@agentda/core'
 
 // The CLI generation these flags and event shapes were verified against.
 export const TESTED_CODEX_PREFIX = '0.146.'
@@ -70,7 +70,8 @@ export class CodexAdapter implements ProviderAdapter {
   constructor(private bin = 'codex') {}
 
   async *startTurn(input: string, opts: CodexTurnOptions = {}): AsyncGenerator<AgentEvent> {
-    if (process.env.CODEX_API_KEY) {
+    const env = codexEnv()
+    if (env.CODEX_API_KEY) {
       yield {
         type: 'warning',
         message: 'CODEX_API_KEY is set: this run bills the API, not your ChatGPT plan. Unset it to use your plan.',
@@ -80,6 +81,7 @@ export class CodexAdapter implements ProviderAdapter {
     const child = spawn(this.bin, codexArgs(input, opts), {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: opts.cwd,
+      env,
     })
 
     let spawnErr: AdapterError | undefined
@@ -198,6 +200,13 @@ export function codexArgs(prompt: string, opts: CodexTurnOptions = {}): string[]
   if (opts.resume) args.push('resume', opts.resume, composed)
   else args.push(composed)
   return args
+}
+
+// codex exec logs in with CODEX_API_KEY or CODEX_ACCESS_TOKEN, else the login
+// saved under CODEX_HOME (learn.chatgpt.com/docs/config-file/environment-variables).
+// It never reads OPENAI_API_KEY: in 0.146.1 only the TUI's login screen does.
+export function codexEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return cliEnv(['CODEX_'], env)
 }
 
 function readFileSafe(path: string): string {

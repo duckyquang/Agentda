@@ -13,8 +13,8 @@ const NAME = /^[A-Z][A-Z0-9_]*$/
 // reads one from the shell, with no mapping in between.
 //
 // Values leave through env() and are never copied into process.env. Child
-// processes inherit process.env whole, the vendor CLIs among them, and a key
-// should reach only the code that asked for it.
+// processes inherit process.env, the vendor CLIs less only what cliEnv can
+// tell by its name, and a key should reach only the code that asked for it.
 export class SecretStore {
   constructor(private path: string) {}
 

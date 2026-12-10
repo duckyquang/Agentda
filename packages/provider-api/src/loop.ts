@@ -220,7 +220,7 @@ const MACHINE = [
   'NODE_USE_ENV_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
 ]
 
-function machineEnv(): Record<string, string> {
+export function machineEnv(): Record<string, string> {
   const env = getDefaultEnvironment()
   for (const k of MACHINE) {
     const v = process.env[k]

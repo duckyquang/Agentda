@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { loadPacks, packGrants } from '@agentda/core'
+import { machineEnv } from '@agentda/provider-api'
 import { afterAll, describe, expect, it } from 'vitest'
 
 // Vetting, not mocking: every pack that ships is launched for real and asked
@@ -40,7 +41,9 @@ describe.runIf(live)('shipped tool packs', () => {
           new StdioClientTransport({
             command: entry.command,
             args: entry.args.flatMap((a) => (a === '{scope}' ? [scope] : [a])),
-            env: { ...process.env, ...entry.env } as Record<string, string>,
+            // What the daemon hands it, and no more: test:live reads
+            // .env.local, and these servers come from the npm registry.
+            env: { ...machineEnv(), ...entry.env },
           }),
         )
         const { tools } = await client.listTools()

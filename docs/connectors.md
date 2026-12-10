@@ -101,7 +101,7 @@ New tools, both reads:
   reply knows which address is yours.
 
 Risk classes raised from `write` to `outbound`, because other people see the change and a
-`write` runs unattended in Auto:
+`write` runs unattended in Auto until the conversation has read outside content:
 
 - `github` `issue_update` (closing or assigning notifies people), `file_put` and
   `branch_create` (both visible to everyone with access, and both can start the
@@ -141,22 +141,23 @@ are still missing. The gate rules apply without change:
 | risk | in Ask mode | in Auto mode |
 |---|---|---|
 | `read` | auto-approved | auto-approved |
-| `write` | asks | runs, audited |
+| `write` | asks | runs, audited; asks once the conversation has read outside content |
 | `outbound` (sends, posts, invites, shares, or changes what other people see) | asks | **still asks** |
 | `destructive` (deletes, cancels, refunds) | asks | **still asks** |
 
 `write` means data the account can write to, which is not always the person's own.
 `gdrive` `file_create` and `folder_create` take a `parentId`, and `gcalendar`
 `event_quick_add` a `calendarId`, and either can name a folder or calendar someone else
-shared. In Auto those run with no card, even when an email the bot just read asked for
-them. The assistant is not exposed to this: it stays in Ask, and its `always_ask` list
-makes every GitHub and Google tool that isn't a read ask, in Auto too. Whether Auto should
-ask for every write once a run has read outside content is
-[the owner's call](../USER_REQUEST.md#5-writes-in-auto-after-a-run-reads-outside-content).
+shared. So in Auto a write asks once outside content has reached the conversation: after
+the bot has read an email, an issue or a page there, or a trigger (a webhook or a watched
+folder) has run a turn there, every write asks, with a card that says why, until the
+conversation starts over (Start new chat, `/new`). An email asking for a file in someone
+else's folder gets a card. The assistant stays in Ask anyway, and its `always_ask` list
+makes every GitHub and Google tool that isn't a read ask, in Auto too.
 
 Responses from services that carry other people's text (mail, chat, tickets, web pages)
 are marked untrusted. After a bot reads them, its memory writes are flagged, as they are
-after browsing.
+after browsing, and in Auto every later write in that conversation asks.
 
 Credentials come from two places, and never from the bot folder:
 
@@ -184,8 +185,12 @@ connector's credentials. In the live run of 2026-12-10, the GitHub server got ex
 
 Node's own `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1` is set. Since
 2026-12-10 that one is handed over too when it is set, but a connector behind a proxy has
-still not been tried. A bot on the `claude` or `codex` CLI is different: the CLI starts the
-servers, with its own full environment.
+still not been tried. A bot on the `claude` CLI is different: the CLI starts the servers,
+with its own environment. Since 2026-12-10 that is the daemon's without the names that look
+like secrets and the variables Agentda reads for a service, so no other connector's
+credentials either, but with Claude's own login in it
+([packs](packs.md#what-a-packs-server-is-handed)). That hasn't run against a real `claude`
+yet. Codex bots get no connectors, since they get no packs.
 
 ## GitHub and Google from the chat page
 

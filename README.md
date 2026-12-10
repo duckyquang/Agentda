@@ -28,7 +28,7 @@ Agentda runs a roster of bot personas as one local daemon. Each bot has a job, i
 
 Two rules shape everything else:
 
-1. **Human-gated by default.** Bots draft, research and prepare. Side effects wait for you. You loosen the gate per bot and per tool, on purpose, up to an Auto mode that trades the tap for a full audit trail, hard budgets, and an always-ask list for payments, deletions and bulk sends.
+1. **Human-gated by default.** Bots draft, research and prepare. Side effects wait for you. You loosen the gate per bot and per tool, on purpose, up to an Auto mode that trades the tap for a full audit trail, hard budgets, and an always-ask list for payments, deletions and bulk sends. Even in Auto, writes ask again once a conversation has read mail or a web page, until you start it over.
 2. **Bring your own model.** Agentda doesn't resell AI. It drives the official `claude` and `codex` CLIs you're already logged into, or an API key, or a local Ollama model. There is no Agentda subscription and no markup.
 
 ## Quickstart
@@ -78,7 +78,7 @@ To reach your bots from chat, set `TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN` + `SLA
 |---|---|---|
 | **Ask before acting** | Tool calls are intercepted before they run and parked until you decide. Approve, deny, or type "approve but cc Anna" and get a revised card back. Unanswered cards time out to deny. | [ADR 0001](docs/adr/0001-approval-gate-mechanism.md) |
 | **Browse in the background** | Each bot drives its own headless browser over CDP. Nothing appears on your screen and it never takes your mouse. Switch to a visible window when you want to watch, and take over the page when the bot gets stuck. | [ADR 0002](docs/adr/0002-browser-surfaces.md) |
-| **Use your tools** | 50 services and 284 tools: 164 read, 58 write, 46 outbound, 16 destructive. Reads are auto-approved. Tools classed as reaching other people, and deletes, keep asking even in Auto. | [connectors](docs/connectors.md) |
+| **Use your tools** | 50 services and 284 tools: 164 read, 25 write, 79 outbound, 16 destructive. Reads are auto-approved. Tools classed as reaching other people, and deletes, keep asking even in Auto. So does every write once a conversation has read mail, an issue or a page, until it starts over. | [connectors](docs/connectors.md) |
 | **Write code** | `code = true` gives a bot read, edit, glob, grep, bash, git and todos on any provider. An edit is refused unless the file was read first and hasn't changed since, and every write is checkpointed so `undo` puts it back. | [coding](docs/coding.md) |
 | **Work in rooms** | A group chat for bots. Post once and the members discuss in one shared transcript, each in a role. Moderated, round-robin or parallel, with decisions pinned to a shared board. Room turns go through the same gate. | [rooms](docs/rooms.md) |
 | **Run on a schedule** | Cron routines per bot, with quiet hours, daily turn caps and token budgets. Webhooks and directory watches start a bot when something happens. | [triggers](docs/triggers.md) |
@@ -189,7 +189,7 @@ One limit to know up front: bots only run while your machine is on and awake. A 
 |---|---|
 | All bots share one cloud computer | each bot has its own scope, browser profile, memory and desktop container |
 | Approval cards don't appear in group chats | room turns go through the normal gate, and cards reach the room's thread |
-| Approvals can't be undone, and "Always allow" bypasses them | code edits are checkpointed and can be undone. Outbound and destructive tools keep asking even in Auto |
+| Approvals can't be undone, and "Always allow" bypasses them | code edits are checkpointed and can be undone. Outbound and destructive tools keep asking even in Auto, and so does every write once the conversation has read outside content |
 | Per-conversation audit, last 20 routine runs | SQLite audit log and routine ledger, all kept, filterable |
 | Chief-of-staff hierarchy only | moderated, round-robin and parallel rooms, nine roles plus custom briefs, a shared board |
 | Grok models only, around $120 a seat | Claude, Codex, four hosted APIs or a local model, with failover |

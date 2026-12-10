@@ -120,8 +120,9 @@ connector secret, packs run with npx included. Each entry now names what its ser
 reads. A connector gets its credentials and the optional variables its spec reads, a TOML
 pack its `env_required` and `env_optional`, and Agentda's own servers what
 `apps/daemon/src/servers.ts` lists for each, each variable only when it is set. The code
-server gets `SSH_AUTH_SOCK` for `git push`. The desktop server gets the Docker variables
-and `XDG_RUNTIME_DIR`, where rootless Docker and Podman keep their socket. The browser
+server gets `SSH_AUTH_SOCK`, `GIT_SSH_COMMAND` and `GIT_SSH`, and hands them to `git push`
+alone. The desktop server gets the Docker variables and `XDG_RUNTIME_DIR`, where rootless
+Docker and Podman keep their socket. The browser
 server gets `PLAYWRIGHT_BROWSERS_PATH`, `XDG_CACHE_HOME`, and the display variables of X11
 and Wayland (`DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`). None of these
 has been tried on a Wayland-only desktop or with rootless Docker or Podman.

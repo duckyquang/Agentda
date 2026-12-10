@@ -3,7 +3,8 @@
 What each provider can do, and how Agentda talks to it. Last updated 2026-12-10.
 
 - Claude Code and Codex: verified by running them on 2026-08-13, against `claude` 2.1.206
-  and `codex-cli` 0.146.1.
+  and `codex-cli` 0.146.1. Since 2026-12-10 both start without the daemon's secrets
+  ([packs](packs.md#what-a-packs-server-is-handed)), and neither has run that way yet.
 - Ollama: verified by running it on 2026-12-10, against Ollama 0.33.2 with `llama3.1:8b`
   and `gemma4:latest` ([evidence](evidence/mvp-live-2026-12-10.md#2-ollama-on-its-native-api)).
 - OpenAI, Anthropic, Gemini and xAI: built to each company's documented API and never run
@@ -143,6 +144,10 @@ How the loop behaves, the same for all five:
 - Text streams as the model writes it. In a bot's own thread on the chat page, the last 40
   messages, up to 24,000 characters (6,000 for Ollama), are sent again with each turn,
   since these providers keep no session. A turn from a chat bridge or a webhook gets none.
+  A webhook turn's reply still joins the thread, so it marks the conversation, as a turn
+  that reads mail or a page does: from then on the bot's writes there ask in Auto too,
+  until you start a new chat. A bridge chat is marked the same way and asks until `/new`,
+  though these providers are sent nothing from it.
 
 ### Where a key comes from
 
@@ -152,7 +157,11 @@ How the loop behaves, the same for all five:
   into the daemon's environment, so no tool process inherits it.
 - **The daemon's environment.** `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY` or
   `XAI_API_KEY`, in `.env.local` or the shell. The page shows such a key as coming from the
-  environment and can't remove it. `AGENTDA_API_MODEL` sets the model for it.
+  environment and can't remove it. `AGENTDA_API_MODEL` sets the model for it. A bot on the
+  `claude` or `codex` CLI gets none of these, except `ANTHROPIC_API_KEY` on `claude`, which
+  Claude logs in with. Nor does anything the CLI runs, its Bash and shell commands
+  included, and the same goes for `GITHUB_TOKEN`, `GH_TOKEN` and every other name that
+  looks like a secret, so `gh` or `npm` there uses its own login under `HOME`.
 
 A provider is registered as soon as it has a key from either place, without a restart. If
 both have one, the page's wins. A bot that names a provider with no key fails with
@@ -306,8 +315,8 @@ for example `ollama 404: {"error":"model '…' not found"}`.
 
 | provider | status | the command |
 |---|---|---|
-| Claude Code | live-verified 2026-08-13 | `pnpm canary` |
-| Codex | live-verified 2026-08-13, read-only | [ADR 0003](adr/0003-codex-gate-and-embedding.md) |
+| Claude Code | live-verified 2026-08-13; not run since it stopped getting the daemon's secrets on 2026-12-10 | `pnpm canary` |
+| Codex | live-verified 2026-08-13, read-only; not run since it stopped getting the daemon's secrets on 2026-12-10 | [ADR 0003](adr/0003-codex-gate-and-embedding.md) |
 | Ollama | live-verified 2026-12-10: 9 of 9 at 04:08, 06:19 and 07:03 UTC, `llama3.1:8b`; the assistant's request set on `gemma4:latest` | `AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/provider-api/test/ollama-live.test.ts` |
 | OpenAI | never run against a real key | `AGENTDA_LIVE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live packages/provider-api/test/openai-live.test.ts`, with `OPENAI_API_KEY` in `.env.local` |
 | Anthropic | never run against a real key | the same with `anthropic-live.test.ts` and `ANTHROPIC_API_KEY` |

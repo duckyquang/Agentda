@@ -73,7 +73,9 @@ deny / allow / timeout-to-deny end to end against the real binary.
   `codex` hook at 302.0 s; after it the `claude` hook printed allow at 305.5 s and the
   `codex` hook printed nothing, its allow, at 305.8 s.
   `packages/core/test/hook-server-live.test.ts` holds both to that and takes about
-  5 minutes, so it runs only with `AGENTDA_LIVE=1` and is not on the CI live list.
+  5 minutes, so it runs only with `AGENTDA_LIVE=1` and is not on the CI live list. Since
+  2026-12-10 CI runs it in a job of its own, `hook-server-live`, beside the live list. Run
+  here the way that job runs it, on 2026-12-10 from 19:54:07 UTC, it passed in 305.7 s.
 - **2026-12-10: a card whose CLI has gone is withdrawn.** A CLI killed while its hook
   waited on a card left the hook running and the card open for the whole approval
   window, and a yes given meanwhile was audited as allow for a call that would never run.

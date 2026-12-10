@@ -187,10 +187,11 @@ a row, gemma4 kept both in 6 of 6 runs with that wording, and in 5 of 6, then 2 
 the old one.
 
 A card says "No answer by … counts as Deny.": one that nobody answers is denied after 30
-minutes (`AGENTDA_APPROVAL_TIMEOUT_MS` sets another limit, in milliseconds). Each outcome
-stays in the thread, as "Approved · …", "Denied by your reply · …", "Denied automatically ·
-…" and so on. The thread, its steps and its outcomes are still there after a reload or a
-restart.
+minutes (`AGENTDA_APPROVAL_TIMEOUT_MS` sets another limit, in milliseconds). One whose bot
+stops before you answer is withdrawn there and then, since nothing is left to carry out a
+yes. Each outcome stays in the thread, as "Approved · …", "Denied by your reply · …",
+"Denied automatically · …", "Withdrawn: the bot stopped before you answered · …" and so on.
+The thread, its steps and its outcomes are still there after a reload or a restart.
 
 Ask about a service that isn't connected and the assistant should say so, and that you can
 connect it from Connections. gemma4 did for most such requests, but asked to share a Drive
@@ -341,9 +342,9 @@ A yes or no typed in the panel, or said into its mic, answers the newest card th
 shows in that bot's own thread, and names that card to the daemon by its id. With no card
 shown there, what you type or say goes to the bot as a message. A recording you stop after
 opening another bot also goes as a message, to the bot you started it in. What the mic
-heard shows in the thread as "🎤 …". If the card was answered or ran out of time on the
-way, the answer is not used: the daemon's reason shows in the thread, after what the mic
-heard, and typed words go back in the box unless another bot is open or you have typed
+heard shows in the thread as "🎤 …". If the card was answered, ran out of time or was
+withdrawn on the way, the answer is not used: the daemon's reason shows in the thread,
+after what the mic heard, and typed words go back in the box unless another bot is open or you have typed
 something new. A recording in which nothing was heard ([Voice notes](#voice-notes) says
 what counts), or one that can't be transcribed, is not sent, and the thread says why.
 
@@ -356,6 +357,7 @@ token, the panel forgets it and opens the chat page, which says which link to op
 
 | Command | What it does |
 |---|---|
+| `/new` | start this chat's conversation over: the bots here forget it, and outside content read in it stops making their writes ask |
 | `/bots` | list your bots and their modes |
 | `/mode <bot> ask\|auto` | switch a bot between Ask and Auto |
 | `/pause` | every bot back to Ask, pending approvals denied |
@@ -381,10 +383,20 @@ every action, budgets still apply, tool grants still apply, and the bot's always
 (shell, and whatever else you add) still stops for you. `/pause` drops everything back to
 Ask instantly.
 
-Keep bots that read untrusted content (email, the web) in Ask mode. That's the whole
-defense against a crafted email talking your bot into something. The assistant ships in
-Ask mode, and every GitHub, Gmail, Calendar and Drive tool other than a read is on its
-always-ask list, so those keep asking even in Auto.
+One more thing asks in Auto: outside content. Once a conversation has read an email, an
+issue or a web page, or a trigger (a webhook or a watched folder) has run a turn in it,
+every call there asks unless it is on the bot's auto-approve list, and the card says why.
+That lasts until you start the conversation over, with Start new chat on the chat page or
+`/new` in a bridge chat. Work a bot hands on from such a turn asks too, and so do the room
+members who speak after one of them has read something, and every member while the room's
+board holds a note marked `(outside content)`.
+
+Ask is still the plainer choice for a bot that reads untrusted content (email, the web).
+Auto's rule goes by tool name, so outside content that comes in some other way, such as a
+shell command that downloads a page or text you paste in, doesn't make its writes ask, and
+a write you put on the auto-approve list runs anyway. The assistant ships in Ask mode, and
+every GitHub, Gmail, Calendar and Drive tool other than a read is on its always-ask list,
+so those keep asking even in Auto.
 
 ## Giving a bot browser hands
 
@@ -402,7 +414,8 @@ detection: `navigator.webdriver` is true on both surfaces, and measurement says 
 user-agent is the only thing that differs ([ADR 0002](adr/0002-browser-surfaces.md)).
 
 Navigation and reading are auto-approved; clicking and typing are gated, because a click
-can submit or buy something.
+can submit or buy something. In Auto they ask too: the bot has to open a page before it can
+click, and a page is outside content.
 
 ## Tool packs
 

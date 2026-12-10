@@ -130,13 +130,14 @@ Each ends in a run recorded in `docs/evidence/`. The first three wait on somethi
 
 ### Decisions only the owner can make
 
-Each is written up with its trade-off in [USER_REQUEST.md](USER_REQUEST.md). These five shape the next steps, and they are listed the furthest-reaching first. The smaller ones, such as the 60-second tool limit and the panel's mic, are in [item 14](USER_REQUEST.md#14-smaller-decisions).
+The owner handed these to me on 2026-12-10, and each is now decided. [USER_REQUEST.md](USER_REQUEST.md) says what was chosen under each, and how to reverse it.
 
-- **Auto after outside content** (item 5). Should Auto ask for every write once a run has read an email, an issue or a page? It shapes what any bot in Auto, a scheduled one included, may do after reading what a stranger wrote. The assistant is safe either way: it runs in Ask, and every GitHub and Google tool that isn't a read asks.
-- **Other connectors' writes** (item 6). 25 tools that reach other people are classed `write`, so in Auto they run without a card. Which should ask? This comes before more connectors are offered.
-- **The CLIs' environment** (item 7). The `claude` and `codex` CLIs hand their tool servers the daemon's whole environment. Subscription providers in setup wait on this.
-- **The token on `--open`'s command line** (item 14). `pnpm start --open` hands the link, token and all, to the program that opens the browser, where other users of the machine can read it. A person's first run starts this way.
-- **A card whose CLI has gone** (item 14). On the `claude` and `codex` CLIs, a card stays open for up to 30 minutes after the CLI that asked was stopped, and an allow given then is audited for a call that never ran. This comes with subscription providers too.
+- **Auto after outside content** (item 5). Once a conversation has read an email, an issue or a page, its writes ask in Auto too, until it starts over. The mark follows work handed on from it and a room's board.
+- **Other connectors' writes** (item 6). 33 tools that reach other people moved from `write` to `outbound`, so they ask in Auto too.
+- **The CLIs' environment** (item 7). The `claude` and `codex` CLIs start without the daemon's secrets. Only a CLI installed here can show that their logins still work.
+- **The smaller ones** (item 14), all twelve: ten to fix and two to leave as they are. A card whose CLI has gone is now withdrawn. A one-time ticket for `--open`, in place of the token, and three fixes to the control panel are being built.
+
+What the owner still has to give is credentials, accounts and installs: items 1 to 3 and 8 to 12, and a CLI installed here.
 
 ### What extends it, in order
 
@@ -149,8 +150,7 @@ This is the 2026-12-08 list, reordered by what the build showed. Chat bridges an
 3. **More connectors.**
    - 50 connectors and 284 tools exist, and only GitHub's reads have run live.
    - Google comes first, then others by demand. Each is proven live before it's listed.
-   - Settle the other connectors' risk classes first (item 6).
-4. **Subscription providers in setup.** "Your Claude login" is built but has never run here, and Codex isn't offered. This waits on item 7, which needs one of the CLIs installed here.
+4. **Subscription providers in setup.** "Your Claude login" is built but has never run here, and Codex isn't offered. Since item 7 the CLIs start without the daemon's secrets. What's left is a CLI installed here, to run `pnpm canary` and re-check the provider matrix.
 5. **Chat bridges, Telegram first.**
    - The code exists, and approvals already record who answered.
    - A live run needs a bot token (item 8).

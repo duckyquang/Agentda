@@ -4,26 +4,27 @@ This file is my standing request list. I rewrite it whenever I need something on
 provide — credentials, an account, a decision, a device. If it says "nothing right now,"
 you're not blocking anything.
 
-**Last updated:** 2026-12-10 · **Status:** 13 open items. Items 1 to 4 are what the MVP in
-[CONTEXT.md](CONTEXT.md) is waiting on, and 5 to 7 are security decisions only you can
-make; the rest, item 14's smaller decisions included, are none urgent, none blocking.
+**Last updated:** 2026-12-10 · **Status:** 8 open items, all of them credentials, accounts or
+installs. Items 1 to 3 are what the MVP in [CONTEXT.md](CONTEXT.md) is waiting on; the rest
+are none urgent, none blocking. You handed me items 4 to 7 and 14 on 2026-12-10, and they
+are decided: under each is what I chose and how to reverse it.
 
 | # | What | Why it's blocked on you | Time |
 |---|---|---|---|
 | 1 | An API key each for OpenAI, Anthropic and Gemini | I have none, and none of the three has answered a real request | ~2 min each |
 | 2 | A Google OAuth client, and your consent | Needs your Google account and consent screen | ~10 min |
 | 3 | A go-ahead, and a test repository, for GitHub's write tools | They post as you | ~1 min |
-| 4 | Your OK on the synthetic test fixtures | Your own rules ask for it | ~5 min to read |
-| 5 | Should Auto ask for every write once a run has read outside content? | It changes what Auto does | ~5 min to read |
-| 6 | Which other connectors' write tools should ask in Auto | The same | ~5 min to read |
-| 7 | What the `claude` and `codex` CLIs hand their tool servers | Neither CLI is installed here, so I can't test a fix | ~2 min to read |
+| 4 | ~~Your OK on the synthetic test fixtures~~ | Decided 2026-12-10: OK, each still labelled | — |
+| 5 | ~~Should Auto ask for every write once a run has read outside content?~~ | Decided 2026-12-10: yes, in the gate, and the rule follows the conversation | — |
+| 6 | ~~Which other connectors' write tools should ask in Auto~~ | Decided 2026-12-10: all 25, and 8 more like them | — |
+| 7 | ~~What the `claude` and `codex` CLIs hand their tool servers~~ | Decided 2026-12-10: they start without the daemon's secrets. Only a CLI installed here can show their logins still work | — |
 | 8 | A Telegram bot token (ideally two) | I can't create a bot account on your behalf | ~3 min |
 | 9 | Mailbox credentials (IMAP/SMTP) | I have no mailbox to read | ~5 min |
 | 10 | A Slack app, if you use Slack | Needs your workspace and your admin click | ~5 min |
 | 11 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
 | 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
-| 14 | Smaller decisions, such as the token on `--open`'s command line | Each changes how something behaves, so I left it as it is | ~10 min to read |
+| 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten to fix, two to leave as they are. Four of the fixes are still being built | — |
 
 The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
 only on a local Ollama model, with GitHub reads on your account
@@ -224,6 +225,12 @@ Pull requests), paste it on the page as well, and I'll run the read test with it
 
 ## 4. Your OK on the synthetic test fixtures
 
+> **Decided (2026-12-10): OK.** You handed me this along with items 5 to 7 and 14. Each
+> synthetic test still says so near its top and is listed in the evidence, the ones added
+> since included, and none of their numbers is reported as a measurement. To reverse: name
+> the ones you'd rather see replaced by recordings once items 1 and 2 exist. The original
+> text is kept below.
+
 **What this unlocks:** nothing new; it's your rule. Where a test can't reach the real
 service, its replies are written by hand to the vendor's documentation, and you asked to
 OK each such case.
@@ -248,6 +255,19 @@ Ollama fixtures are already recordings of the real server.
 ---
 
 ## 5. Writes in Auto after a run reads outside content
+
+> **Decided (2026-12-10): in the gate, and wider.** In Auto, once a run has let in outside
+> content (mail, an issue, a web page, a webhook's body or a watched file), every call
+> after it asks unless it's on the bot's auto-approve list, and the card says why. A CLI
+> resumes the session that holds what was read, so the rule follows the content: the bot's
+> later turns in that conversation ask too until it starts over (Start new chat, `/new`, or
+> a room's "new conversation" link), and so do turns on work handed on from it, room
+> members who speak after it, and every member of a room while a note pinned from it is on
+> the board, until you take its `(outside content)` mark off. A replayed routine is exempt.
+> The cost is the one below: a bot in Auto that labels your inbox asks for every label.
+> What it still misses is in [PRD.md](PRD.md)'s R3. To reverse: in
+> `ApprovalQueue.request()` (`packages/core/src/approvals.ts`), stop handing the run's
+> cause to `decide()`. The original text is kept below.
 
 **What this decides:** should Auto ask for every write once a run has read mail, issues or
 web pages? Today text a stranger wrote can steer a bot in Auto into writing somewhere that
@@ -282,6 +302,20 @@ Two ways to close it:
 ---
 
 ## 6. Other connectors' writes that reach people
+
+> **Decided (2026-12-10): moved them all, and 8 more.** The 25 tools below are `outbound`
+> now, and so are 8 more that reach people the same way: `trello.card_create` (its members
+> are notified), `notion.blocks_append` and `notion.page_update`, `airtable.records_create`
+> and `airtable.records_update`, `zendesk.ticket_note` (by default Zendesk emails the
+> assignee), `sentry.issue_resolve` and `todoist.task_close`. Each asks in Auto as well as
+> in Ask. The class belongs to the tool, not the call, so an Asana task with no assignee
+> asks too, and so does an upload to a new path. HubSpot's and Salesforce's record writes,
+> `notion.page_create` and `intercom.conversation_note` stay `write`, since whether they
+> reach anyone depends on how the account is set up. To put one back, set its `risk` to
+> `'write'` in its spec under `packages/mcp-connectors/src/connectors/`, take it out of the
+> list in `packages/mcp-connectors/test/packs.test.ts`, and fix the counts in
+> [docs/connectors.md](docs/connectors.md#other-connectors-writes-that-reach-people-2026-12-10)
+> and README.md. The original text is kept below.
 
 **What this decides:** the risk class of writes that reach other people, in the
 connectors the assistant doesn't use.
@@ -319,6 +353,23 @@ plus the counts in [docs/connectors.md](docs/connectors.md).
 ---
 
 ## 7. What the `claude` and `codex` CLIs hand their tool servers
+
+> **Decided (2026-12-10): a short list, by name.** The CLIs start with the daemon's
+> environment less three kinds of name (`packages/core/src/cli-env.ts`): every name that
+> looks like a secret (one ending in `_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASS`,
+> `_CREDENTIALS` and the like), every `AGENTDA_*` name, and the other variables Agentda
+> reads for a service, such as `JIRA_EMAIL`. Each CLI keeps what it logs in with:
+> `ANTHROPIC_*` and `CLAUDE_*` for `claude`, plus the AWS, Azure and Google Cloud
+> credentials while a `CLAUDE_CODE_USE_*` switch is set, and `CODEX_*` for `codex`, which
+> doesn't read `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK`
+> still get through; `GITHUB_TOKEN` and `GH_TOKEN` don't, so `gh` in a bot's shell uses
+> its own login. It goes by name only, so a secret under a harmless name, such as a
+> `DATABASE_URL` with a password in it, still gets through. Neither CLI is installed here,
+> so it has run only against stand-ins: when you reinstall one, tell me and I'll run
+> `pnpm canary` on it, and a turn that completes shows the login survived. To reverse:
+> have `claudeEnv()` (`packages/provider-claude/src/index.ts`) and `codexEnv()`
+> (`packages/provider-codex/src/index.ts`) return the environment they're given. The
+> original text is kept below.
 
 **What this decides:** whether to restrict the environment of tool servers a vendor CLI
 starts, which I can't test here.
@@ -577,6 +628,11 @@ runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
 
 ## 14. Smaller decisions
 
+> **Decided (2026-12-10): ten to fix, two to leave as they are.** You handed me these along
+> with items 4 to 7. Under each settled one is what I chose and how to reverse it. Four
+> fixes are still being built: the token on `--open`'s command line, and the last three,
+> about the control panel. The original text is kept around the notes.
+
 **What this decides:** twelve things I could fix more than one way, or leave. Each changes
 how something behaves, so I left each as it is. None of them blocks the MVP, and the last
 four, about voice and the control panel, don't touch the chat page.
@@ -598,10 +654,31 @@ as long as the card does ([ADR 0001](docs/adr/0001-approval-gate-mechanism.md)),
 CLI that goes away leaves a card behind. Closing the card when that happens needs a way to
 withdraw a card from the approval queue, and a choice of what the audit log records for it.
 
+> **Decided (2026-12-10): withdraw it.** Each attempt at a turn now tells the gate which run
+> it is, in the hook's address on a CLI and on the gate call of our own loop. When the
+> attempt ends, however it ends, every card it left open is withdrawn: nothing runs, the
+> card closes with "Withdrawn: the bot stopped before you answered", and the audit log
+> records the source `withdrawn`. A call from a run that has already ended is refused the
+> same way, without a card. With a stand-in `claude` killed while its hook waited, the hook
+> got its deny 5.3 to 5.7 ms after the kill, in 5 runs on this Mac; on the old code it was
+> still waiting at the test's 20 s cap. To reverse: remove `this.deps.queue.endRun(run)` at
+> the end of `runOn()` in `packages/core/src/runner.ts`, and such a card waits out its 30
+> minutes again.
+
 **The 60-second tool limit.** A tool call that runs past 60 s, the MCP SDK's default, comes
 back to the model as failed while what it started keeps running
 ([providers](docs/providers.md)), so a model told a long command failed may run it again. A
 longer limit means a server that hangs holds the turn longer.
+
+> **Decided (2026-12-10): 11 minutes.** A tool call on an API key or Ollama now gets 11
+> minutes, a minute past the longest a shipped tool runs on its own clock (`bash`, up to
+> 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says when it's set. A call still
+> going then comes back to the model as `Tool failed: no answer within 11 minutes; what it
+> started may still be running, so check before you run it again.` The cost is the one
+> above: a server that hangs holds its bot's turn for up to 11 minutes a call. To reverse:
+> change `11 * 60_000` in `toolTimeout()` in `packages/provider-api/src/loop.ts`. Setting
+> `MCP_TOOL_TIMEOUT=60000` would do it too, but the `claude` CLI reads the same variable,
+> and would then give up on a card after a minute.
 
 **`[[providers]]` tables.** A bot.toml may list its providers as `[[providers]]` tables.
 Changing that bot's providers from the control panel writes `providers = [...]` above
@@ -609,20 +686,50 @@ them, and the bot then fails to load, since TOML refuses the same key twice. No 
 bot, doc or test writes the tables, so only a hand-written bot.toml meets this. The fix is
 to refuse that change for such a bot, or to rewrite the tables.
 
+> **Decided (2026-12-10): refuse the change.** A save from the control panel or the chat
+> page that changes a chain written as `[[providers]]` tables is refused before anything is
+> written, and the error names the `bot.toml` to edit. A save that keeps the chain, as the
+> panel's Save does every time, saves the rest and leaves the tables as they are. On the
+> chat page a key is still saved; only the switch to it is refused. To reverse: remove the
+> `[[providers]]` check in `updatePersona()` in `packages/core/src/persona.ts`, which brings
+> the broken file back.
+
 **`hook-server-live` in CI.** It checks that the gate's shim still takes an allow given
 after 5 minutes. It needs only Node, but it takes about 5 minutes, so it runs only by hand.
 On the CI live list, which runs one file at a time, every push would wait about 5 minutes
 longer.
+
+> **Decided (2026-12-10): a job of its own.** CI runs it as `hook-server-live`, beside the
+> live list rather than on it, so the live list doesn't wait for it. It adds about 6
+> runner-minutes to each push and pull request (an estimate, not measured), and only its
+> first run on GitHub will show that it passes there; here it passed in 305.7 s. To
+> reverse: delete the `hook-server-live` job from `.github/workflows/ci.yml`.
 
 **`GIT_SSH_COMMAND` for `git_push`.** The code server's `git_push` hands git only the
 machine's settings and `SSH_AUTH_SOCK`, so a push that relies on `GIT_SSH_COMMAND` or
 `GIT_SSH` uses git's own ssh settings instead. Making such a push work means handing both
 to the code server and on to its git, with a test.
 
+> **Decided (2026-12-10): hand both over.** The daemon hands `GIT_SSH_COMMAND` and
+> `GIT_SSH`, when it has them, to the code server, which gives them to `git push` alone;
+> `bash` and the other git commands get neither. It's tested with a stand-in ssh and a
+> local bare repository, not against a real remote. To reverse: take the two names out of
+> `git_push()` in `packages/mcp-code/src/tools.ts` and out of the code server's entry in
+> `apps/daemon/src/servers.ts`.
+
 **The cloud image's Dockerfile.** It copies each package's `package.json` before installing,
 and its list misses `packages/mcp-connectors` and `packages/mcp-code`, so whether it still
 builds is not known ([cloud image](packages/cloud-image/README.md)). The fix looks like two
 lines, but only a build shows that, and a build needs Docker Desktop running here.
+
+> **Decided (2026-12-10): both fixes, still unbuilt.** The Dockerfile now copies every
+> package's `package.json`. Its ignore file is now `Dockerfile.dockerignore`: under its old
+> name docker never read it, so a build took in the checkout's `node_modules`, `.git` and
+> any `.env.local`. It keeps out what `.gitignore` keeps out, and `.git`. No image has been
+> built, so whether it builds and runs is still not known;
+> `docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .` would tell. To
+> reverse: remove the `COPY` lines for `packages/mcp-code` and `packages/mcp-connectors`,
+> and rename `Dockerfile.dockerignore` back to `.dockerignore`.
 
 **A yes in the model's history.** In a bot's own thread, a turn on an API key or Ollama is
 sent the thread so far, and a yes that answered a card is in it as something you said,
@@ -632,11 +739,22 @@ messages of yours in a row also happen when you send twice while it's busy. Sinc
 out, but an amendment such as "approve but cc Anna" answers a card too, and would go with
 them unless it's kept.
 
+> **Decided (2026-12-10): leave it.** Nothing has shown that it misleads a model, two
+> messages of yours in a row happen anyway, and leaving the answers out would also need a
+> way to keep the amendments in. To reverse: have `chatLog.history()`
+> (`packages/core/src/chatlog.ts`) skip the messages whose `meta.answers` is set, except
+> amendments.
+
 **When the panel's mic picks its card.** A spoken yes names the newest card the panel shows
 when the recording stops, so a card drawn while you're still speaking is the one it names.
 Typing has the same window. Picking the card when recording starts would tie the yes to
 what you saw when you began, but a yes meant for a card that came up while you spoke would
 miss it: it would answer the older card, or go to the bot as words if there was none.
+
+> **Decided (2026-12-10): leave it.** A spoken yes names the newest card when the recording
+> stops, as a typed one names the newest card when it's sent. To reverse: in
+> `apps/desktop/ui/index.html`, take `shownCard(to)` when the recording starts rather than
+> in `recorder.onstop`.
 
 **A recording that names no card.** `/api/voice` with neither `card` nor `literal` still
 answers the bot's newest card, drawn or not. Only a panel tab left open from before the mic
@@ -685,7 +803,8 @@ went through Ollama and real Chromium instead. The latest `claude` CLI runs in
 haiku. Everything provider-specific — the Claude hook gate's own live tests, Codex
 containment, session resume — still carries its verification from 2026-08-13 and I haven't
 re-run it. The chat page's "Your Claude login" option has never run for the same reason. If you reinstall either CLI, tell me and I'll re-verify the whole
-matrix rather than leaving it on a stale date.
+matrix rather than leaving it on a stale date. That includes `pnpm canary`, which would also
+show that each CLI still logs in without the daemon's secrets (item 7).
 
 ## What I'll never do with any of these
 

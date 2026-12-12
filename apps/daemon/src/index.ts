@@ -807,8 +807,9 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
   }
   if (cmd === 'new') {
     // Same reason as Start new chat: a reply under way would save its session
-    // into the new conversation.
-    if (replying(chat)) return reply('A reply is still in progress here: send /new when it has finished.')
+    // into the new conversation. A room discussion going on here would too,
+    // and mark it again, even between its turns, when nothing runs.
+    if (replying(chat) || roomHub.talkingIn(chat)) return reply('A reply is still in progress here: send /new when it has finished.')
     sessions.forget(chat)
     return reply('New conversation: the bots here forget this chat, and what was read in it no longer makes their writes ask. Their memory stays.')
   }

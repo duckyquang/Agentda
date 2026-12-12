@@ -81,7 +81,9 @@ const drive: ProviderAdapter = {
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
-function setup(adapter = fake, policy = 'email = true') {
+// waitFor holds a member's turn back before it starts, as the daemon queues a
+// turn behind that bot's other work.
+function setup(adapter = fake, policy = 'email = true', waitFor?: (p: Persona) => Promise<void> | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'agentda-rooms-'))
   roots.push(root)
   for (const id of ['chief', 'ops']) botDir(root, id, policy)
@@ -109,6 +111,7 @@ function setup(adapter = fake, policy = 'email = true') {
     roomsDir: join(root, 'rooms'),
     personas: () => personas,
     runTurn: async (p, chat, prompt, task, outside) => {
+      await waitFor?.(p)
       const res = await runner.run(p, chat, prompt, { task, outside })
       said.push({ bot: p.id, chat, text: res.text })
       return res.text
@@ -173,6 +176,24 @@ describe('rooms in the daemon (R9, R10)', () => {
     expect(res.stoppedBy).toBe('stopped')
     expect(s.hub.messages('launch').some((m) => m.text === 'also cc marketing')).toBe(true)
     expect(s.said.some((x) => /Stopped by the human/.test(x.text))).toBe(true)
+  })
+
+  // /new checks this before it starts a chat over: the turns still to come
+  // would mark the chat again.
+  it('a discussion talks in the chat it started from until it ends, between turns too, and in no other', async () => {
+    let start!: () => void
+    const queued = new Promise<void>((r) => (start = r))
+    const s = setup(fake, 'email = true', (p) => (p.id === 'ops' ? queued : undefined))
+    const r = s.hub.post('launch', 'tg:1', 'Tell the team the launch is on the 12th')
+    // chief has spoken and ops waits its turn, so nothing runs in tg:1.
+    await until(() => s.said.some((x) => x.bot === 'chief'))
+    expect(s.asked).toEqual([])
+    expect([s.hub.talkingIn('tg:1'), s.hub.talkingIn('tg:2'), s.hub.talkingIn('launch')]).toEqual([true, false, false])
+    start()
+    await until(() => s.asked.length === 1)
+    s.queue.settle(s.asked[0].id, { decision: 'deny', source: 'human-tap' })
+    await r.done
+    expect(s.hub.talkingIn('tg:1')).toBe(false)
   })
 
   it('/room commands list, bind, post, and show the board', async () => {

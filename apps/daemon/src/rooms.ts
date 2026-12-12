@@ -71,6 +71,12 @@ export class RoomHub {
     return this.active.has(id)
   }
 
+  // Whether a discussion is going on in this chat. It is between its turns
+  // too, when nothing runs there, since the turns still to come run in it.
+  talkingIn(chat: string): boolean {
+    return [...this.active.values()].some((a) => a.chat === chat)
+  }
+
   status(): { id: string; name: string; protocol: string; lead: string; members: { bot: string; role: string }[]; running: boolean; turns: number }[] {
     return this.rooms().map((r) => ({
       id: r.id,

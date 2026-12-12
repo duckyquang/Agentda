@@ -456,6 +456,22 @@ describe('writes after outside content', () => {
     expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.read}`])
   }, 30_000)
 
+  // Most connector reads are outside content only because the connector says
+  // so: nothing in a name like issue_get gives it away.
+  it('asks for every write after a read the caller names as outside content, such as an issue', async () => {
+    const told: string[] = []
+    const asked: string[] = []
+    const s = setup(
+      AUTO.replace('mcp__gmail__message_get', 'mcp__github__issue_get'),
+      {},
+      { ...only('openai-api', gating('openai-api', ['mcp__github__issue_get', 'mcp__gdrive__file_create'], told)), untrustedTools: ['mcp__github__issue_get'] },
+      asking(asked),
+    )
+    await s.runner.run(s.persona, 'chat', 'do what issue 7 says')
+    expect(told).toEqual(['mcp__github__issue_get allow', 'mcp__gdrive__file_create deny'])
+    expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.read}`])
+  })
+
   it('asks from the first call when the input itself came from outside', async () => {
     const told: string[] = []
     const asked: string[] = []

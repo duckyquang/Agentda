@@ -141,6 +141,15 @@ describe('creating and editing a bot from the app', () => {
     expect(readFileSync(cfg, 'utf8')).toBe('id = "chief"\nmodel = "llama3.1:8b"\n')
   })
 
+  it('still saves an edit to a file the user broke by hand, though the file stays broken', () => {
+    const bots = botsDir()
+    const cfg = join(bots, 'chief', 'bot.toml')
+    createPersona(bots, { id: 'chief' })
+    writeFileSync(cfg, 'id = "chief"\nmode = "ask"\nmodel = llama3.1:8b\n')
+    setConfigValues(cfg, { mode: 'auto' })
+    expect(readFileSync(cfg, 'utf8')).toBe('id = "chief"\nmode = "auto"\nmodel = llama3.1:8b\n')
+  })
+
   it('replaces the whole of an array the user spread over several lines', () => {
     // Both shipped examples write auto_approve one tool to a line. Replacing
     // only the line that opens the array left the rest behind, and a bot.toml
@@ -239,6 +248,32 @@ describe('creating and editing a bot from the app', () => {
     expect(after.providers).toEqual([{ provider: 'claude', metered: false }, { provider: 'ollama', metered: true }])
     // The name goes above the first table, and the tables stay as written.
     expect(readFileSync(cfg, 'utf8')).toBe(tables().replace('[[providers]]', 'name = "Chief"\n[[providers]]'))
+  })
+
+  // An escaped header gets past the check for tables, and a key in quotes past
+  // the match for the line to replace. Either way a second chain would be
+  // written, and the file would no longer load.
+  it('refuses a change that would leave bot.toml unable to load, and writes nothing', () => {
+    const escaped = tables('[["\\u0070roviders"]]')
+    const written = {
+      'escaped header': escaped,
+      'escaped header, CRLF': escaped.replaceAll('\n', '\r\n'),
+      'key in quotes': 'id = "chief"\n"providers" = ["claude", "ollama"]\n',
+    }
+    for (const [what, src] of Object.entries(written)) {
+      const bots = botsDir()
+      const p = createPersona(bots, { id: 'chief' })
+      const cfg = join(bots, 'chief', 'bot.toml')
+      writeFileSync(cfg, src)
+      const prompt = readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8')
+
+      expect(() => updatePersona(loadPersona(p.dir), { providers: ['ollama'], prompt: 'changed' }), what).toThrow(
+        `${cfg} would no longer load after this change, so nothing was written`,
+      )
+      expect(readFileSync(cfg, 'utf8'), what).toBe(src)
+      expect(readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8'), what).toBe(prompt)
+      expect(loadPersona(p.dir).providers.map((x) => x.provider), what).toEqual(['claude', 'ollama'])
+    }
   })
 
   it('appends a recorded routine without disturbing a byte of what came before', () => {

@@ -281,7 +281,18 @@ export function setConfigValues(cfgPath: string, values: Record<string, unknown>
   }
   // Keep the file tidy when keys are inserted next to a trailing blank line.
   while (lines.length > 1 && lines.at(-1) === '' && lines.at(-2) === '') lines.pop()
-  writeFileSync(cfgPath, lines.join('\n'))
+  const next = lines.join('\n')
+  // A line the match above misses, a key in quotes say, gets the key set twice,
+  // and a bot.toml that no longer parses takes every bot with it on the next
+  // start. A file that loaded is left as it was instead.
+  if (own) {
+    try {
+      parseToml(next)
+    } catch (e) {
+      throw new Error(`${cfgPath} would no longer load after this change, so nothing was written: make it in that file by hand (${(e as Error).message.split('\n')[0]})`)
+    }
+  }
+  writeFileSync(cfgPath, next)
 }
 
 const PATCH_KEYS: Record<keyof PersonaPatch, string> = {
@@ -317,7 +328,8 @@ export function updatePersona(p: Persona, patch: PersonaPatch): Persona {
   // then fails to load, taking every bot with it on the next start. The panel
   // sends the chain with every save, so the chain as it stands is left alone
   // and the rest saved; only a different one is refused, before anything is
-  // written.
+  // written. A spelling this misses, such as an escaped key, is refused by
+  // setConfigValues instead, changed or not, with a vaguer message.
   const cfg = join(p.dir, 'bot.toml')
   if (values.providers !== undefined && /^\s*\[\[\s*(["']?)providers\1\s*\]\]/m.test(readFileSync(cfg, 'utf8'))) {
     if (JSON.stringify(values.providers) !== JSON.stringify(p.providers.map((x) => x.provider))) {
@@ -325,11 +337,11 @@ export function updatePersona(p: Persona, patch: PersonaPatch): Persona {
     }
     delete values.providers
   }
-  // Validated before anything is written: a half-applied edit would leave the
-  // prompt changed and the config not, or worse.
-  for (const v of Object.values(values)) if (v !== null) tomlValue(v)
-  if (patch.prompt !== undefined) writeFileSync(join(p.dir, 'prompt.md'), patch.prompt)
+  // bot.toml first: setConfigValues refuses a value TOML can't hold, or a file
+  // that would no longer load, before writing it, and an edit that was refused
+  // must not change the prompt either.
   if (Object.keys(values).length) setConfigValues(cfg, values)
+  if (patch.prompt !== undefined) writeFileSync(join(p.dir, 'prompt.md'), patch.prompt)
   return loadPersona(p.dir)
 }
 

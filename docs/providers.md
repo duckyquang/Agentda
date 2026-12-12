@@ -124,16 +124,17 @@ How the loop behaves, the same for all five:
   Any other calls in the same reply are not run, and get
   `Not run: an earlier call in this step was denied.`
 - A tool call gets 11 minutes, or as many milliseconds as `MCP_TOOL_TIMEOUT` says when
-  it's set in the daemon's environment (`.env.local` or the shell), up to 2^31 - 1, the
-  longest timer Node keeps. That outlasts every shipped tool with a limit of its own: the
-  code server's `bash` takes 120 s unless asked for more, up to 600 s, and then kills
-  what it started and says so. A call still going at the limit comes back to the model
-  with the limit in it: `Tool failed: no answer within 11 minutes; what it started may
-  still be running, so check before you run it again.` The limit used to be the MCP
-  SDK's 60 s, and a call past it came back as `Tool failed: MCP error -32001: Request
-  timed out` while what it started ran on: on 2026-12-10, with a real code server and a
-  scripted model, `sleep 70 && touch marker` was reported failed after 60.29 s, and the
-  marker was there at 76.0 s.
+  the daemon's environment (`.env.local` or the shell) sets it to a whole number above 0
+  in digits, up to 2^31 - 1, the longest timer Node keeps. Any other value, such as
+  `30m`, `1.5` or `1e6`, gets 11 minutes. That outlasts every shipped tool with a limit
+  of its own: the code server's `bash` takes 120 s unless asked for more, up to 600 s,
+  and then kills what it started and says so. A call still going at the limit comes back
+  to the model with the limit in it: `Tool failed: no answer within 11 minutes; what it
+  started may still be running, so check before you run it again.` The limit used to be
+  the MCP SDK's 60 s, and a call past it came back as `Tool failed: MCP error -32001:
+  Request timed out` while what it started ran on: on 2026-12-10, with a real code server
+  and a scripted model, `sleep 70 && touch marker` was reported failed after 60.29 s, and
+  the marker was there at 76.0 s.
 - A server that hangs holds its bot's turn, and the messages queued behind it, for the
   whole limit on every call. Nothing ends the turn sooner but stopping the daemon. The
   desktop server sets no limit of its own, and the connectors and mail give up only on a

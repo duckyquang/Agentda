@@ -234,10 +234,11 @@ export function machineEnv(): Record<string, string> {
 // model heard "failed" while the command ran on, so it could run it again. A
 // shipped tool with a clock of its own stops what it started when that runs
 // out, and says so; this waits a minute past the longest of those.
-// MCP_TOOL_TIMEOUT, which the Claude provider hands its CLI, sets it here too.
+// MCP_TOOL_TIMEOUT, which the Claude provider hands its CLI, sets it here too
+// when it is a whole number in digits: else 1.9 or 0x10 would mean 1 or 16 ms.
 // Node fires a timer set past 2^31 - 1 ms at once, so that is the most it can be.
 export function toolTimeout(raw = process.env.MCP_TOOL_TIMEOUT): number {
-  const ms = Math.floor(Number(raw))
+  const ms = /^\d+$/.test(raw ?? '') ? Number(raw) : 0
   return ms > 0 ? Math.min(ms, 2 ** 31 - 1) : 11 * 60_000
 }
 

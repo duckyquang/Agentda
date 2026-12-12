@@ -597,7 +597,7 @@ describe('tool results', () => {
 })
 
 describe('how long a tool call may run', () => {
-  it('outlasts the longest a shipped tool runs on its own clock, and takes MCP_TOOL_TIMEOUT when it is set', () => {
+  it('outlasts the longest a shipped tool runs on its own clock, and takes MCP_TOOL_TIMEOUT when it is a whole number in digits', () => {
     try {
       // The code server's bash may be given up to 600 s, and kills what it
       // started then. This waits a minute longer, so bash says so itself.
@@ -608,9 +608,12 @@ describe('how long a tool call may run', () => {
     } finally {
       vi.unstubAllEnvs()
     }
-    for (const raw of ['', '0', '-5', 'soon', '0.5']) expect(toolTimeout(raw), raw).toBe(660_000)
+    // Number() would read the last four as 1.9, 16, Infinity and a million.
+    for (const raw of ['', '0', '-5', 'soon', '0.5', '30m', '1.9', '0x10', 'Infinity', '1e6']) {
+      expect(toolTimeout(raw), raw).toBe(660_000)
+    }
     // Node fires a timer set any longer at once.
-    expect(toolTimeout('1e12')).toBe(2 ** 31 - 1)
+    expect(toolTimeout('1000000000000')).toBe(2 ** 31 - 1)
   })
 
   it('tells the model a call that ran past it may still be running, so it checks before running it again', async () => {

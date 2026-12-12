@@ -224,7 +224,12 @@ function renderBots() {
       </div></div>`
   }).join('') || '<div class="empty">No bots yet.</div>'
   for (const node of document.querySelectorAll('.bot')) {
-    node.onclick = () => { currentRoom = null; current = node.dataset.id; detail = null; editingNew = false; if (view === 'settings') loadDetail(); render() }
+    // Both views draw from the bot's settings, so they are read before either is drawn.
+    node.onclick = async () => {
+      currentRoom = null; current = node.dataset.id; detail = null; editingNew = false
+      if (view === 'settings' || view === 'routines') await loadDetail()
+      render()
+    }
   }
 }
 
@@ -534,9 +539,13 @@ async function browserControl(control) {
 const PROVIDERS = ['claude', 'codex', 'anthropic-api', 'openai-api', 'xai-api', 'gemini-api', 'ollama']
 let packs = []
 
-// A read that fails leaves its error in detail, for the view to show.
+// A read that fails leaves its error in detail, for the view to show. One that
+// comes back after another bot was picked is not that bot's, and is dropped.
 async function loadDetail() {
-  detail = current ? await api(`/api/bots/${encodeURIComponent(current)}`) : null
+  const id = current
+  const read = id ? await api(`/api/bots/${encodeURIComponent(id)}`) : null
+  if (id !== current) return
+  detail = read
   if (packs.length) return
   const r = await api('/api/packs')
   // Shown without the packs, the editor would list none, and Save would take

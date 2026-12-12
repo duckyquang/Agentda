@@ -109,7 +109,7 @@ beforeAll(async () => {
     `INSERT INTO audit_log (bot, chat, tool, input_json, decision, source, mode, reason)
      VALUES ('chief', 'c1', 'mcp__email__email_send', '{}', 'deny', 'timeout', 'ask', 'no answer before the timeout')`,
   ).run()
-  const bots = [persona('chief'), persona('scout')]
+  const bots = [persona('chief'), persona('scout', { routines: [{ id: 'digest', cron: '0 8 * * *', prompt: 'Sum up the news', enabled: true }] })]
   api = new ControlApi({
     db,
     queue,
@@ -250,6 +250,9 @@ async function speak(words: string, meanwhile = async () => {}) {
 // mark, then the tool or the warning.
 const checklists = () =>
   page.locator('#view .checklist').evaluateAll((els) => els.map((c) => [...c.children].map((row) => [...row.children].map((s) => s.textContent).join(' '))))
+
+// The prompt in the settings shown, or null with none shown.
+const prompt = () => page.evaluate(() => document.querySelector<HTMLTextAreaElement>('#e-prompt')?.value ?? null)
 
 // The page draws events in the order they are sent, so once this shows in
 // scout's row of the roster, everything sent before it has been drawn.
@@ -1062,6 +1065,57 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await page.click('#e-save')
     await expect.poll(() => patched.at(-1)?.patch.name, { timeout: 10_000 }).toBe('Chief of Staff')
     expect(patched.at(-1)?.patch.packs).toEqual(['files'])
+  })
+
+  // Picked with Settings open, a bot's settings were read but not drawn, so it
+  // said Pick a bot; picked with Routines open, they were not read at all, so
+  // none of its routines showed.
+  it('shows the settings or the routines of a bot picked while either is open', async () => {
+    // Nothing else draws it meanwhile.
+    holdState()
+    await cut('**/api/rooms')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click('[data-view="settings"]')
+    await expect.poll(prompt).toBe('You are chief.')
+    await page.locator('.bot', { hasText: 'scout' }).click()
+    await expect.poll(prompt).toBe('You are scout.')
+    await page.click('[data-view="routines"]')
+    // Scout has a routine of its own, so the pay one below can only be chief's.
+    await page.locator('#view td', { hasText: 'digest' }).waitFor()
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.locator('[data-review="pay"]').waitFor({ timeout: 5_000 })
+  })
+
+  // Two bots picked in quick succession: the first one's settings, read last,
+  // took the place of the second one's, and were drawn under its name for Save
+  // to write to it.
+  it('keeps the settings of the bot picked last when the one picked before it is read after it', async () => {
+    holdState()
+    await cut('**/api/rooms')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click('[data-view="settings"]')
+    await expect.poll(prompt).toBe('You are chief.')
+    let asking!: () => void
+    const asked = new Promise<void>((r) => (asking = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    const hold = async (route: Route) => {
+      asking()
+      await held
+      await route.continue()
+    }
+    await page.route('**/api/bots/chief', hold)
+    onTestFinished(() => page.unroute('**/api/bots/chief', hold))
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await asked
+    await page.locator('.bot', { hasText: 'scout' }).click()
+    await expect.poll(prompt).toBe('You are scout.')
+    // Whatever draws the panel again draws the roster again.
+    await page.locator('.bot[data-id="chief"]').evaluate((el) => el.setAttribute('data-was', ''))
+    release()
+    await page.locator('.bot[data-was]').waitFor({ state: 'detached' })
+    expect(await prompt()).toBe('You are scout.')
+    expect(await page.locator('#title').textContent()).toBe('scout')
   })
 
   it('records a routine and refuses to let it run until it has been read', async () => {

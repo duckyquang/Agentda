@@ -24,7 +24,7 @@ are decided: under each is what I chose and how to reverse it.
 | 11 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
 | 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
-| 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten fixed, two left as they are. The cloud image hasn't been built yet | — |
+| 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten fixed, two left as they are. The cloud image was built and run on 2026-12-12 | — |
 
 The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
 only on a local Ollama model, with GitHub reads on your account
@@ -630,8 +630,9 @@ runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
 
 > **Decided (2026-12-10): ten to fix, two to leave as they are.** You handed me these along
 > with items 4 to 7. Under each one is what I chose and how to reverse it, and all ten
-> fixes are on main. The cloud image is the one not yet proven: its fixes are in, but no
-> image has been built. The original text is kept around the notes.
+> fixes are on main. The cloud image was the last to be proven: on 2026-12-12 I built it
+> and ran it, which turned up one more thing to fix. The original text is kept around the
+> notes.
 
 **What this decides:** twelve things I could fix more than one way, or leave. Each changes
 how something behaves, so I left each as it is. None of them blocks the MVP, and the last
@@ -739,6 +740,18 @@ lines, but only a build shows that, and a build needs Docker Desktop running her
 > reverse: remove the `COPY` lines for `packages/mcp-code` and `packages/mcp-connectors`,
 > and rename `Dockerfile.dockerignore` back to `.dockerignore`.
 
+> **Built and run (2026-12-12), after one more fix.** It built, but the container stopped
+> as it started: the image runs as `agentda`, `/data` belonged to root, and the daemon
+> couldn't open its database there. The Dockerfile now makes `/data` and gives it to
+> `agentda`. With that, it ran with a new volume and no keys. It served the chat page,
+> refused a request without the token or under another hostname, and stopped cleanly. The
+> ignore file now lists what goes into the image rather than what stays out, so nothing
+> else in the checkout can get in. The README now uses a named volume, since a host folder
+> that `docker run` makes belongs to root. What was run is in the
+> [evidence](docs/evidence/mvp-live-2026-12-10.md#16-the-cloud-image-built). To reverse:
+> take the `install -d` line and the `-u 1001` out of the Dockerfile, and put back the
+> ignore file's list of what stays out.
+
 **A yes in the model's history.** In a bot's own thread, a turn on an API key or Ollama is
 sent the thread so far, and a yes that answered a card is in it as something you said,
 between your request and the reply. Nobody has shown that this misleads a model: two
@@ -811,7 +824,10 @@ For each, "fix it" (and which way, where there's a choice) or "leave it".
 **I started Docker Desktop.** Phase 4's plan said to decide the desktop lifecycle *after
 measuring startup cost*, so I measured it rather than guessing: 0.8 s to a usable desktop,
 60 MB for the container, 807 MB for Docker Desktop itself. I have quit it again. It is only
-needed when a bot actually uses a desktop, or to rebuild either image.
+needed when a bot actually uses a desktop, or to rebuild either image. On 2026-12-12 I
+started it again to build and run the cloud image, and quit it after. The image that build
+made, `agentda/daemon:latest`, 583 MB on disk, is still there beside the older
+`agentda/daemon:dev`. `docker image rm agentda/daemon:latest` removes it.
 
 **I rewrote eleven unpushed commits** to take the CI change out of them, so the rest could
 push with the token you have. Nothing was lost: that change landed on main on 2026-12-08,

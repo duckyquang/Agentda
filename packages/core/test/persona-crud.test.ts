@@ -211,8 +211,8 @@ describe('creating and editing a bot from the app', () => {
     `id = "chief"\nmode = "ask"\n\n${header}\nprovider = "claude"\n\n${header}\nprovider = "ollama"\nmetered = true\n`
 
   it('refuses to change a chain written as [[providers]] tables, and writes nothing, since a providers line above them would not load', () => {
-    // Every spelling TOML reads as the same tables.
-    for (const header of ['[[providers]]', '[[ providers ]]', '[["providers"]]', "[['providers']]"]) {
+    // The same tables, spaced, quoted or indented as TOML allows.
+    for (const header of ['[[providers]]', '[[ providers ]]', '[["providers"]]', "[['providers']]", '  [[providers]]', '\t[[ providers ]]']) {
       const bots = botsDir()
       const p = createPersona(bots, { id: 'chief' })
       const cfg = join(bots, 'chief', 'bot.toml')

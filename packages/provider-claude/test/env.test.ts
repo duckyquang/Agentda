@@ -73,10 +73,49 @@ describe('what the claude CLI is handed', () => {
       vi.unstubAllEnvs()
     }
   }, 20_000)
+})
 
-  // Claude reads an empty switch as unset (code.claude.com/docs/en/env-vars).
-  it('no cloud’s credentials while the switch is empty', () => {
-    const env = { CLAUDE_CODE_USE_BEDROCK: '', AWS_SECRET_ACCESS_KEY: 'made-up', PATH: '/usr/bin' }
-    expect(Object.keys(claudeEnv(env)).sort()).toEqual(['CLAUDE_CODE_USE_BEDROCK', 'MCP_TOOL_TIMEOUT', 'PATH'])
+describe('which cloud’s credentials claude keeps', () => {
+  // A name or more under each prefix a switch keeps, so dropping any one fails
+  // here, and some of the daemon's own.
+  const clouds = {
+    aws: ['AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK'],
+    google: ['GOOGLE_APPLICATION_CREDENTIALS'],
+    azure: ['AZURE_CLIENT_SECRET', 'MSI_SECRET'],
+  }
+  const daemon = ['OPENAI_API_KEY', 'NOTION_TOKEN', 'GITHUB_TOKEN', 'AGENTDA_IMAP_PASS', 'JIRA_EMAIL']
+  const secrets = Object.fromEntries([...Object.values(clouds).flat(), ...daemon].map((k) => [k, `made-up-${k}`]))
+  // Only names are compared, so a failure prints no value.
+  const kept = (name: string, value: string) => Object.keys(claudeEnv({ ...secrets, [name]: value, PATH: '/usr/bin' })).sort()
+  const only = (name: string, cloud: string[] = []) => [name, 'MCP_TOOL_TIMEOUT', 'PATH', ...cloud].sort()
+
+  const switches: [string, string[]][] = [
+    ['CLAUDE_CODE_USE_BEDROCK', clouds.aws],
+    ['CLAUDE_CODE_USE_MANTLE', clouds.aws],
+    ['CLAUDE_CODE_USE_ANTHROPIC_AWS', clouds.aws],
+    ['CLAUDE_CODE_USE_VERTEX', clouds.google],
+    ['CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD', clouds.google],
+    ['CLAUDE_CODE_USE_FOUNDRY', clouds.azure],
+  ]
+  for (const [name, cloud] of switches) {
+    it(`${name}=1 keeps its own cloud’s and no other’s`, () => {
+      expect(kept(name, '1')).toEqual(only(name, cloud))
+    })
+  }
+
+  // Claude reads a switch as on for 1, true, yes or on, in any case, and as off
+  // for anything else (code.claude.com/docs/en/env-vars, and 2.1.337's parse).
+  for (const value of ['true', ' Yes ', 'ON']) {
+    it(`a switch set to ${JSON.stringify(value)} is on`, () => {
+      expect(kept('CLAUDE_CODE_USE_BEDROCK', value)).toEqual(only('CLAUDE_CODE_USE_BEDROCK', clouds.aws))
+    })
+  }
+  for (const value of ['0', 'false', ' OFF ', '', 'enabled']) {
+    it(`a switch set to ${JSON.stringify(value)} keeps no cloud’s`, () => {
+      expect(kept('CLAUDE_CODE_USE_BEDROCK', value)).toEqual(only('CLAUDE_CODE_USE_BEDROCK'))
+    })
+  }
+  it('CLAUDE_CODE_USE_POWERSHELL_TOOL=1 keeps no cloud’s: it picks a shell, not a cloud', () => {
+    expect(kept('CLAUDE_CODE_USE_POWERSHELL_TOOL', '1')).toEqual(only('CLAUDE_CODE_USE_POWERSHELL_TOOL'))
   })
 })

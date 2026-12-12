@@ -144,16 +144,27 @@ export function claudeArgs(opts: TurnOptions = {}): string[] {
 }
 
 // The other half of what the canary spawns with. Claude logs in with its own
-// ANTHROPIC_* and CLAUDE_* names, or with a cloud's credentials once a
-// CLAUDE_CODE_USE_* switch is on (code.claude.com/docs/en/authentication).
-// Under --setting-sources "" only the environment or managed settings can
-// turn one on.
-const CLOUD = ['AWS_', 'AZURE_', 'MSI_SECRET', 'GOOGLE_APPLICATION_CREDENTIALS']
+// ANTHROPIC_* and CLAUDE_* names, or with a cloud's credentials while that
+// cloud's switch is on, so each switch keeps its own cloud's names and no
+// other's (code.claude.com/docs/en/env-vars links each cloud's page). A
+// switch counts as on when Claude would read it so: 1, true, yes or on, in
+// any case. So 0, false, an empty one or another CLAUDE_CODE_USE_* name keeps
+// nothing. Under --setting-sources "" only the environment or managed
+// settings can turn one on.
+const CLOUDS: Record<string, string[]> = {
+  CLAUDE_CODE_USE_BEDROCK: ['AWS_'],
+  CLAUDE_CODE_USE_MANTLE: ['AWS_'],
+  CLAUDE_CODE_USE_ANTHROPIC_AWS: ['AWS_'],
+  CLAUDE_CODE_USE_VERTEX: ['GOOGLE_APPLICATION_CREDENTIALS'],
+  CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: ['GOOGLE_APPLICATION_CREDENTIALS'],
+  CLAUDE_CODE_USE_FOUNDRY: ['AZURE_', 'MSI_SECRET'],
+}
 
 export function claudeEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const cloud = Object.entries(env).some(([k, v]) => k.startsWith('CLAUDE_CODE_USE_') && v)
+  const on = (v = '') => ['1', 'true', 'yes', 'on'].includes(v.trim().toLowerCase())
+  const cloud = Object.entries(CLOUDS).flatMap(([k, names]) => (on(env[k]) ? names : []))
   return {
-    ...cliEnv(['ANTHROPIC_', 'CLAUDE_', ...(cloud ? CLOUD : [])], env),
+    ...cliEnv(['ANTHROPIC_', 'CLAUDE_', ...cloud], env),
     // The hook must outlive the CLI's own MCP/tool timeouts while a human
     // thinks; this knob is what keeps a 30-minute approval alive.
     MCP_TOOL_TIMEOUT: env.MCP_TOOL_TIMEOUT ?? '3600000',

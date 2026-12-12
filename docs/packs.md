@@ -103,13 +103,18 @@ Two things this doesn't cover yet:
 - A bot on the `claude` CLI is different: the CLI starts the servers, and they get the
   CLI's environment. Since 2026-12-10 that is the daemon's without names that look like
   secrets, `AGENTDA_*` or the other variables Agentda reads for a service, but with
-  Claude's own login: `ANTHROPIC_*` and `CLAUDE_*`, plus a cloud's credentials while a
-  `CLAUDE_CODE_USE_*` switch is set. A name looks like a secret when it ends in a word
-  such as `KEY`, `TOKEN`, `SECRET` or `PASSWORD`, or starts `AWS_BEARER_TOKEN_`,
-  `TF_TOKEN_` or `npm_config__auth`. It goes by name only, so a secret under a name that
-  doesn't look like one still reaches every server, and so does every variable a pack
-  declares whose name doesn't look like a secret. Anything else a server needs still goes
-  in `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only
+  Claude's own login: `ANTHROPIC_*` and `CLAUDE_*`, plus a cloud's credentials while
+  that cloud's switch is on. `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_MANTLE` and
+  `CLAUDE_CODE_USE_ANTHROPIC_AWS` keep `AWS_*`, `CLAUDE_CODE_USE_VERTEX` and
+  `CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD` keep `GOOGLE_APPLICATION_CREDENTIALS`, and
+  `CLAUDE_CODE_USE_FOUNDRY` keeps `AZURE_*` and `MSI_SECRET`. A switch is on when Claude
+  reads it so: `1`, `true`, `yes` or `on`, in any case. One set to `0`, `false` or
+  nothing keeps no cloud's. A name looks like a secret when it ends in a word such as
+  `KEY`, `TOKEN`, `SECRET` or `PASSWORD`, or starts `AWS_BEARER_TOKEN_`, `TF_TOKEN_` or
+  `npm_config__auth`. It goes by name only, so a secret under a name that doesn't look
+  like one still reaches every server, and so does every variable a pack declares whose
+  name doesn't look like a secret. Anything else a server needs still goes in
+  `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only
   against a stand-in. Codex bots get no packs (below).
 
 ## Codex

@@ -73,7 +73,7 @@ export const OUTSIDE = {
   // anything, and is not said to have.
   untracked: 'this conversation started before Agentda kept track of outside content, so writes ask in Auto too until a new conversation starts',
   task: 'this work came from a turn that read outside content, so its writes ask in Auto too',
-  board: "the room's board holds a note marked (outside content), so writes ask in Auto too until a person removes the mark",
+  board: "the room's board holds a note marked (outside content), so writes ask in Auto too until a person removes the mark and starts this conversation over",
 }
 
 // forceAsk drops this one call back to Ask whatever the bot's stored mode says.

@@ -583,6 +583,16 @@ describe('writes after outside content', () => {
       expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create allow'])
     })
 
+    it('keeps asking in the conversation of a turn the board made ask once the mark is off, and the board’s card says so', async () => {
+      const asked: string[] = []
+      const s = carried(asked)
+      await s.turn(s.persona, 'room:r', WRITE, { outside: OUTSIDE.board })
+      // A person took the mark off, so the room passes no reason any more.
+      expect((await s.turn(s.persona, 'room:r', WRITE)).told).toEqual(['mcp__gdrive__file_create deny'])
+      expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.board}`, `mcp__gdrive__file_create: ${OUTSIDE.chat}`])
+      expect(OUTSIDE.board).toMatch(/removes the mark and starts this conversation over$/)
+    })
+
     it('leaves the bot’s other conversations alone, and another bot in that one that was handed none of the work', async () => {
       const s = carried([])
       await s.turn(s.persona, 'c', MAIL, { task: 't1' })

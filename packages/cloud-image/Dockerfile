@@ -37,9 +37,14 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 
 FROM node:22-bookworm-slim
+# /data is made here and given to agentda, since a new named volume takes its
+# owner from the image. Left to VOLUME it is root's, and the daemon cannot
+# open its database. The uid is pinned because the README names it, for a
+# host folder mounted there instead.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -d /home/agentda agentda
+    && useradd -m -u 1001 -d /home/agentda agentda \
+    && install -d -o agentda -g agentda /data
 
 WORKDIR /app
 COPY --from=build --chown=agentda /app /app

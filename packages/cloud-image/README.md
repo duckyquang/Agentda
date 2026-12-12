@@ -5,7 +5,7 @@ Your bots stop when your laptop sleeps. This runs the daemon somewhere that does
 ```bash
 docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .
 docker run -d --name agentda \
-  -v /srv/agentda:/data \
+  -v agentda:/data \
   -e ANTHROPIC_API_KEY=sk-ant-... \
   -p 127.0.0.1:4599:4599 \
   agentda/daemon
@@ -13,6 +13,11 @@ docker run -d --name agentda \
 
 Your bots live in `/data/bots` on the volume. The container is disposable; the volume is
 the thing to back up.
+
+A folder on the host works in place of the volume if the container's user, uid 1001, can
+write to it: `sudo install -d -o 1001 /srv/agentda`, then `-v /srv/agentda:/data`. A
+folder `docker run` makes for you belongs to root, and the daemon stops as it starts
+because it cannot open its database there.
 
 ## Read this part before you use a subscription
 
@@ -57,8 +62,9 @@ and a machine that answers approval cards.
 
 ## What is in the image, and what isn't
 
-Node, the workspace, and its dependencies. About 120 MB when it was built on 2026-08-21;
-not measured since.
+Node, the workspace and its dependencies, and nothing else from the checkout: the ignore
+file names what goes in rather than what stays out. Built on 2026-12-12 for linux/arm64, it
+was 119.7 MB compressed and 583 MB unpacked.
 
 Not included: Playwright's browser (so browser hands need `playwright install chromium` in a
 derived image), git and ssh (so a bot with `code = true` has no working git tools here
@@ -73,14 +79,23 @@ port, refuses a request with no token (401), refuses one arriving under a hostna
 not told about (403), and shuts down gracefully on `docker stop`. Not run for a week, and
 not run against a real API key — see [USER_REQUEST.md](../../USER_REQUEST.md).
 
-Not rebuilt since. The chat page, the token kept in `/data/control-token`, the assistant
-installed on first start, and the connectors added on 2026-12-08 have never run in this
-image. On 2026-12-10 two things in the build were put right, neither of them built yet. The
-Dockerfile copies each workspace package's `package.json` before installing, and its list
-now covers every package, `packages/mcp-connectors` and `packages/mcp-code` included. And
-the ignore file is now `Dockerfile.dockerignore`: under its old name, `.dockerignore`, it
-was never read, so `COPY . .` took in whatever the checkout held, the builder's own
-`node_modules`, `.git` and any `.env.local` among it. Docker reads the new name only with
-BuildKit, its default builder in Docker Desktop and since Engine 23. Whether the image
-still builds and runs is not known.
-`docker build -f packages/cloud-image/Dockerfile -t agentda/daemon .` would tell.
+Built and run again on 2026-12-12, from the repository root with the command above, on an
+Apple M4 Pro under Docker Desktop (Engine 29.3.1, linux/arm64), with a new named volume and
+no keys. The first build ran but the container did not: `/data` belonged to root, the image
+runs as `agentda`, and the daemon exited at once with `SQLITE_CANTOPEN`. The Dockerfile now
+makes `/data` and gives it to `agentda`. Rebuilt, the daemon was up in about a second. It
+installed the assistant in `/data/bots`, kept its token in `/data/control-token` (0600,
+owned by `agentda`), served the chat page, and answered `/api/state` with the token,
+showing the assistant in Ask. It refused a request without the token (401) and one under
+another hostname (403), and `docker stop` ended it with exit code 0.
+
+The ignore file is `Dockerfile.dockerignore`, the one name Docker reads beside this
+Dockerfile, and only with BuildKit, its default builder in Docker Desktop and since Engine
+23. It now lists what goes in. The build sent 2.8 MB of context, and `/app` held `LICENSE`,
+`apps`, `bots`, `node_modules`, `packages`, `packs`, `package.json`, the lockfile, the
+workspace file and `tsconfig.json`, with no `.git`, env file, log or browser profile
+anywhere outside `node_modules`.
+
+Not run: a model, since no key was given, so no chat turn and no connector has run in this
+image; a host folder in place of the volume; and Linux, where a host folder's owner matters
+in a way it doesn't under Docker Desktop.

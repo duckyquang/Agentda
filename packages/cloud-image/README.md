@@ -16,8 +16,8 @@ the thing to back up.
 
 A folder on the host works in place of the volume if the container's user, uid 1001, can
 write to it: `sudo install -d -o 1001 /srv/agentda`, then `-v /srv/agentda:/data`. A
-folder `docker run` makes for you belongs to root, and the daemon stops as it starts
-because it cannot open its database there.
+folder `docker run` makes for you belongs to root, and the daemon stops as it starts,
+saying it cannot write to `/data`.
 
 ## Read this part before you use a subscription
 

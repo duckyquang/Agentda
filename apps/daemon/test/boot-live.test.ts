@@ -93,6 +93,20 @@ describe.runIf(live)('the daemon actually starts', () => {
     await d.exited
   }, 120_000)
 
+  // Root can write anywhere, so there it would start.
+  it.skipIf(process.getuid?.() === 0)('says which folder it cannot write, and stops', async () => {
+    const root = botHome()
+    chmodSync(root, 0o555)
+    try {
+      const d = boot(root)
+      expect(await d.exited).toBe(1)
+      expect(d.output()).toContain(`cannot write to ${root}: give it to the user the daemon runs as (uid ${process.getuid?.()})`)
+      expect(d.output()).not.toContain('SqliteError')
+    } finally {
+      chmodSync(root, 0o755)
+    }
+  }, 120_000)
+
   it('attaches a bot’s packs at boot and says so when one cannot work', async () => {
     // `mailer` is not installed, so the daemon has to name it rather than start
     // a bot that quietly has fewer tools than its config claims.

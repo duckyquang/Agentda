@@ -250,6 +250,10 @@ first time.
 | stopped after 12 tool steps — the task may be unfinished | Ask it to carry on, or split the task. |
 | Could not start github, so its tools were left out of this turn: … | Ask again. If it keeps happening, the daemon's terminal shows what the server printed. One cause seen on macOS: a `TMPDIR` so long that the socket path tsx makes for each server passes the 103 bytes macOS allows. |
 
+If the daemon stops as it starts and says `cannot write to …/.agentda`, the folder belongs
+to another user, most likely root after a start with `sudo`. Give it back with
+`sudo chown -R "$(whoami)" ~/.agentda` and start it again.
+
 ## Bots on Telegram
 
 The older path: a roster of bots you message on Telegram, with the control panel in the

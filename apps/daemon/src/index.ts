@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -62,6 +62,15 @@ import { createBridge } from './telegram'
 
 const home = process.env.AGENTDA_HOME ?? join(homedir(), '.agentda')
 mkdirSync(home, { recursive: true })
+// Else SQLite says only that it cannot open a file. The cloud image meets this
+// with a host folder that root owns, and a laptop after one start under sudo.
+try {
+  accessSync(home, constants.W_OK)
+} catch {
+  const uid = process.getuid?.()
+  console.error(`cannot write to ${home}: give it to the user the daemon runs as${uid === undefined ? '' : ` (uid ${uid})`}, or set AGENTDA_HOME to a folder it can write`)
+  process.exit(1)
+}
 const db = openDb(join(home, 'agentda.db'))
 const sessions = new SessionStore(join(home, 'agentda.db'))
 const owners = new Owners(db)

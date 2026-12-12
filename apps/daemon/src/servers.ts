@@ -32,7 +32,10 @@ export function ownServers(p: Persona, env: NodeJS.ProcessEnv, repoRoot: string,
         AGENTDA_CODE_ROOTS: p.scope.join(':'),
         AGENTDA_CODE_STATE: join(p.dir, 'code-state'),
         // git push over SSH: the person's agent, and the ssh command they set,
-        // if any. mcp-code hands these to that one git command and nothing else.
+        // if any. mcp-code gives them to git push alone, but anything the push
+        // runs sees them, a program the repo's own config names too, and what it
+        // prints goes back to the model, so a password in GIT_SSH_COMMAND can
+        // reach it (docs/coding.md).
         ...pick(env, ['SSH_AUTH_SOCK', 'GIT_SSH_COMMAND', 'GIT_SSH']),
       }),
     }),

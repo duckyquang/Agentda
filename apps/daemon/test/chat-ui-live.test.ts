@@ -1265,6 +1265,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     })
     const card = small.locator('article.card')
     await card.waitFor()
+    // Measured once it has slid in: a 44 px button read 43.99998 px for a frame
+    // or two of the slide in Chromium 151, and failed a CI run.
+    const still = (l: Locator) => l.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    await still(card)
     // The thread scrolls on its own, so it can go sideways while the page does not.
     const overflow = () =>
       small.evaluate(() => Math.max(...[document.documentElement, document.getElementById('thread')!].map((el) => el.scrollWidth - el.clientWidth)))
@@ -1308,7 +1312,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await card.getByRole('button', { name: 'Deny' }).click()
     await expect(decided).resolves.toMatchObject({ decision: 'deny', source: 'human-tap' })
     await small.getByRole('button', { name: 'Connections', exact: true }).click()
-    await small.getByRole('dialog', { name: 'Connections' }).waitFor()
+    const drawer = small.getByRole('dialog', { name: 'Connections' })
+    await drawer.waitFor()
+    await still(drawer)
     expect(await overflow()).toBe(0)
     expect(await tooSmall()).toEqual([])
     await phone.close()

@@ -58,7 +58,8 @@ function boot(root: string, env: Record<string, string> = {}, args: string[] = [
         }
       }, 100)
     })
-  const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
+  // close, not exit: exit can come before the last of the output has been read.
+  const exited = new Promise<number | null>((resolve) => child.on('close', (code) => resolve(code)))
   return { child, waitFor, exited, output: () => out }
 }
 
@@ -68,7 +69,8 @@ describe.runIf(live)('the daemon actually starts', () => {
     const [, url] = await d.waitFor(/desktop UI at (\S+)/)
     expect(d.output()).toContain('gate listening on 127.0.0.1')
     // Optional means optional: no Telegram, no Slack, no Discord, still a daemon.
-    expect(d.output()).toContain('running desktop-only')
+    // Waited for, since it is written after the link, in a write of its own.
+    await d.waitFor(/running desktop-only/)
 
     const base = url.split('/?')[0]
     const token = url.split('token=')[1]
@@ -84,7 +86,8 @@ describe.runIf(live)('the daemon actually starts', () => {
 
   it('prints a pairing code per platform in use, and none when no bridge is running', async () => {
     const d = boot(botHome())
-    await d.waitFor(/desktop UI at/)
+    // The last thing a start with no bridge says, so a code would be out by now.
+    await d.waitFor(/running desktop-only/)
     expect(d.output()).not.toContain('PAIRING CODE')
     d.child.kill('SIGTERM')
     await d.exited
@@ -95,7 +98,8 @@ describe.runIf(live)('the daemon actually starts', () => {
     // a bot that quietly has fewer tools than its config claims.
     const d = boot(botHome('packs = ["thinking", "mailer"]\n'))
     const [, url] = await d.waitFor(/desktop UI at (\S+)/)
-    expect(d.output()).toContain('tester: tester names a pack that is not installed: mailer')
+    // On stderr, which may reach us after stdout's link.
+    await d.waitFor(/tester: tester names a pack that is not installed: mailer/)
 
     const base = url.split('/?')[0]
     const token = url.split('token=')[1]

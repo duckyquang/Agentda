@@ -14,7 +14,7 @@ describe('parseApprovalReply', () => {
   })
 
   it('reads the ways people say no', () => {
-    for (const s of ['no', 'nope', 'stop', "don't", 'deny', 'cancel', '👎']) {
+    for (const s of ['no', 'nope', 'stop', "don't", 'deny', 'cancel', '👎', 'no, thanks']) {
       expect(parseApprovalReply(s), s).toEqual({ kind: 'deny' })
     }
   })
@@ -38,7 +38,11 @@ describe('parseApprovalReply', () => {
   })
 
   it('reads a yes with thanks after it as a yes, not a change', () => {
-    for (const s of ['OK with me', 'ok with me.', 'Okay with me', 'Approved, with thanks', 'yes and thanks!', 'Yes, and thank you.', 'YES AND THANKS']) {
+    for (const s of [
+      'OK with me', 'ok with me.', 'Okay with me', 'Approved, with thanks', 'yes and thanks!', 'Yes, and thank you.', 'YES AND THANKS',
+      'yes, thanks', 'Yes, thank you', 'ok thanks', 'ok, thanks!', 'Approved, thanks',
+      'yes and thanks a lot', 'Yes, and thank you so much.', 'ok and thank you very much!',
+    ]) {
       expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
     }
     expect(parseApprovalReply('yes and thanks, but cc Anna')).toEqual({ kind: 'amend', instruction: 'thanks, but cc Anna' })

@@ -374,6 +374,32 @@ describe('what a turn is given and what it reports', () => {
     }
   }, 20_000)
 
+  it('withdraws the card of a turn whose conversation could not be marked, and still marks its task', async () => {
+    let run: string | undefined
+    const s = setup(
+      'provider = "claude"',
+      {},
+      claudeDoing(async function* (_input, opts: any = {}) {
+        yield { type: 'tool_call', name: 'mcp__agentda__memory_write', input: { file: 'people.md' } }
+        void opts.gate('mcp__agentda__memory_write', { file: 'people.md' })
+        await vi.waitFor(() => expect(s.queue.open()).toHaveLength(1))
+        run = s.queue.open()[0].run
+        throw new AdapterError('killed', 'claude was killed by SIGKILL')
+      }),
+    )
+    vi.spyOn(s.sessions, 'taint').mockImplementation(() => {
+      throw Object.assign(new Error('SQLITE_FULL: database or disk is full'), { code: 'SQLITE_FULL' })
+    })
+    const turn = s.runner.run(s.persona, 'chat', '<event>remember my manager</event>', { untrustedInput: true, task: 't' })
+    await expect(turn).rejects.toThrow('SQLITE_FULL')
+    expect(s.queue.open()).toEqual([])
+    // The hook the CLI left behind is refused, and raises no card.
+    const late = await s.queue.request({ bot: 'bot', chat: 'chat', tool: 'mcp__agentda__memory_write', input: {}, run }, s.persona.policy)
+    expect(late).toMatchObject({ decision: 'deny', source: 'withdrawn' })
+    expect(s.queue.open()).toEqual([])
+    expect(s.runner.taskTainted('t')).toBe(true)
+  })
+
   it('names no provider for a turn the budget refused, since none ran', async () => {
     const s = setup('provider = "claude"', { claude: 'ok' }, { guardrails: { perWindow: 0 } })
     const res = await s.runner.run(s.persona, 'chat', 'hello')

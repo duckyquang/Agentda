@@ -290,16 +290,22 @@ export class TurnRunner {
       // What reached this run stays in front of the turns after it, so they
       // start where it ended. A run that failed counts too: a CLI that read
       // and then failed has already put the read in the session it resumed.
-      if (own.cause) {
-        this.deps.sessions.taint(persona.id, chat)
-        if (opts.task) this.remember(opts.task)
+      // The task first: it is kept in memory, so a database error marking
+      // the conversation still leaves it marked.
+      try {
+        if (own.cause) {
+          if (opts.task) this.remember(opts.task)
+          this.deps.sessions.taint(persona.id, chat)
+        }
+      } finally {
+        // However the turn ended (its CLI exited or was killed, it threw, or
+        // marking it did), a card still open from it asks about a call that
+        // will never run. A CLI adapter ends only once its child has exited,
+        // so this is the moment. Last, so a database error while settling
+        // cannot leave the folder, credentials and all, behind, or the
+        // conversation unmarked.
+        this.deps.queue.endRun(run)
       }
-      // However the turn ended (its CLI exited or was killed, or it threw), a
-      // card still open from it asks about a call that will never run. A CLI
-      // adapter ends only once its child has exited, so this is the moment.
-      // Last, so a database error while settling cannot leave the folder,
-      // credentials and all, behind, or the conversation unmarked.
-      this.deps.queue.endRun(run)
     }
   }
 

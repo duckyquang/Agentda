@@ -808,22 +808,36 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     }
   })
 
-  // A bot in Auto that asks needs to say why.
-  it('says a card came up because outside content came into the conversation, even in Auto', async () => {
-    queue.startRun('read-mail', { cause: OUTSIDE.read })
-    const decided = queue.request(
-      { bot: BOT, chat: CHAT, tool: 'mcp__gdrive__file_create', input: { name: 'notes.txt', parentId: 'f1' }, run: 'read-mail' },
-      { ...defaultPolicy('auto'), grants: ['*'] },
-    )
-    const card = page.locator('article.card')
-    await card.waitFor()
-    expect(await card.locator('.why').textContent()).toBe(
-      'It creates a file in your Drive. It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode. Nothing happens until you approve.',
-    )
-    await card.getByRole('button', { name: 'Deny' }).click()
-    await expect(decided).resolves.toMatchObject({ decision: 'deny' })
-    await card.waitFor({ state: 'detached' })
-    queue.endRun('read-mail')
+  // A bot in Auto that asks needs to say why, and when the mark is the
+  // conversation's, what ends it. The second card is for a tool the page has
+  // no words for.
+  it('says a card came up because outside content came into the conversation, even in Auto, and when the conversation keeps it, how to stop that', async () => {
+    const cards: [string, string, unknown, string][] = [
+      [
+        OUTSIDE.read,
+        'mcp__gdrive__file_create',
+        { name: 'notes.txt', parentId: 'f1' },
+        'It creates a file in your Drive. It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode. Nothing happens until you approve.',
+      ],
+      [
+        OUTSIDE.chat,
+        'mcp__acme__thing_update',
+        { thing: 't1', state: 'done' },
+        'It can change something outside this chat. It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode. Start a new chat to stop that. Nothing happens until you approve.',
+      ],
+    ]
+    for (const [cause, tool, input, why] of cards) {
+      const run = randomUUID()
+      queue.startRun(run, { cause })
+      const decided = queue.request({ bot: BOT, chat: CHAT, tool, input, run }, { ...defaultPolicy('auto'), grants: ['*'] })
+      const card = page.locator('article.card')
+      await card.waitFor()
+      expect(await card.locator('.why').textContent()).toBe(why)
+      await card.getByRole('button', { name: 'Deny' }).click()
+      await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+      await card.waitFor({ state: 'detached' })
+      queue.endRun(run)
+    }
   })
 
   it('answers the newest card when yes is typed, naming that card so no other can take the answer', async () => {

@@ -1269,10 +1269,12 @@ function describe(tool, reason) {
   const known = own(ACTIONS, `${server}:${name}`)
   const service = serviceName(server, name)
   // Whatever the tool: in Auto a card like this comes up only because of what
-  // came into the conversation first, and the person needs to know that.
-  const outside = /outside content/.test(reason ?? '')
+  // came into the conversation first, and the person needs to know that. When
+  // the conversation keeps the mark, New chat is what ends it.
+  let outside = /outside content/.test(reason ?? '')
     ? ' It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode.'
     : ''
+  if (outside && /until a new conversation starts/.test(reason)) outside += ' Start a new chat to stop that.'
   if (known) return { title: known[0], service, why: known[1] + outside }
   const w = words(name).split(' ')
   const verb = own(VERBS, w.at(-1))

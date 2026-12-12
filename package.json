@@ -8,7 +8,7 @@
   },
   "scripts": {
     "chat": "tsx apps/cli/src/chat.ts",
-    "canary": "tsx apps/cli/src/canary.ts",
+    "canary": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/cli/src/canary.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "daemon": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/daemon/src/index.ts",

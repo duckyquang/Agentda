@@ -1,6 +1,6 @@
 # Provider matrix
 
-What each provider can do, and how Agentda talks to it. Last updated 2026-12-10.
+What each provider can do, and how Agentda talks to it. Last updated 2026-12-12.
 
 - Claude Code and Codex: verified by running them on 2026-08-13, against `claude` 2.1.206
   and `codex-cli` 0.146.1. Since 2026-12-10 both start without the daemon's secrets
@@ -326,3 +326,6 @@ for example `ollama 404: {"error":"model '…' not found"}`.
 `test:live` reads `.env.local`, not the keys saved on the page. Each hosted test lists the
 models twice, once with a made-up key, and sends a few short requests to the default
 model, which bills the key a little. Nothing in the account is created or changed.
+
+`pnpm canary` reads `.env.local` too, as `pnpm start` does, and spends each CLI's turn
+with what a bot's turn would get, so the login it checks is the one a bot uses.

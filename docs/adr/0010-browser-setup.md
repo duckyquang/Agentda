@@ -58,14 +58,31 @@ removed would leave it connected.
 
 - Both pages are markup and script with nothing secret in them, so `GET /`, `/advanced`
   and `/index.html` answer without the token. Every `/api` route still asks for it, as a
-  Bearer header or `?token=`. A page opened without the token can then say which link to
-  open, where a 401 would be a blank window.
+  Bearer header or `?token=`, but `POST /api/ticket`, which trades the ticket `--open`
+  hands the browser for it (below). A page opened without the token can then say which
+  link to open, where a 401 would be a blank window.
 - The token is in the link the daemon prints: `http://127.0.0.1:<port>/?token=<48 hex>`.
   The chat page reads it once, takes it out of the address with `history.replaceState`,
   and keeps it in `sessionStorage` for that tab only. So it is not in the history, a
   bookmark or a screenshot. The control panel reads the same entry, so its link carries
   no token. If the daemon refuses it, the panel removes it and goes to `/`, which says
   which link to open.
+- `pnpm start --open` hands the program that opens a browser (`open` on macOS, `xdg-open`
+  on Linux) a link of its own, `http://127.0.0.1:<port>/?ticket=<48 hex>`, never the
+  token. Other users of the machine can read that program's command line (`ps`, or
+  `/proc` on Linux), and on Linux a browser it starts can keep the link in its own. The
+  ticket is 24 random bytes, kept only in the daemon's memory; it works once, for two
+  minutes after the daemon is ready, and a new one replaces the last. The chat page takes
+  it out of the address with `history.replaceState`, then trades it at
+  `POST /api/ticket`, which comes after the Host check and before the token check. The
+  route answers 200 with the token once and 410 with `kind: 'used'` after that; a ticket
+  past its two minutes, replaced or from an earlier run gets 410 with `kind: 'expired'`.
+  Only that POST spends a ticket, so a prefetch or a link preview that loads the page
+  leaves it, and a ticket is never taken as a credential. The page keeps the token as it
+  keeps a printed link's. Otherwise it says "This link was already used", "This link has
+  expired", or, when the trade finds no daemon or an answer that is not about the ticket,
+  "Open Agentda from its link", and shows what the printed link looks like. The printed
+  line, which the desktop shell reads over a pipe, still carries the token.
 - Pages go out with `referrer-policy: no-referrer`, so no page they link to gets the
   address.
 - The token is kept in `<home>/control-token`: 48 hex characters, mode 0600, made again if
@@ -146,10 +163,17 @@ has been tried on a Wayland-only desktop or with rootless Docker or Podman.
   loop. Pack authors list such variables in `env_optional` ([packs](../packs.md)).
 - Node's `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1`. That one is on
   the list since 2026-12-10, but connectors behind a proxy have not been tried.
+- Someone on the machine who reads `--open`'s ticket and trades it before the browser does
+  gets the token, and the person's tab then says "This link was already used". Single use
+  makes that visible but does not prevent it, and the daemon prints nothing about it. The
+  quickstart's way back is to delete `control-token` and restart, which makes a new token.
+- A browser that takes more than two minutes to show the page, behind a profile picker or
+  a first-run screen for example, gets "This link has expired", and the person opens the
+  printed link instead. So does a ticket from an earlier run of the daemon, however young.
 
 ## Status of verification
 
-Real runs on 2026-12-09 and 2026-12-10, recorded in
+Real runs from 2026-12-09 to 2026-12-12, recorded in
 [evidence/mvp-live-2026-12-10.md](../evidence/mvp-live-2026-12-10.md):
 
 - The headers (no-referrer, a nonce CSP, `frame-ancestors 'none'`) on the real daemon,
@@ -167,7 +191,16 @@ Real runs on 2026-12-09 and 2026-12-10, recorded in
 - On 2026-12-10 the GitHub connector's server got exactly `TMPDIR`, `LANG` and
   `GITHUB_TOKEN` beyond the SDK's defaults, and the memory-graph pack got its
   `MEMORY_FILE_PATH` and wrote where it pointed.
+- On 2026-12-10 the real daemon, started with `--open` in an empty temp home, handed a
+  stand-in opener one `?ticket=` link and no token. Playwright 1.62.1's Chromium
+  151.0.7922.34 opened it and landed on "Choose a model" with `/` in the address and the
+  printed token kept for the tab. The same link in a second tab said "This link was
+  already used", and the printed link still worked (`boot-live.test.ts`, evidence
+  section 15). It passed again on 2026-12-12 with the control panel's fixes merged. No
+  real `open` or `xdg-open`, default browser, Linux desktop, Firefox or Safari has run it.
 
 Checked only against stand-ins (`apps/daemon/test/setup.test.ts`, `api.test.ts`): saving
-a key, removing one, the 409 for a value from the environment, and one consent at a time.
+a key, removing one, the 409 for a value from the environment, one consent at a time, and
+the ticket's two minutes, two trades racing for one ticket, and the Host check in front
+of its route.
 No real provider key has been saved from the page, and no real Google consent has run.

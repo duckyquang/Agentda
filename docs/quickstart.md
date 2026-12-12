@@ -46,14 +46,18 @@ page's address, with a token in it:
 desktop UI at http://127.0.0.1:4599/?token=…
 ```
 
-`--open` opens that link in your default browser. Without `--open`, or if the daemon says
-it could not open a browser, open the link yourself. The port is 4599 unless something
-else has it; then the daemon takes any free port and the link says which. It listens on
-127.0.0.1 only.
+`--open` opens the chat in your default browser through a link of its own,
+`http://127.0.0.1:4599/?ticket=…`. Other users of this computer can read the command that
+opens a browser, so that link carries a one-time ticket instead of the token: it works
+once, for two minutes after the daemon starts, and the page trades it for the token.
+Without `--open`, or if the daemon says it could not open a browser, open the printed link
+yourself. The port is 4599 unless something else has it; then the daemon takes any free
+port and the link says which. It listens on 127.0.0.1 only.
 
 The token is what lets the page in. It is kept in `~/.agentda/control-token`, a file only
-your user account can read, so the same link works after a restart. The page takes the
-token out of the address bar as soon as it loads and keeps it for that tab only.
+your user account can read, so the printed link works after a restart. The page takes the
+token, or the ticket, out of the address bar as soon as it loads, and keeps the token for
+that tab only.
 
 The daemon also prints `no chat bridge configured — running desktop-only …`. That is
 expected: the chat page needs no bridge.
@@ -235,6 +239,8 @@ first time.
 |---|---|
 | Open Agentda from its link | The page was opened without its token. Open the link the daemon printed. |
 | This link no longer works | The daemon has another token now. Open the newest link it printed. |
+| This link was already used | The link `--open` opened works only once. Open the link the daemon printed. If no other tab of yours opened it, something else on this computer may have used it first: delete `~/.agentda/control-token` and start the daemon again, which makes a new token and prints a new link. |
+| This link has expired | The link `--open` opened works for two minutes after the daemon starts, and not after it stops. Open the link the daemon printed. |
 | Agentda is not answering | The daemon stopped. Start it again; the page reconnects by itself. |
 | Your assistant cannot answer: Ollama is not running on this computer. Start it, or choose another model. | Start Ollama, or pick a model in Connections. |
 | Your assistant cannot answer yet: there is no OpenAI key. Add one, or choose another model. | Add the key in Connections. |
@@ -340,15 +346,26 @@ Everything the chat commands do, plus what a chat window cannot show:
 
 A yes or no typed in the panel, or said into its mic, answers the newest card the panel
 shows in that bot's own thread, and names that card to the daemon by its id. With no card
-shown there, what you type or say goes to the bot as a message. A recording you stop after
-opening another bot also goes as a message, to the bot you started it in. What the mic
-heard shows in the thread as "🎤 …". If the card was answered, ran out of time or was
+shown there, what you type or say goes to the bot as a message. The daemon does the same
+with any recording that names no card, so a yes in one never answers a card. A recording
+you stop after opening another bot also goes as a message, to the bot you started it in.
+What the mic heard shows in the thread once, as "🎤 …", where the daemon took it: above
+the card's note when it answered one. If the card was answered, ran out of time or was
 withdrawn on the way, the answer is not used: the daemon's reason shows in the thread,
-after what the mic heard, and typed words go back in the box unless another bot is open or you have typed
-something new. A recording in which nothing was heard ([Voice notes](#voice-notes) says
-what counts), or one that can't be transcribed, is not sent, and the thread says why.
+after what the mic heard, and typed words go back in the box unless another bot is open
+or you have typed something new. A recording in which nothing was heard
+([Voice notes](#voice-notes) says what counts), or one that can't be transcribed, is not
+sent, and the thread says why.
 
-The API behind both pages answers on loopback only, and only with the token. The token
+If the panel can't reach Agentda, it says "Agentda is not answering. Check that it is
+still running, then try again.": in the thread for typed words and recordings, in place
+of a view it couldn't read, such as Audit, and in an alert for anything else, such as
+Approve or Save. Typed words, a post to a room included, go back in the box, and a card
+stays open to be answered again. Meanwhile the panel keeps showing what it last read, and
+its bots, cards and rooms catch up within 15 seconds of Agentda coming back.
+
+The API behind both pages answers on loopback only, and only with the token, but for the
+route where the chat page trades `--open`'s one-time ticket for it. The token
 lives in `~/.agentda/control-token` and stays the same across restarts;
 `AGENTDA_API_TOKEN` hands the daemon a different one. If the daemon refuses the panel's
 token, the panel forgets it and opens the chat page, which says which link to open.

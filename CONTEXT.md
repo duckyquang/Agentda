@@ -135,7 +135,7 @@ The owner handed these to me on 2026-12-10, and each is now decided. [USER_REQUE
 - **Auto after outside content** (item 5). Once a conversation has read an email, an issue or a page, its writes ask in Auto too, until it starts over. The mark follows work handed on from it and a room's board.
 - **Other connectors' writes** (item 6). 33 tools that reach other people moved from `write` to `outbound`, so they ask in Auto too.
 - **The CLIs' environment** (item 7). The `claude` and `codex` CLIs start without the daemon's secrets. Only a CLI installed here can show that their logins still work.
-- **The smaller ones** (item 14), all twelve: ten to fix and two to leave as they are. A card whose CLI has gone is now withdrawn. A one-time ticket for `--open`, in place of the token, and three fixes to the control panel are being built.
+- **The smaller ones** (item 14), all twelve: ten fixed and two left as they are. A card whose CLI has gone is now withdrawn. `--open` opens the chat with a one-time ticket in place of the token. The control panel sends a recording that names no card to the bot as words, shows spoken words once, and says when Agentda is not answering. The cloud image's fixes are in, but no image has been built yet.
 
 What the owner still has to give is credentials, accounts and installs: items 1 to 3 and 8 to 12, and a CLI installed here.
 

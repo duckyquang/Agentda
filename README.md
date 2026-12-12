@@ -41,7 +41,7 @@ cd Agentda && pnpm install
 pnpm start --open                 # starts the daemon and opens the chat in your browser
 ```
 
-The first start puts one bot, the assistant, in `~/.agentda/bots`. The daemon prints a link with a token in it, and `--open` opens it; without `--open`, open the link yourself. The page then takes two steps:
+The first start puts one bot, the assistant, in `~/.agentda/bots`. The daemon prints a link with a token in it. `--open` opens the chat through a link of its own, which carries a one-time ticket instead of the token and works for two minutes, since other users of the machine can read the command that opens a browser. Without `--open`, open the printed link yourself. The page then takes two steps:
 
 1. **Choose a model.** Paste a key from OpenAI, Anthropic or Gemini (xAI is under More providers). Agentda checks the key with the provider before it saves it. Or pick a model Ollama runs on this computer. Models that can't use tools are listed, but can't be chosen.
 2. **Connect your services.** GitHub takes a fine-grained personal access token. Google takes an OAuth client you create in your own Google Cloud project, then a sign-in in a new tab. Both are optional.

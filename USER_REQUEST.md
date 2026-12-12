@@ -24,7 +24,7 @@ are decided: under each is what I chose and how to reverse it.
 | 11 | A Discord bot token, if you use Discord | Needs your Discord account | ~4 min |
 | 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
-| 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten to fix, two to leave as they are. Four of the fixes are still being built | — |
+| 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten fixed, two left as they are. The cloud image hasn't been built yet | — |
 
 The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
 only on a local Ollama model, with GitHub reads on your account
@@ -629,9 +629,9 @@ runnable locally with `AGENTDA_LIVE=1 pnpm test:live`.
 ## 14. Smaller decisions
 
 > **Decided (2026-12-10): ten to fix, two to leave as they are.** You handed me these along
-> with items 4 to 7. Under each settled one is what I chose and how to reverse it. Four
-> fixes are still being built: the token on `--open`'s command line, and the last three,
-> about the control panel. The original text is kept around the notes.
+> with items 4 to 7. Under each one is what I chose and how to reverse it, and all ten
+> fixes are on main. The cloud image is the one not yet proven: its fixes are in, but no
+> image has been built. The original text is kept around the notes.
 
 **What this decides:** twelve things I could fix more than one way, or leave. Each changes
 how something behaves, so I left each as it is. None of them blocks the MVP, and the last
@@ -646,6 +646,14 @@ or on Linux through `/proc`. There are three ways out, each with a cost:
   reads the ticket first can still use it;
 - a redirect file, as Jupyter does, which Firefox installed as a snap can't open;
 - opening the page without the token, so you paste the printed link yourself.
+
+> **Decided (2026-12-10): a one-time ticket.** `--open` now hands the browser
+> `http://127.0.0.1:<port>/?ticket=…`: random, good once, for two minutes after the daemon
+> starts, and kept only in its memory. The chat page trades it for the token and keeps the
+> token for the tab, as it does a printed link's. The printed link is unchanged. The race
+> stays: whoever reads the ticket and trades it first gets the token, and your tab then says
+> "This link was already used"; the quickstart says what to do then. To reverse: in
+> `apps/daemon/src/index.ts`, hand `openInBrowser` `api.url()` instead of `api.ticketUrl()`.
 
 **A card whose CLI has gone.** On the `claude` and `codex` CLIs, a card stays open after the
 CLI that asked is stopped or killed, for up to 30 minutes by default, and an allow given
@@ -761,14 +769,36 @@ answers the bot's newest card, drawn or not. Only a panel tab left open from bef
 started naming cards (2026-12-10) sends that, until it's reloaded. Refusing it would stop
 that tab's mic; keeping it lets that tab's yes reach a card it hasn't drawn.
 
+> **Decided (2026-12-10): words for the bot.** A recording that names no card now goes to
+> the bot as words, as one with `literal=1` does, so a yes in it answers no card. That old
+> tab isn't told: its card stays open, and the model may ask again. Typed words are
+> unchanged: `/api/send` without a card still answers the newest one. To reverse: in
+> `/api/voice` (`apps/daemon/src/api.ts`), set `literal` only from `literal=1`.
+
 **Spoken words show twice in the panel.** Once when the daemon takes them, and again as
 "🎤 …" when the recording's answer comes back. After a spoken yes, the second copy lands
 below the card's note, "Approved — …". Dropping either copy loses something: the first is
 in the right place, and the second says it came from the mic.
 
+> **Decided (2026-12-10): once, marked.** The words show once, as "🎤 …", where the daemon
+> took them, so after a spoken yes the thread reads "🎤 yes" and then the card's note. Every
+> panel tab draws them from the event stream, the one that recorded them included; only
+> words the daemon didn't take are drawn from the recording's answer, before the reason. A
+> tab whose stream is down at that moment doesn't show them. To reverse: in
+> `apps/desktop/ui/index.html`, draw `message-in` without the 🎤, and draw the recording's
+> answer, words and all, whether or not it was taken.
+
 **A lost connection in the panel.** If the daemon can't be reached, a typed message or a
 recording is lost without a word, though a typed one already shows in the thread. Fixing
 that means an error path across the whole panel.
+
+> **Decided (2026-12-10): say so.** Every request the panel makes now comes back with
+> "Agentda is not answering. Check that it is still running, then try again." when the
+> daemon can't be reached, and every caller looks for an error before it uses an answer:
+> in the thread for typed words and recordings, in place of a view it couldn't read, and in
+> an alert for the rest. Typed words go back in the box, and a card stays open. The panel's
+> own reads every 15 seconds say nothing and keep what is shown. To reverse: take the
+> `.catch` off `api()` in `apps/desktop/ui/index.html`.
 
 ### Then tell me
 

@@ -381,10 +381,10 @@ describe('C6: git_push through the ssh command the daemon was given', () => {
 
   // A repository with one commit, and a bare remote it reaches over ssh at
   // loopback port 1. Nothing listens there, so the real ssh is refused and
-  // nothing leaves this machine. The stand-in writes down how it was called
-  // and runs the far end's command, its last argument, here. Git first asks an
-  // ssh it doesn't know by name, with -G, whether it is OpenSSH, and needs a
-  // yes before it passes the port.
+  // nothing leaves this machine. The stand-in writes down how it was called,
+  // and its environment, and runs the far end's command, its last argument,
+  // here. Git first asks an ssh it doesn't know by name, with -G, whether it is
+  // OpenSSH, and needs a yes before it passes the port.
   function remote() {
     const { base, root, ws } = setup()
     // A core.sshCommand or insteadOf in this machine's own git config would win.
@@ -398,18 +398,22 @@ describe('C6: git_push through the ssh command the daemon was given', () => {
     git('remote', 'add', 'origin', `ssh://127.0.0.1:1${bare}`)
     const calls = join(base, 'calls')
     const ssh = join(base, 'stand-in-ssh')
-    writeFileSync(ssh, `#!/bin/sh\necho "$*" >> '${calls}'\ncase " $* " in *" -G "*) exit 0;; esac\nfor last; do :; done\nexec sh -c "$last"\n`, { mode: 0o755 })
+    writeFileSync(ssh, `#!/bin/sh\n{ echo "$*"; env; } >> '${calls}'\ncase " $* " in *" -G "*) exit 0;; esac\nfor last; do :; done\nexec sh -c "$last"\n`, { mode: 0o755 })
     return { ws, bare, calls, ssh, head: git('rev-parse', 'HEAD') }
   }
 
   for (const name of ['GIT_SSH_COMMAND', 'GIT_SSH'] as const) {
-    it(`pushes through ${name}`, async () => {
+    it(`pushes through ${name}, without the daemon's keys`, async () => {
       const { ws, bare, calls, ssh, head } = remote()
       // GIT_SSH_COMMAND is run by a shell, so its path is quoted; GIT_SSH is run as it is.
       vi.stubEnv('GIT_SSH_COMMAND', name === 'GIT_SSH_COMMAND' ? `'${ssh}'` : undefined)
       vi.stubEnv('GIT_SSH', name === 'GIT_SSH' ? ssh : undefined)
+      vi.stubEnv('MADE_UP_API_KEY', 'made-up-key-0001')
       expect(await ws.git_push({ branch: 'main' })).toMatch(/main -> main/)
-      expect(readFileSync(calls, 'utf8')).toContain(`127.0.0.1 git-receive-pack '${bare}'`)
+      const seen = readFileSync(calls, 'utf8')
+      expect(seen).toContain(`127.0.0.1 git-receive-pack '${bare}'`)
+      expect(seen).toContain(`\n${name}=${process.env[name]}\n`)
+      expect(seen).not.toContain('made-up-key-0001')
       expect(execFileSync('git', ['--git-dir', bare, 'rev-parse', 'main']).toString().trim()).toBe(head)
     }, 20_000)
   }

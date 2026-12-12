@@ -38,13 +38,37 @@ describe('parseApprovalReply', () => {
   })
 
   it('reads a yes with thanks after it as a yes, not a change', () => {
-    for (const s of ['OK with me', 'ok with me.', 'Approved, with thanks', 'yes and thanks!', 'Yes, and thank you.']) {
+    for (const s of ['OK with me', 'ok with me.', 'Okay with me', 'Approved, with thanks', 'yes and thanks!', 'Yes, and thank you.', 'YES AND THANKS']) {
       expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
     }
     expect(parseApprovalReply('yes and thanks, but cc Anna')).toEqual({ kind: 'amend', instruction: 'thanks, but cc Anna' })
     // Leaving someone out is a change, whoever it is.
     expect(parseApprovalReply('OK except me')).toEqual({ kind: 'amend', instruction: 'me' })
     expect(parseApprovalReply('yes, only me')).toEqual({ kind: 'amend', instruction: 'me' })
+  })
+
+  // On a mail card, "Yes, and Ty." copies Ty in, and "yes, with me" adds me.
+  // Read as thanks, either would send the mail as it stands.
+  it('reads a name or a person after a yes as a change, though it looks like thanks', () => {
+    const changes = {
+      'yes and Ty': 'Ty',
+      'Yes, and Ty.': 'Ty.',
+      'approve, and Ty': 'Ty',
+      'ok and ty': 'ty',
+      'yes, with me': 'me',
+      'Yes with me.': 'me.',
+      'Approve with me': 'me',
+      'sure with me': 'me',
+      'Allowed, with me': 'me',
+    }
+    for (const [s, instruction] of Object.entries(changes)) {
+      expect(parseApprovalReply(s), s).toEqual({ kind: 'amend', instruction })
+    }
+  })
+
+  it('reads a change that ends in thanks as a change', () => {
+    expect(parseApprovalReply("Yes, but don't send it, and thank you")).toEqual({ kind: 'amend', instruction: "don't send it, and thank you" })
+    expect(parseApprovalReply('ok except the email, with thanks')).toEqual({ kind: 'amend', instruction: 'the email, with thanks' })
   })
 
   it('reads a change after every one-word yes', () => {
@@ -59,7 +83,9 @@ describe('parseApprovalReply', () => {
   })
 
   it('reads nothing longer than 4096 characters as an answer', () => {
-    expect(parseApprovalReply('yes, but ' + 'x'.repeat(4096))).toBeUndefined()
+    const change = 'x'.repeat(4096 - 'yes, but '.length)
+    expect(parseApprovalReply(`yes, but ${change}`)).toEqual({ kind: 'amend', instruction: change })
+    expect(parseApprovalReply(`yes, but ${change}x`)).toBeUndefined()
     expect(parseApprovalReply('yes, but ' + '['.repeat(80_000))).toBeUndefined()
     expect(parseApprovalReply(' '.repeat(5000) + 'yes')).toEqual({ kind: 'allow' })
   })

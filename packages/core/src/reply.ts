@@ -14,7 +14,7 @@ export type ApprovalReply =
   | { kind: 'deny' }
   | { kind: 'amend'; instruction: string }
 
-const YES = /^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|👍|✅)$/
+const YES = /^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|ok with me|okay with me|👍|✅)$/
 const NO = /^(n|no|nope|nah|stop|don'?t|deny|denied|reject(ed)?|cancel|abort|👎|❌|🛑)$/
 
 // A refusal with something after it. Imperatives are unambiguous whatever
@@ -27,9 +27,10 @@ const NO_BREAK = /^(no|nope|nah)\b\s*[,.;:—-]/
 // Any case, since a transcriber writes a spoken one as a sentence.
 const AMEND = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|approved?|allow(?:ed)?)\b[\s,]*(but|and|with|except|only|-)\s+(.{2,})$/is
 
-// "OK with me", "Approved, with thanks", "Yes, and thank you": manners, not a
-// change. Only after "with" or "and": "ok except me" leaves someone out.
-const COURTESY = /^(with (me|thanks)|and (thanks|thank you|thx|ty|cheers))$/
+// "Approved, with thanks", "Yes, and thank you": manners, not a change. Never
+// a name or a person, though: "Yes, and Ty." on a mail card copies Ty in, and
+// "yes, with me" adds me. "OK with me" is a yes of its own, in YES.
+const COURTESY = /^(with thanks|and (thanks|thank you|thx|cheers))$/
 
 // An answer to a card is a word or a sentence. Anything longer is a message,
 // and the patterns here needn't stay fast on a megabyte of brackets.

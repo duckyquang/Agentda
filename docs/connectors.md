@@ -61,10 +61,10 @@ does an upload to a path that holds nothing yet.
 
 - Moving mail: `outlook` `message_move`. To Deleted Items it does what `message_delete`
   does, and that always asks.
-- Money and mailing lists: `stripe` `invoice_create` (with automatic charging, Stripe
-  finalizes the invoice after about an hour and charges the card) and `invoice_item_create`
-  (it rides on the customer's next invoice), and `mailchimp` `member_add` (Mailchimp emails
-  the person, or puts them on the next campaign).
+- Money and mailing lists: `stripe` `invoice_create` (with `auto_advance` and automatic
+  charging, Stripe finalizes it after about an hour and charges the card) and
+  `invoice_item_create` (it rides on the customer's next invoice), and `mailchimp`
+  `member_add` (Mailchimp emails the person, or puts them on the next campaign).
 - New work, which reaches as far as GitHub's `issue_create`: `jira` `issue_create`, `linear`
   `issue_create`, `clickup` `task_create`, `asana` `task_create` and `trello` `card_create`.
 - Handing out, moving or closing work, which tells the people who follow it: `jira`
@@ -84,8 +84,9 @@ does an upload to a path that holds nothing yet.
 
 Left as `write`: `hubspot`'s contact and deal writes and `salesforce`'s record writes, which
 reach someone only when they set an owner or the account has workflows that fire;
-`notion` `page_create`, which is shared only when its parent is; and the notes only
-teammates see, `hubspot` `note_create` and `intercom` `conversation_note`.
+`notion` `page_create` and `todoist` `task_create`, which are shared only when their parent
+page or project is; and the notes only teammates see, `hubspot` `note_create` and
+`intercom` `conversation_note`.
 
 ## What changed for the assistant (2026-12-10)
 
@@ -146,12 +147,12 @@ are still missing. The gate rules apply without change:
 | `destructive` (deletes, cancels, refunds) | asks | **still asks** |
 
 `write` means data the account can write to, which is not always the person's own.
-`gdrive` `file_create` and `folder_create` take a `parentId`, and `gcalendar`
-`event_quick_add` a `calendarId`, and either can name a folder or calendar someone else
-shared. So in Auto a write asks once outside content has reached the conversation: after
-the bot has read an email, an issue or a page there, or a trigger (a webhook or a watched
-folder) has run a turn there, every write asks, with a card that says why, until the
-conversation starts over (Start new chat, `/new`). An email asking for a file in someone
+`gdrive` `file_create` and `folder_create` take a `parentId`, `onedrive` `folder_create` a
+parent folder, and `gcalendar` `event_quick_add` a `calendarId`, and any of them can name a
+folder or calendar someone else shared. So in Auto a write asks once outside content has
+reached the conversation: after the bot has read an email, an issue or a page there, or a
+trigger (a webhook or a watched folder) has run a turn there, every write asks, with a card
+that says why, until the conversation starts over (Start new chat, `/new`). An email asking for a file in someone
 else's folder gets a card. The assistant stays in Ask anyway, and its `always_ask` list
 makes every GitHub and Google tool that isn't a read ask, in Auto too.
 

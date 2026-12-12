@@ -61,8 +61,8 @@ same tool names, into the same audit log. So a click is gated exactly as a click
 `/pause` stops a routine mid-way, and `/audit` shows every step.
 
 One difference, in Auto: when a bot's own browsing opens a page, everything it does after
-that asks, because the page is outside content and could steer it, and so do its later
-turns in that conversation. A replay's pages do not make its later steps ask, or mark the
+that which the bot does not auto-approve asks, because the page is outside content and
+could steer it, and so do its later turns in that conversation. A replay's pages do not make its later steps ask, or mark the
 conversation, and a conversation marked before does not make a replay ask. No model reads
 anything to choose a step: the steps are the ones you recorded and read. A step you marked
 sensitive still asks, and so does one whose element had to be found another way than you

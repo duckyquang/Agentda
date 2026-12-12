@@ -113,8 +113,9 @@ describe('the secret store', () => {
   })
 
   it('never writes a stored secret into process.env itself', () => {
-    // Child processes inherit process.env whole, so a key that landed there
-    // would reach every one of them.
+    // A child started without an environment of its own inherits process.env,
+    // and the vendor CLIs get whatever of it cliEnv can't tell is a secret by
+    // its name, so a key that landed there could reach them.
     const s = store()
     const before = { ...process.env }
     s.set('AGENTDA_SECRET_STORE_TEST', FAKE_KEY)

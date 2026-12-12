@@ -152,9 +152,9 @@ let personas = readPersonas()
 // test that hands one in.
 function controlToken(): string {
   const handed = process.env.AGENTDA_API_TOKEN
-  // Out of the environment once read: every process the daemon starts
-  // inherits it, the MCP servers and vendor CLIs that run a bot's tools among
-  // them, and this token answers approvals.
+  // Out of the environment once read: this token answers approvals, and a
+  // process the daemon starts without an environment of its own inherits it.
+  // The vendor CLIs and the API loop's servers get a filtered one.
   delete process.env.AGENTDA_API_TOKEN
   if (handed) return handed
   const path = join(home, 'control-token')

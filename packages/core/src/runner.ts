@@ -60,15 +60,20 @@ interface RunOptions {
 // after it in that conversation and on that task.
 const UNTRUSTED_READ = /mail|imap|web|browser_read|browser_navigate|fetch|rss|feed/i
 
+const DAY = 24 * 60 * 60_000
+
 // Runs one bot turn: budget check, context assembly, provider call through the
 // gate. Everything a surface (Telegram, CLI, scheduler) needs, in one place, so
 // the safety wiring can't be accidentally bypassed by a new caller.
 export class TurnRunner {
   // The run folder of every attempt under way, with the adapter running it.
   private live = new Map<string, ProviderAdapter>()
-  // Tasks a tainted turn worked on, newest last. A task is over within
-  // minutes, so the oldest go once there are more than 500.
-  private tasks = new Set<string>()
+  // Tasks a tainted turn worked on, with when the last of those ended. Work on
+  // a task can go on for hours (a room discussion runs up to 60 turns, and a
+  // card in any of them can wait half an hour), but each turn on a marked task
+  // is tainted too and starts its day over, so a task stays marked until a day
+  // goes by with no tainted turn on it.
+  private tasks = new Map<string, number>()
 
   constructor(
     private deps: {
@@ -149,13 +154,14 @@ export class TurnRunner {
     if (opts.untrustedInput) return OUTSIDE.input
     if (opts.outside) return opts.outside
     if (this.deps.sessions.tainted(persona.id, chat)) return OUTSIDE.chat
-    if (opts.task && this.tasks.has(opts.task)) return OUTSIDE.task
+    if (opts.task && this.taskTainted(opts.task)) return OUTSIDE.task
   }
 
-  // Whether a tainted turn has worked on this task. A room asks it of each
-  // member turn, to mark the notes that turn pins.
+  // Whether a tainted turn has worked on this task in the last day. A room
+  // asks it of each member turn, to mark the notes that turn pins.
   taskTainted(task: string): boolean {
-    return this.tasks.has(task)
+    const at = this.tasks.get(task)
+    return at !== undefined && Date.now() - at <= DAY
   }
 
   private async runOn(providerName: string, persona: Persona, chat: string, input: string, opts: RunOptions, taint: Taint): Promise<TurnResult> {
@@ -298,9 +304,9 @@ export class TurnRunner {
   }
 
   private remember(task: string): void {
-    this.tasks.delete(task)
-    this.tasks.add(task)
-    if (this.tasks.size > 500) this.tasks.delete(this.tasks.values().next().value!)
+    const now = Date.now()
+    this.tasks.set(task, now)
+    for (const [old, at] of this.tasks) if (now - at > DAY) this.tasks.delete(old)
   }
 
   // For a daemon on its way out. A turn it does not wait for never reaches

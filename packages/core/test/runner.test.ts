@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalQueue, type ApprovalRequest } from '../src/approvals'
 import { openDb } from '../src/db'
 import { OUTSIDE } from '../src/gate'
@@ -582,6 +582,52 @@ describe('writes after outside content', () => {
       expect((await s.turn(b, 'elsewhere', WRITE, { task: 't1' })).told).toEqual(['mcp__gdrive__file_create deny'])
       expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.task}`])
       expect((await s.turn(b, 'fresh', WRITE, { task: 't2' })).told).toEqual(['mcp__gdrive__file_create allow'])
+    })
+
+    // Work on a task can wait hours for its next turn, behind other work or a
+    // card, while other tasks are marked by the hundred.
+    describe('for a day', () => {
+      const DAY = 24 * 60 * 60_000
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+      })
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      it('keeps a task marked until a day goes by with no tainted turn on it, however many other tasks are marked meanwhile', async () => {
+        const asked: string[] = []
+        const s = carried(asked)
+        const b = bot(AUTO, 'b')
+        await s.turn(s.persona, 'room:r', MAIL, { task: 'room:r:d' })
+        // Webhook turns, each on a task of its own and marked by its input.
+        for (let i = 0; i <= 500; i++) await s.turn(s.persona, 'hooks', [], { untrustedInput: true, task: `trigger:${i}` })
+        vi.setSystemTime(Date.now() + DAY - 1)
+        expect((await s.turn(b, 'room:r', WRITE, { task: 'room:r:d' })).told).toEqual(['mcp__gdrive__file_create deny'])
+        expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.task}`])
+        // That turn was tainted too, so the day starts over from it.
+        vi.setSystemTime(Date.now() + DAY - 1)
+        expect(s.runner.taskTainted('room:r:d')).toBe(true)
+        vi.setSystemTime(Date.now() + 2)
+        expect(s.runner.taskTainted('room:r:d')).toBe(false)
+        expect((await s.turn(b, 'fresh', WRITE, { task: 'room:r:d' })).told).toEqual(['mcp__gdrive__file_create allow'])
+      }, 20_000)
+
+      // Looked at from inside, since taskTainted says no for such a task
+      // whether or not it is still kept.
+      it('lets go of a task once its day is over, so a daemon that runs for months does not keep every one', async () => {
+        const s = carried([])
+        const hook = (task: string) => s.turn(s.persona, 'hooks', [], { untrustedInput: true, task })
+        const start = Date.now()
+        await hook('a')
+        vi.setSystemTime(start + 60_000)
+        await hook('b')
+        vi.setSystemTime(start + 120_000)
+        await hook('a')
+        vi.setSystemTime(start + 60_000 + DAY + 1)
+        await hook('c')
+        expect([...(s.runner as any).tasks.keys()].sort()).toEqual(['a', 'c'])
+      })
     })
 
     it('takes no mark from a replayed routine and gives it none, since no model chooses its steps', async () => {

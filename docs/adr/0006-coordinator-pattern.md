@@ -68,6 +68,12 @@ is blocked only on a provider this machine does not have
 - The synthesis turn is handed every specialist's answer, so it works on the same task. Once
   any turn on that task has read outside content (mail, a web page, an issue), every turn
   after it on the task asks for its writes, the synthesis included, even in Auto. The card
-  says so. (Added 2026-12-10, with the gate rule in ADR 0001.)
+  says so. (Added 2026-12-10, with the gate rule in ADR 0001.) Every turn on a marked task
+  is marked too, and the task stays marked until a day goes by with no marked turn on it,
+  so the mark lasts as long as the work does unless the work pauses for a day. The marks
+  are kept in memory, as is the work they guard: a restart drops queued turns and running
+  discussions too, and every task gets a new id when its work starts. (Added 2026-12-12.
+  Until then only the newest 500 marked tasks were kept, so a specialist that waited its
+  turn while 500 other marked turns ended, webhook turns for example, wrote unasked.)
 - One improvement came straight out of the runs and applies to every bot: handoff lines
   that are not at the end of a reply are now reported instead of silently dropped.

@@ -268,6 +268,11 @@ function wireCards() {
   }
 }
 
+// Not settled by this answer: something settled the card first, and that may
+// have been a yes given elsewhere, so this says the answer was not used, not
+// how the card ended.
+const TOO_LATE = 'too late — that card was already answered, ran out of time or was withdrawn, so this answer was not used'
+
 async function decide(id, decision) {
   // The inbox shows cards from every bot, so the note goes in the thread the
   // card came from rather than whichever bot happens to be selected.
@@ -276,11 +281,7 @@ async function decide(id, decision) {
   // Not reached, the card is still open, and stays to be answered again.
   if (r.error) return alert(r.error)
   state.pending = state.pending.filter((p) => p.id !== id)
-  // A request that already timed out or was withdrawn cannot be approved after
-  // the fact; saying otherwise would tell the user the opposite of what happened.
-  push(owner, 'sys', r.settled
-    ? `you ${decision === 'allow' ? 'approved' : 'denied'} it`
-    : 'too late — that request had already expired or been withdrawn (denied)')
+  push(owner, 'sys', r.settled ? `you ${decision === 'allow' ? 'approved' : 'denied'} it` : TOO_LATE)
   render()
 }
 
@@ -291,7 +292,7 @@ async function amend(id, instruction) {
   const r = await api('/api/approve', { method: 'POST', body: JSON.stringify({ id, decision: 'amend', instruction }) })
   if (r.error) return alert(r.error)
   state.pending = state.pending.filter((p) => p.id !== id)
-  push(owner, 'sys', r.settled ? `sent back: ${instruction}` : 'too late — that request had already expired or been withdrawn (denied)')
+  push(owner, 'sys', r.settled ? `sent back: ${instruction}` : TOO_LATE)
   render()
 }
 

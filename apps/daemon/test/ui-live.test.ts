@@ -558,6 +558,47 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(res.reason).toContain('cc anna@example.com')
   })
 
+  // The daemon says only settled: false to an answer that reached a card some
+  // other way had settled first, and that way may have been a yes: the panel
+  // said the card was denied while what it asked for ran.
+  it('says an answer from a button or an amendment that came too late was not used, and not that its card was denied', async () => {
+    const last = () => page.locator('#view .msg').evaluateAll((els) => els.slice(-2).map((m) => [m.className.trim(), m.textContent]))
+    const answers = [
+      (card: string) => deny(card),
+      async (card: string) => {
+        await page.fill(`[data-amend="${card}"]`, 'cc ben@example.com')
+        await page.press(`[data-amend="${card}"]`, 'Enter')
+      },
+    ]
+    for (const answer of answers) {
+      const { req, settled } = await raise('desktop:chief', { to: 'anna@example.com' })
+      api.emit('approval', api.card(req))
+      await page.waitForSelector(`[data-approve="${req.id}"]`)
+      let posting!: () => void
+      const posted = new Promise<void>((r) => (posting = r))
+      let release!: () => void
+      const held = new Promise<void>((r) => (release = r))
+      const hold = async (route: Route) => {
+        posting()
+        await held
+        await route.continue()
+      }
+      await page.route('**/api/approve', hold)
+      await answer(req.id)
+      await posted
+      // Approved on Telegram while the panel's answer is on its way.
+      queue.settle(req.id, { decision: 'allow', source: 'human-tap', by: 'telegram:1' })
+      await expect(settled).resolves.toMatchObject({ decision: 'allow' })
+      await drawn()
+      release()
+      await expect.poll(last).toEqual([
+        ['msg', 'Approved — mcp__email__email_send.'],
+        ['msg sys', 'too late — that card was already answered, ran out of time or was withdrawn, so this answer was not used'],
+      ])
+      await page.unroute('**/api/approve', hold)
+    }
+  })
+
   // The daemon gives a yes that names no card to the newest one open, which
   // may be one this panel has not drawn yet.
   it('names the card a typed yes is for, the newest this bot’s thread shows, so one the panel has not drawn can’t take it', async () => {

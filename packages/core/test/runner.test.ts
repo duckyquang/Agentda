@@ -570,6 +570,19 @@ describe('writes after outside content', () => {
       expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create allow'])
     })
 
+    it('asks in a conversation from before the marks were kept, and says that rather than claim a read', async () => {
+      const asked: string[] = []
+      const s = carried(asked)
+      s.sessions.set('bot', 'c', 'openai-api', 'api')
+      // The daemon starts on that database as it was before tainted_chats.
+      s.db.exec('DROP TABLE tainted_chats')
+      new SessionStore(s.db.name).close()
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create deny'])
+      expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.untracked}`])
+      s.sessions.forget('c')
+      expect((await s.turn(s.persona, 'c', WRITE)).told).toEqual(['mcp__gdrive__file_create allow'])
+    })
+
     it('leaves the bot’s other conversations alone, and another bot in that one that was handed none of the work', async () => {
       const s = carried([])
       await s.turn(s.persona, 'c', MAIL, { task: 't1' })

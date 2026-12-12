@@ -11,7 +11,7 @@ import type { HookServer } from './hook-server'
 import type { AgentEvent, ProviderAdapter } from './index'
 import { type Persona, readMemory } from './persona'
 import { skillsBriefing } from './skills'
-import type { SessionStore } from './store'
+import { type SessionStore, UNTRACKED } from './store'
 
 export interface TurnResult {
   text: string
@@ -153,7 +153,8 @@ export class TurnRunner {
   private causeAtStart(persona: Persona, chat: string, opts: RunOptions): string | undefined {
     if (opts.untrustedInput) return OUTSIDE.input
     if (opts.outside) return opts.outside
-    if (this.deps.sessions.tainted(persona.id, chat)) return OUTSIDE.chat
+    const since = this.deps.sessions.tainted(persona.id, chat)
+    if (since) return since === UNTRACKED ? OUTSIDE.untracked : OUTSIDE.chat
     if (opts.task && this.taskTainted(opts.task)) return OUTSIDE.task
   }
 

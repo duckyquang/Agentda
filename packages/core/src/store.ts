@@ -2,6 +2,10 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 
+// The since of a conversation that was already there when this store began
+// to keep track: whether outside content reached it was never recorded.
+export const UNTRACKED = 'untracked'
+
 // Provider session ids keyed by (bot, chat, provider), so a daemon or REPL
 // restart picks a conversation back up via resume. PLAN Phase 0.
 export class SessionStore {
@@ -23,12 +27,26 @@ export class SessionStore {
     // until they start over. Per bot and chat, not per provider: an API
     // provider is sent the thread whoever wrote it, and a failover resumes
     // the other provider's session in the same chat.
-    this.db.exec(`CREATE TABLE IF NOT EXISTS tainted_chats (
-      bot TEXT NOT NULL,
-      chat TEXT NOT NULL,
-      since TEXT NOT NULL,
-      PRIMARY KEY (bot, chat)
-    )`)
+    const has = (table: string) => !!this.db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`).get(table)
+    if (!has('tainted_chats')) {
+      // A database from before this table holds conversations that may have
+      // read anything, in a CLI's session or in the thread an API provider is
+      // sent, so each one is marked until it starts over. In one transaction,
+      // since a table made but left unfilled would stay that way.
+      this.db.transaction(() => {
+        this.db.exec(`CREATE TABLE IF NOT EXISTS tainted_chats (
+          bot TEXT NOT NULL,
+          chat TEXT NOT NULL,
+          since TEXT NOT NULL,
+          PRIMARY KEY (bot, chat)
+        )`)
+        const seed = (from: string) =>
+          this.db.prepare(`INSERT OR IGNORE INTO tainted_chats (bot, chat, since) SELECT DISTINCT bot, chat, ? FROM ${from}`).run(UNTRACKED)
+        seed('sessions')
+        // The threads, when openDb shares this file.
+        if (has('chat_messages')) seed('chat_messages')
+      })()
+    }
   }
 
   get(bot: string, chat: string, provider: string): string | undefined {
@@ -55,8 +73,11 @@ export class SessionStore {
     this.db.prepare('DELETE FROM sessions WHERE bot = ? AND chat = ? AND provider = ?').run(bot, chat, provider)
   }
 
-  tainted(bot: string, chat: string): boolean {
-    return !!this.db.prepare('SELECT 1 FROM tainted_chats WHERE bot = ? AND chat = ?').get(bot, chat)
+  // When outside content first reached this conversation, UNTRACKED for one
+  // from before that was kept, or undefined while none has.
+  tainted(bot: string, chat: string): string | undefined {
+    const row = this.db.prepare('SELECT since FROM tainted_chats WHERE bot = ? AND chat = ?').get(bot, chat) as { since: string } | undefined
+    return row?.since
   }
 
   taint(bot: string, chat: string): void {

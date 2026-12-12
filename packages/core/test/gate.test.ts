@@ -84,4 +84,9 @@ describe('decide', () => {
   it('names outside content in every reason it gives for it', () => {
     for (const reason of Object.values(OUTSIDE)) expect(reason).toContain('outside content')
   })
+
+  // And by these words, to say a new chat brings Auto back.
+  it('says a new conversation clears a mark on the conversation, whether or not a read was recorded', () => {
+    for (const reason of [OUTSIDE.chat, OUTSIDE.untracked]) expect(reason).toContain('until a new conversation starts')
+  })
 })

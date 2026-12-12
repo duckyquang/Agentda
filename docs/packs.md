@@ -104,7 +104,9 @@ Two things this doesn't cover yet:
   CLI's environment. Since 2026-12-10 that is the daemon's without names that look like
   secrets, `AGENTDA_*` or the other variables Agentda reads for a service, but with
   Claude's own login: `ANTHROPIC_*` and `CLAUDE_*`, plus a cloud's credentials while a
-  `CLAUDE_CODE_USE_*` switch is set. It goes by name only, so a secret under a name that
+  `CLAUDE_CODE_USE_*` switch is set. A name looks like a secret when it ends in a word
+  such as `KEY`, `TOKEN`, `SECRET` or `PASSWORD`, or starts `AWS_BEARER_TOKEN_`,
+  `TF_TOKEN_` or `npm_config__auth`. It goes by name only, so a secret under a name that
   doesn't look like one still reaches every server, and so does every variable a pack
   declares whose name doesn't look like a secret. Anything else a server needs still goes
   in `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only

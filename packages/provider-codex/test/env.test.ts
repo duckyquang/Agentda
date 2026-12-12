@@ -32,7 +32,10 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 describe('what the codex CLI is handed', () => {
   it('its own login and the machine’s settings, and none of the daemon’s other secrets, in the turn’s folder', async () => {
     const kept = ['CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', 'CODEX_HOME', 'SSL_CERT_FILE', 'HTTPS_PROXY']
-    const gone = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'GITHUB_TOKEN', 'AGENTDA_SMTP_PASS', 'GOOGLE_CLIENT_ID', 'TWILIO_ACCOUNT_SID']
+    const gone = [
+      'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'GITHUB_TOKEN', 'AGENTDA_SMTP_PASS', 'GOOGLE_CLIENT_ID',
+      'TWILIO_ACCOUNT_SID', 'AWS_BEARER_TOKEN_BEDROCK',
+    ]
     for (const k of [...kept, ...gone]) vi.stubEnv(k, `made-up-${k}`)
     const work = join(dir, 'work')
     try {

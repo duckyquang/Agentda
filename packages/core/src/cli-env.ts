@@ -10,7 +10,12 @@
 // listed, a proxy or a CA bundle or a socket, still gets through, so what
 // this misses is a leak to fix, not every Claude or Codex bot broken at once.
 // What a server needs beyond that is in its own entry in mcp.json.
-const SECRET = /(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIALS?)$/i
+//
+// A secret word ends the name, or the name begins as one of the few known to
+// go on past one: Bedrock's API key, Terraform's per-host tokens and npm's
+// _auth settings. Not a secret word followed by anything, which would take
+// OPENAI_IDENTITY_TOKEN_FILE and GIT_CONFIG_KEY_0, a path and a git setting.
+const SECRET = /(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIALS?)$|^AWS_BEARER_TOKEN_|^TF_TOKEN_|^NPM_CONFIG__AUTH/i
 
 // Names Agentda reads for a service that don't look like secrets: connector
 // settings and the local model's. AGENTDA_* goes whole. The daemon's tests

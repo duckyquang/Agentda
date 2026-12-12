@@ -41,7 +41,10 @@ const stub = (names: string[]) => names.forEach((k) => vi.stubEnv(k, `made-up-${
 describe('what the claude CLI is handed', () => {
   it('its own login, the machine’s settings and the hook’s timeout, and none of the daemon’s other secrets', async () => {
     const kept = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR', 'HTTPS_PROXY', 'SSL_CERT_FILE']
-    const gone = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'GITHUB_TOKEN', 'NOTION_TOKEN', 'AGENTDA_IMAP_PASS', 'JIRA_EMAIL', 'AWS_SECRET_ACCESS_KEY']
+    const gone = [
+      'OPENAI_API_KEY', 'CODEX_API_KEY', 'GITHUB_TOKEN', 'NOTION_TOKEN', 'AGENTDA_IMAP_PASS', 'JIRA_EMAIL',
+      'AWS_SECRET_ACCESS_KEY', 'AWS_BEARER_TOKEN_BEDROCK',
+    ]
     stub([...kept, ...gone])
     // No cloud switch from the machine running the tests, and no timeout of its own.
     for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE_CODE_USE_')) vi.stubEnv(k, undefined)

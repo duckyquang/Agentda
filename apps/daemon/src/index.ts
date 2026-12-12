@@ -553,7 +553,8 @@ const api = new ControlApi({
     return personas.length
   },
   // The desktop mic goes through the same transcriber as a Telegram voice note
-  // (ADR 0004). The route then sends what was heard the way typed words go.
+  // (ADR 0004). The route then sends what was heard the way typed words go,
+  // except that a recording that names no card is words for the bot.
   voiceNote: (_, audio) => transcribe(audio, voiceConfigFromEnv(env())),
   send: sendToBot,
   webhook: async (botId, triggerId, { headers, body }) => {

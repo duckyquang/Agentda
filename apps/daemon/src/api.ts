@@ -47,7 +47,8 @@ export interface ApiDeps {
     clear: (botId: string) => number
   }
   // What a voice note from the desktop mic says. It only transcribes: the
-  // route sends what was heard the way /api/send sends typed words.
+  // route sends what was heard the way /api/send sends typed words, except
+  // that a recording that names no card is words for the bot.
   voiceNote: (botId: string, audio: Buffer) => Promise<string>
   setMode: (botId: string, mode: 'ask' | 'auto') => void
   pause: (on: boolean) => void

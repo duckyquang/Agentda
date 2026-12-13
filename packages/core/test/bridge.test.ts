@@ -49,7 +49,7 @@ function fakeTransport() {
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
-function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'approver' | 'member' } = {}) {
+function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'approver' | 'member'; throwOn?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agentda-bridge-'))
   roots.push(root)
   const db = openDb(join(root, 'd.db'))
@@ -79,6 +79,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
     onCommand: async (cmd, args, _chat, _reply, from) => {
       commands.push(cmd)
       calls.push({ cmd, args, from })
+      if (cmd === opts.throwOn) throw new Error('bot.toml would no longer load')
     },
     logDropped: (id, why) => dropped.push(`${id}:${why}`),
   })
@@ -354,6 +355,12 @@ describe('who may run which command, the same on every platform', () => {
     // The rest of an owner's commands still run in a group.
     await h.bridge.inbound('/bots', 'G1', false, h.reply, 'U1')
     expect(h.commands).toEqual(['bots'])
+  })
+
+  it('tells the asker a command failed, rather than throwing out of the update', async () => {
+    const h = harness({ paired: 'U1', throwOn: 'mode' })
+    await expect(h.bridge.inbound('/mode chief auto', 'C1', true, h.reply, 'U1')).resolves.toBeUndefined()
+    expect(h.replies).toEqual(['/mode failed: bot.toml would no longer load'])
   })
 
   it('runs nothing for someone who is not paired on this platform', async () => {

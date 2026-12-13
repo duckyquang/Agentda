@@ -217,7 +217,13 @@ export class Bridge {
         await reply(alone)
         return
       }
-      await this.host.onCommand(cmd, rest.join(' '), chat, reply, sender)
+      try {
+        await this.host.onCommand(cmd, rest.join(' '), chat, reply, sender)
+      } catch (err) {
+        // Said, not thrown: on Telegram an error out of an update stops the
+        // bridge polling, and every card after it goes nowhere.
+        await reply(`/${cmd} failed: ${(err as Error).message}`).catch(() => {})
+      }
       return
     }
 

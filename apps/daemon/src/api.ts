@@ -94,7 +94,9 @@ export interface ApiDeps {
   // Rooms: group chats where bots discuss with each other. Optional so a
   // client built before rooms still constructs.
   rooms?: {
-    list: () => unknown[]
+    list: () => { id: string }[]
+    // The rooms whose room.toml no longer loads, by folder, with why.
+    broken?: () => { id: string; why: string }[]
     messages: (id: string, limit?: number) => RoomMessage[]
     board: (id: string) => string
     post: (id: string, text: string) => string // returns the discussion id
@@ -550,17 +552,36 @@ export class ControlApi {
       if (this.deps.rooms && (url.pathname === '/api/rooms' || roomRoute)) {
         const rooms = this.deps.rooms
         try {
-          if (req.method === 'GET' && url.pathname === '/api/rooms') return void json(200, { rooms: rooms.list() })
+          if (req.method === 'GET' && url.pathname === '/api/rooms') {
+            // Counted as /api/chats counts a bot's: the cards a reply typed in
+            // the room answers. The rooms that can't open go beside the rest,
+            // never among them: the panel reads a protocol and members from
+            // every room in the list.
+            const open = this.deps.pending()
+            return void json(200, {
+              rooms: rooms.list().map((r) => ({ ...r, waiting: open.filter((c) => c.chat === `room:${r.id}`).length })),
+              broken: rooms.broken?.() ?? [],
+            })
+          }
           if (req.method === 'POST' && url.pathname === '/api/rooms') return void json(200, { room: rooms.create(await readBody(req)) })
           if (roomRoute && req.method === 'GET' && roomRoute[2] === 'messages') {
             const asked = Number(url.searchParams.get('limit') ?? 200)
             const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 1000) : 200
-            return void json(200, { messages: rooms.messages(roomRoute[1], limit) })
+            const pending = this.deps.pending().filter((r) => r.chat === `room:${roomRoute[1]}`).map((r) => this.card(r))
+            return void json(200, { messages: rooms.messages(roomRoute[1], limit), pending })
           }
           if (roomRoute && req.method === 'GET' && roomRoute[2] === 'board') return void json(200, { board: rooms.board(roomRoute[1]) })
           if (roomRoute && req.method === 'POST' && roomRoute[2] === 'post') {
-            const text = String((await readBody(req)).text ?? '').trim()
+            const body = await readBody(req)
+            const text = String(body.text ?? '').trim()
             if (!text) return void json(400, { error: 'text is required' })
+            // A yes or a no typed at the card in view is for that card or for
+            // none, and never joins the discussion: the rule /api/send keeps.
+            const card = typeof body.card === 'string' && body.card ? body.card : undefined
+            if (card && parseApprovalReply(text)) {
+              const answered = this.deps.queue.answerByText(text, { chat: `room:${roomRoute[1]}`, card }, 'desktop')
+              return void json(answered ? 200 : 409, answered ? { answered } : { error: TOO_LATE })
+            }
             return void json(200, { discussion: rooms.post(roomRoute[1], text) })
           }
           if (roomRoute && req.method === 'POST' && roomRoute[2] === 'stop') return void json(200, { stopped: rooms.stop(roomRoute[1]) })

@@ -677,6 +677,7 @@ const api = new ControlApi({
     ),
   rooms: {
     list: () => roomHub.status(),
+    broken: () => roomHub.load().broken,
     messages: (id, limit) => roomHub.messages(id, limit),
     board: (id) => roomHub.board(id),
     post: (id, text) => roomHub.post(id, `room:${id}`, text).discussion,

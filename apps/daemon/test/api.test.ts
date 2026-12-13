@@ -616,7 +616,7 @@ describe('room routes (R10)', () => {
       },
     })
     expect((await fetch(s.url('/api/rooms'))).status).toBe(401)
-    expect((await (await fetch(s.url('/api/rooms'), { headers: s.auth })).json()).rooms[0].id).toBe('war')
+    expect(await (await fetch(s.url('/api/rooms'), { headers: s.auth })).json()).toEqual({ rooms: [{ id: 'war', running: false, waiting: 0 }], broken: [] })
     expect((await (await fetch(s.url('/api/rooms/war/post'), { method: 'POST', headers: s.auth, body: JSON.stringify({ text: 'go' }) })).json()).discussion).toBe('disc-1')
     expect(posted).toEqual(['war:go'])
     expect((await fetch(s.url('/api/rooms/war/post'), { method: 'POST', headers: s.auth, body: '{}' })).status).toBe(400)
@@ -709,6 +709,81 @@ describe('room routes (R10)', () => {
     expect(await create({ ...spec, name: 'Launch' })).toEqual([400, { error: 'you already have a room called Launch: pick another name', kind: 'invalid', field: 'name' }])
     expect(await create({ name: 'Planning', members: [{ bot: 'chief' }] })).toEqual([400, { error: 'pick at least two bots' }])
     expect(made).toEqual([spec])
+    await s.api.close()
+  })
+
+  it('counts each room’s open cards, gives a room’s with its messages, and lists the rooms that can’t open beside the rest', async () => {
+    const card = (id: string, chat: string) => ({ id, bot: 'chief', chat, tool: 'mcp__x__send', input: {}, reason: 'outbound', expiresAt: 5 })
+    // Two in the war room, one in a room whose id starts the same, and one in
+    // chief's own thread.
+    const cards = [card('a1', 'room:war'), card('a2', 'room:war'), card('a3', 'room:war-room'), card('a4', 'desktop:chief')]
+    const s = await serve({
+      pending: () => cards,
+      rooms: {
+        list: () => [{ id: 'war', running: true }, { id: 'launch', running: false }],
+        broken: () => [{ id: 'war-room', why: 'no bot called dev' }],
+        messages: () => [],
+        board: () => '',
+        post: () => 'disc-1',
+        stop: () => true,
+        create: (spec) => ({ id: spec.id }) as any,
+        reset: () => {},
+      },
+    })
+    expect(await (await fetch(s.url('/api/rooms'), { headers: s.auth })).json()).toEqual({
+      rooms: [
+        { id: 'war', running: true, waiting: 2 },
+        { id: 'launch', running: false, waiting: 0 },
+      ],
+      broken: [{ id: 'war-room', why: 'no bot called dev' }],
+    })
+    expect(await (await fetch(s.url('/api/rooms/war/messages'), { headers: s.auth })).json()).toEqual({ messages: [], pending: cards.slice(0, 2) })
+    expect(await (await fetch(s.url('/api/rooms/launch/messages'), { headers: s.auth })).json()).toEqual({ messages: [], pending: [] })
+    await s.api.close()
+  })
+
+  // The chat page sends the card the person was reading along with what they
+  // typed, as it does to /api/send.
+  it('answers the card in view with a typed yes, by desktop, and posts only words that are no answer', async () => {
+    const posted: string[] = []
+    const s = await serve({
+      rooms: {
+        list: () => [],
+        messages: () => [],
+        board: () => '',
+        post: (id, text) => (posted.push(`${id}:${text}`), 'disc-1'),
+        stop: () => true,
+        create: (spec) => ({ id: spec.id }) as any,
+        reset: () => {},
+      },
+    })
+    const grants = { ...defaultPolicy(), grants: ['*'] }
+    const asked = s.queue.request({ bot: 'chief', chat: 'room:war', tool: 'mcp__x__send', input: {} }, grants)
+    const there = s.queue.request({ bot: 'chief', chat: 'room:launch', tool: 'mcp__x__send', input: {} }, grants)
+    await new Promise((r) => setImmediate(r))
+    const [open] = s.queue.open({ chat: 'room:war' })
+    const [elsewhere] = s.queue.open({ chat: 'room:launch' })
+    const post = async (body: object) => {
+      const res = await fetch(s.url('/api/rooms/war/post'), { method: 'POST', headers: s.auth, body: JSON.stringify(body) })
+      return [res.status, await res.json()]
+    }
+    const late = [409, { error: 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used' }]
+    // A card answered already, and one open but in another room.
+    expect(await post({ text: 'yes', card: 'answered-already' })).toEqual(late)
+    expect(await post({ text: 'yes', card: elsewhere.id })).toEqual(late)
+    expect(s.queue.open()).toHaveLength(2)
+
+    expect(await post({ text: 'what would it send?', card: open.id })).toEqual([200, { discussion: 'disc-1' }])
+    expect(await post({ text: 'yes', card: open.id })).toEqual([200, { answered: { id: open.id, tool: 'mcp__x__send', decision: 'allow' } }])
+    expect(await asked).toMatchObject({ decision: 'allow', source: 'human-text', by: 'desktop' })
+    expect(await post({ text: 'yes', card: open.id })).toEqual(late)
+    // The panel posts with the text alone, so its yes is words, as before,
+    // and so is one whose card isn't text.
+    expect(await post({ text: 'yes' })).toEqual([200, { discussion: 'disc-1' }])
+    expect(await post({ text: 'yes', card: 7 })).toEqual([200, { discussion: 'disc-1' }])
+    expect(posted).toEqual(['war:what would it send?', 'war:yes', 'war:yes'])
+    s.queue.denyAll()
+    await there
     await s.api.close()
   })
 })

@@ -1431,6 +1431,59 @@ describe.runIf(live)('a parallel room whose lead concludes a day after a member 
   }, 60_000)
 })
 
+// The chat page makes a room from a name and the bots picked, and sends the
+// card the person was reading with what they type in the room.
+describe.runIf(live)('a room made and answered the way the chat page does it', () => {
+  it('is made from its name, and takes a yes typed at its card as the answer and never as words in the discussion', async () => {
+    const spec = { name: 'Planning', members: [{ bot: 'lead', role: 'lead' }, { bot: 'keeper' }] }
+    const made = await d().api('POST', '/api/rooms', spec)
+    expect([made.status, made.body.room.id]).toEqual([200, 'planning'])
+    const toml = readFileSync(join(root, 'rooms', 'planning', 'room.toml'), 'utf8')
+    for (const line of ['name = "Planning"', 'protocol = "moderated"', 'bot = "lead"\nrole = "lead"']) expect(toml).toContain(line)
+    expect(await d().api('POST', '/api/rooms', spec)).toEqual({
+      status: 400,
+      body: { error: 'you already have a room called Planning: pick another name', kind: 'invalid', field: 'name' },
+    })
+
+    // keeper is in Auto with nothing that always asks, and the card is the
+    // point. The war room left it the note it is about to keep.
+    rmSync(memory('keeper', 'deadlines.md'), { force: true })
+    expect((await d().api('POST', '/api/mode', { bot: 'keeper', mode: 'ask' })).status).toBe(200)
+    try {
+      // A room that can't open, for the list below: it names a bot this
+      // daemon doesn't have.
+      mkdirSync(join(root, 'rooms', 'gone'))
+      writeFileSync(join(root, 'rooms', 'gone', 'room.toml'), '[[members]]\nbot = "lead"\n[[members]]\nbot = "ghost"\n')
+      const from = d().seen.length
+      expect((await d().api('POST', '/api/rooms/planning/post', { text: 'keep track of the brief deadline' })).status).toBe(200)
+      const card = await cardOr('keeper', 'deadlines.md', from)
+      expect(card).toMatchObject({ bot: 'keeper', chat: 'room:planning', tool: 'mcp__agentda__memory_write' })
+      // All before the card runs out of time, 4 s here.
+      const listed = (await d().api('GET', '/api/rooms')).body
+      expect(listed.rooms.find((r: any) => r.id === 'planning')).toMatchObject({ running: true, waiting: 1 })
+      expect(listed.broken).toEqual([{ id: 'gone', why: 'no bot called ghost' }])
+      expect((await d().api('GET', '/api/rooms/planning/messages')).body.pending).toEqual([card])
+      const yes = () => d().api('POST', '/api/rooms/planning/post', { text: 'yes', card: card.id })
+      expect(await yes()).toEqual({ status: 200, body: { answered: { id: card.id, tool: 'mcp__agentda__memory_write', decision: 'allow' } } })
+      expect(await until(event('resolved', (r) => r.id === card.id), 10_000, 'resolved')).toEqual({ id: card.id, decision: 'allow', source: 'human-text', by: 'desktop' })
+      expect(await yes()).toEqual({ status: 409, body: { error: 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used' } })
+      await until(async () => ((await talking('planning')) ? undefined : true), 30_000, 'the room to finish')
+    } finally {
+      rmSync(join(root, 'rooms', 'gone'), { recursive: true, force: true })
+      await d().api('POST', '/api/mode', { bot: 'keeper', mode: 'auto' })
+    }
+    expect(readFileSync(memory('keeper', 'deadlines.md'), 'utf8')).toBe('Briefs: Friday')
+    const audit = ((await d().api('GET', '/api/audit?bot=keeper')).body.rows as any[]).filter((r) => r.chat === 'room:planning')
+    expect(audit.map((r) => [r.tool, r.decision, r.source, r.decided_by])).toEqual([['mcp__agentda__memory_write', 'allow', 'human-text', 'desktop']])
+    expect(((await d().api('GET', '/api/rooms/planning/messages')).body.messages as any[]).map((m) => [m.speaker, m.text])).toEqual([
+      ['human', 'keep track of the brief deadline'],
+      ['lead', 'NOTE: briefs are due Friday\n@keeper: remember that briefs are due Friday'],
+      ['keeper', 'Saved.'],
+      ['lead', 'Summary: done.\nDONE'],
+    ])
+  }, 60_000)
+})
+
 // Made through the chat page's own route, from the assistant. Nothing here
 // raises a card in the assistant's thread, whose notes the test after counts.
 describe.runIf(live)('a bot made on the chat page', () => {

@@ -225,7 +225,7 @@ async function harness(opts: { env?: NodeJS.ProcessEnv; vendors?: Record<string,
     await api!.close()
     db.close()
   }
-  return { setup, secrets, adapters, events, seen, call, bot, toml, leaked, close, reloads: () => reloads }
+  return { setup, secrets, adapters, events, seen, call, bot, toml, leaked, close, reloads: () => reloads, botsDir }
 }
 
 const until = async (check: () => boolean, ms = 5000) => {
@@ -241,7 +241,7 @@ describe('GET /api/setup', () => {
     const h = await harness()
     const { status, body } = await h.call('GET', '/api/setup')
     expect(status).toBe(200)
-    expect(body.assistant).toEqual({ id: 'assistant', name: 'Assistant', provider: 'openai-api', model: null, ready: false })
+    expect(body.assistant).toEqual({ id: 'assistant', name: 'Assistant', provider: 'openai-api', model: null, ready: false, default: true })
     expect(body.providers.map((p: any) => p.id)).toEqual(['anthropic-api', 'openai-api', 'gemini-api', 'xai-api'])
     expect(body.providers[1]).toEqual({
       id: 'openai-api',
@@ -276,7 +276,7 @@ describe('GET /api/setup', () => {
 
   it('names the bot called assistant, else the first bot, and none when the folder is empty', async () => {
     const scout = await harness({ bots: 'scout' })
-    expect((await scout.call('GET', '/api/setup')).body.assistant).toEqual({ id: 'scout', name: 'Scout', provider: 'claude', model: null, ready: false })
+    expect((await scout.call('GET', '/api/setup')).body.assistant).toEqual({ id: 'scout', name: 'Scout', provider: 'claude', model: null, ready: false, default: true })
     await scout.close()
     const none = await harness({ bots: 'none' })
     expect((await none.call('GET', '/api/setup')).body.assistant).toBeNull()
@@ -831,6 +831,63 @@ describe('POST /api/setup/check', () => {
     expect(body.providers[1]).toEqual(expect.objectContaining({ source: 'stored', models: [OPENAI.defaultModel, 'gpt-5.5'] }))
     expect(body.providers[1].error).toBeUndefined()
     expect(body.services.github).toEqual({ connected: true, source: 'stored', account: 'octo-synthetic' })
+    await h.close()
+  })
+})
+
+// The page names the bot it has in view with ?bot=. Dev here is a bot made
+// next to the assistant, the way the panel makes one.
+describe('the bot the page has in view', () => {
+  const withDev = async (opts: Parameters<typeof harness>[0] = {}) => {
+    const h = await harness(opts)
+    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['openai-api'] })
+    return { ...h, devToml: () => readFileSync(join(h.botsDir, 'dev', 'bot.toml'), 'utf8') }
+  }
+
+  it('describes the bot ?bot= names, says which one is the default, and describes the default for one that is gone', async () => {
+    const h = await withDev()
+    expect((await h.call('GET', '/api/setup?bot=dev')).body.assistant).toEqual({ id: 'dev', name: 'Dev', provider: 'openai-api', model: null, ready: false, default: false })
+    expect((await h.call('GET', '/api/setup?bot=assistant')).body.assistant).toMatchObject({ id: 'assistant', default: true })
+    // How a tab finds out that the bot it had open was archived.
+    expect((await h.call('GET', '/api/setup?bot=ghost')).body.assistant).toMatchObject({ id: 'assistant', default: true })
+    expect((await h.call('POST', '/api/setup/check?bot=dev')).body.assistant).toMatchObject({ id: 'dev', default: false })
+    await h.close()
+  })
+
+  it('saves a key and chooses a model for that bot, and leaves the assistant’s bot.toml as it was', async () => {
+    const h = await withDev()
+    const before = h.toml()
+    expect((await h.call('POST', '/api/setup/provider?bot=dev', { provider: 'xai-api', key: XAI_KEY })).body).toEqual({ ok: true, models: ['grok-3', 'grok-3-mini'], model: 'grok-3' })
+    expect(h.devToml()).toMatch(/^providers = \["xai-api"\]$/m)
+    expect(h.devToml()).toMatch(/^model = "grok-3"$/m)
+    expect((await h.call('POST', '/api/setup/use?bot=dev', { provider: 'ollama', model: 'gemma4:latest' })).body).toEqual({ ok: true })
+    expect((await h.call('GET', '/api/setup?bot=dev')).body.assistant).toMatchObject({ provider: 'ollama', model: 'gemma4:latest', ready: true })
+    expect(h.events).toContainEqual({ event: 'setup', data: { changed: 'dev' } })
+    expect(h.toml()).toBe(before)
+    await h.close()
+  })
+
+  it('refuses a key or a model for a bot that is gone before any vendor is asked, and keeps nothing', async () => {
+    const h = await withDev()
+    h.secrets.set('OPENAI_API_KEY', KEY)
+    const before = h.toml()
+    const gone = { status: 400, body: { error: 'there is no bot called ghost any more: reload the page' } }
+    expect(await h.call('POST', '/api/setup/provider?bot=ghost', { provider: 'xai-api', key: XAI_KEY })).toEqual(gone)
+    expect(await h.call('POST', '/api/setup/use?bot=ghost', { provider: 'openai-api', model: 'gpt-5.5' })).toEqual(gone)
+    expect(h.seen).toEqual([])
+    expect(h.secrets.names()).toEqual(['OPENAI_API_KEY'])
+    expect(h.toml()).toBe(before)
+    expect(h.events).toEqual([])
+    await h.close()
+  })
+
+  it('names that bot in a refusal, and the default bot as the assistant, as before', async () => {
+    const h = await withDev({ env: { OLLAMA_URL: `${OLLAMA_URL}/tools` } })
+    expect((await h.call('POST', '/api/setup/use?bot=dev', { provider: 'ollama', model: 'gemma2:latest' })).body.error).toBe(
+      'gemma2:latest cannot use tools, and Dev needs them to answer anything: pick one that can, such as gemma4:latest',
+    )
+    expect((await h.call('POST', '/api/setup/use?bot=dev', { provider: 'nope' })).body.error).toMatch(/^Dev cannot run on nope from here: pick one of /)
+    expect((await h.call('POST', '/api/setup/use?bot=assistant', { provider: 'nope' })).body.error).toMatch(/^the assistant cannot run on nope from here: /)
     await h.close()
   })
 })

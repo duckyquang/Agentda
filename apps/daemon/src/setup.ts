@@ -17,8 +17,8 @@ const GOOGLE = ['gmail', 'gcalendar', 'gdrive']
 const PULL = '`ollama pull gemma4`'
 
 // A refusal the person can act on. The route answers with the status, 400
-// unless said otherwise, and the kind when there is one.
-const refuse = (message: string, extra: { status?: number; kind?: string } = {}) => Object.assign(new Error(message), extra)
+// unless said otherwise, and the kind and the field when there are any.
+const refuse = (message: string, extra: { status?: number; kind?: string; field?: string } = {}) => Object.assign(new Error(message), extra)
 
 // Vendors quote what they were sent back in an error now and then. None of it
 // goes further than this.
@@ -81,10 +81,30 @@ export class Setup {
     return this.deps.secrets.get(name) ? 'stored' : this.base[name] ? 'env' : null
   }
 
-  // The bot the page talks to.
+  // The default bot: the one a new tab opens on, and the one a request that
+  // names no bot is about.
   private assistant(): Persona | undefined {
     const all = this.deps.personas()
     return all.find((p) => p.id === 'assistant') ?? all[0]
+  }
+
+  // The bot a request is about: the one the page has in view, named by ?bot=.
+  // A read about one that is gone gets the default bot, which is how the page
+  // finds out. A change to one is refused before anything is sent anywhere.
+  private bot(id: string | undefined, strict = false): Persona | undefined {
+    const p = id ? this.deps.personas().find((x) => x.id === id) : undefined
+    if (id && !p && strict) throw refuse(`there is no bot called ${id} any more: reload the page`)
+    return p ?? this.assistant()
+  }
+
+  // How a refusal names a bot: "the assistant" for the default one, as it
+  // always has, and any other by its name.
+  private who(p: Persona): string {
+    return p.id === this.assistant()?.id ? 'the assistant' : p.name
+  }
+
+  defaultId(): string | undefined {
+    return this.assistant()?.id
   }
 
   private changed(what: string): void {
@@ -211,17 +231,17 @@ export class Setup {
 
   // What is connected now and what the last check found. No vendor is asked:
   // only the local Ollama server and the PATH.
-  async status() {
+  async status(bot?: string) {
     const env = this.env()
     const { id, secret, refresh } = OAUTH.google.env
     const pulled = await this.ollama()
     // Absent when Ollama does not say, which is not the same as none.
     const tools = pulled && (await this.toolModels(pulled))
     const installed = this.claudeInstalled()
-    const p = this.assistant()
+    const p = this.bot(bot)
     const ready = !p ? false : p.provider === 'ollama' ? !!pulled : p.provider === 'claude' ? installed : this.deps.adapters.has(p.provider)
     return {
-      assistant: p ? { id: p.id, name: p.name, provider: p.provider, model: p.model || null, ready } : null,
+      assistant: p ? { id: p.id, name: p.name, provider: p.provider, model: p.model || null, ready, default: p.id === this.assistant()?.id } : null,
       providers: PROVIDERS.map((s) => ({
         id: s.id,
         label: s.label,
@@ -250,7 +270,7 @@ export class Setup {
 
   // Every credential against its service at once, each on its own deadline,
   // so one that hangs or fails says so without hiding the rest.
-  async check() {
+  async check(bot?: string) {
     const env = this.env()
     await Promise.all([
       ...PROVIDERS.map(async (spec) => {
@@ -275,10 +295,11 @@ export class Setup {
     ])
     this.found.at = Date.now()
     this.deps.emit('setup', { changed: 'check' })
-    return this.status()
+    return this.status(bot)
   }
 
-  async saveKey(provider: string, input: string): Promise<{ ok: true; models: string[]; model: string }> {
+  async saveKey(provider: string, input: string, bot?: string): Promise<{ ok: true; models: string[]; model: string }> {
+    const p = this.bot(bot, true)
     const spec = providerSpec(provider)
     if (!spec) throw refuse(`no provider called ${provider}: pick one of ${PROVIDERS.map((s) => s.id).join(', ')}`, { kind: 'invalid' })
     const key = input.trim()
@@ -291,7 +312,7 @@ export class Setup {
     }
     const models = await this.verify(spec, key)
     // A key that works but reaches no model the bot can talk to would leave
-    // the assistant switched onto something that fails every turn.
+    // the bot switched onto something that fails every turn.
     if (!models.length) {
       throw refuse(`${spec.label} accepted that key, but it cannot use any model that chats: check which models its project may use at ${spec.keyUrl}`, {
         kind: 'other',
@@ -302,7 +323,6 @@ export class Setup {
     this.syncAdapter(spec)
     const model = models.includes(spec.defaultModel) ? spec.defaultModel : models[0]
     try {
-      const p = this.assistant()
       if (p) updatePersona(p, { providers: [spec.id], model })
     } finally {
       // The key is stored either way, and the page has to hear about it.
@@ -311,8 +331,8 @@ export class Setup {
     return { ok: true, models, model }
   }
 
-  async use(provider: string, model?: string): Promise<{ ok: true }> {
-    const p = this.assistant()
+  async use(provider: string, model?: string, bot?: string): Promise<{ ok: true }> {
+    const p = this.bot(bot, true)
     if (!p) throw refuse('there is no bot to switch: the bots folder is empty')
     const spec = providerSpec(provider)
     if (spec) {
@@ -335,12 +355,12 @@ export class Setup {
             : `Ollama has no models yet: pull one with ${PULL}, then try again`,
         )
       }
-      // The assistant hands its tools over on every turn, and Ollama turns the
-      // whole request down for a model that cannot take them.
+      // A bot hands its tools over on every turn, and Ollama turns the whole
+      // request down for a model that cannot take them.
       const tools = await this.toolModels(pulled)
       if (tools && !tools.includes(model)) {
         throw refuse(
-          `${model} cannot use tools, and the assistant needs them to answer anything: ${
+          `${model} cannot use tools, and ${this.who(p)} needs them to answer anything: ${
             tools.length ? `pick one that can, such as ${tools[0]}` : `pull one that can with ${PULL}, then try again`
           }`,
         )
@@ -350,10 +370,10 @@ export class Setup {
       if (model) throw refuse('the claude command picks its own model: leave the model out')
     } else {
       const ids = [...PROVIDERS.map((s) => s.id), 'ollama', 'claude'].join(', ')
-      throw refuse(`${provider ? `the assistant cannot run on ${provider} from here` : 'name a provider'}: pick one of ${ids}`)
+      throw refuse(`${provider ? `${this.who(p)} cannot run on ${provider} from here` : 'name a provider'}: pick one of ${ids}`)
     }
     updatePersona(p, { providers: [provider], model: model ?? null })
-    this.changed('assistant')
+    this.changed(p.id)
     return { ok: true }
   }
 

@@ -270,16 +270,19 @@ export class ControlApi {
         if (!setup) return void json(404, { error: 'not found' })
         const path = url.pathname.slice('/api/setup'.length)
         const keyRoute = /^\/provider\/([\w-]+)$/.exec(path)
+        // The bot the page has in view. Removing a key and connecting GitHub or
+        // Google are about the machine, and take none.
+        const bot = url.searchParams.get('bot') || undefined
         try {
-          if (req.method === 'GET' && path === '') return void json(200, await setup.status())
-          if (req.method === 'POST' && path === '/check') return void json(200, await setup.check())
+          if (req.method === 'GET' && path === '') return void json(200, await setup.status(bot))
+          if (req.method === 'POST' && path === '/check') return void json(200, await setup.check(bot))
           if (req.method === 'POST' && path === '/provider') {
             const body = await readBody(req)
-            return void json(200, await setup.saveKey(String(body.provider ?? ''), String(body.key ?? '')))
+            return void json(200, await setup.saveKey(String(body.provider ?? ''), String(body.key ?? ''), bot))
           }
           if (req.method === 'POST' && path === '/use') {
             const body = await readBody(req)
-            return void json(200, await setup.use(String(body.provider ?? ''), body.model ? String(body.model) : undefined))
+            return void json(200, await setup.use(String(body.provider ?? ''), body.model ? String(body.model) : undefined, bot))
           }
           if (req.method === 'DELETE' && keyRoute) return void json(200, setup.removeKey(keyRoute[1]))
           if (req.method === 'POST' && path === '/github') return void json(200, await setup.connectGithub(String((await readBody(req)).token ?? '')))
@@ -291,8 +294,8 @@ export class ControlApi {
           // 409 is the one status setup chooses: a value from the environment
           // that the page cannot remove. 413 is a body over the cap, as on
           // every route. Anything else the person can fix.
-          const e = err as Error & { status?: number; kind?: string }
-          return void json(e.status === 409 || e.status === 413 ? e.status : 400, { error: e.message, ...(e.kind && { kind: e.kind }) })
+          const e = err as Error & { status?: number; kind?: string; field?: string }
+          return void json(e.status === 409 || e.status === 413 ? e.status : 400, { error: e.message, ...(e.kind && { kind: e.kind }), ...(e.field && { field: e.field }) })
         }
         return void json(404, { error: 'not found' })
       }

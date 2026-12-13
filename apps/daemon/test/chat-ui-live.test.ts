@@ -3055,11 +3055,42 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })
 
+    it('opens the chat of a bot just made when its thread could not be read, where the note says so', async () => {
+      await page.route(
+        (url) => url.pathname === '/api/chat/scribe',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByLabel('Name', { exact: true }).fill('Scribe')
+      const thread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/scribe')
+      await form.getByRole('button', { name: 'Create bot' }).click()
+      await thread
+      await expect.poll(() => page.locator('#list .note.bad').isVisible()).toBe(true)
+      expect([await form.isVisible(), await page.locator('#bot-label').textContent()]).toEqual([false, 'Scribe'])
+    })
+
     it('counts a reply another tab of this browser has on screen as read here too', async () => {
       await add(persona('dev', 'Dev'))
       const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
       const here = watch(await tabs.newPage())
       const there = watch(await tabs.newPage())
+      // There, a read of the list with the reply in it waits until this tab
+      // has painted the reply as new.
+      let reply: { id: number } | undefined
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await there.route(
+        (url) => url.pathname === '/api/chats',
+        async (route) => {
+          const response = await route.fetch()
+          const { bots } = (await response.json()) as { bots: { id: string; last: number | null }[] }
+          if (reply && (bots.find((b) => b.id === 'dev')?.last ?? 0) >= reply.id) await going
+          await route.fulfill({ response })
+        },
+      )
       for (const p of [here, there]) {
         await p.goto(api.url())
         await p.locator('#input:focus').waitFor()
@@ -3068,18 +3099,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await there.locator('#bot-switch').click()
       await row('dev', there).click()
       await there.locator('#input:focus').waitFor()
-      // There, every read of the list waits until this tab has painted the reply as new.
-      let go!: () => void
-      const going = new Promise<void>((r) => (go = r))
-      await there.route(
-        (url) => url.pathname === '/api/chats',
-        async (route) => {
-          await going
-          await route.continue()
-        },
-      )
-      await there.evaluate(() => new Promise((r) => setTimeout(r, 200)))
-      log('bot', 'Read over there.', undefined, 'dev')
+      reply = log('bot', 'Read over there.', undefined, 'dev')
       await there.getByText('Read over there.').waitFor()
       await expect.poll(() => here.locator('#elsewhere').textContent()).toBe(`New reply from ${iso('Dev')}.`)
       go()

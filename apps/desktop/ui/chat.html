@@ -3378,6 +3378,8 @@ async function reload() {
     if (drawn !== bot) {
       const retry = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
       list.append(h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), retry)))
+      // Begun from the New bot form, the switch shows the chat, as land() would.
+      if (to && view !== 'chat') openChat()
       // Tried again from here, focus went with the note it replaced.
       if (document.activeElement === document.body) retry.focus()
     }

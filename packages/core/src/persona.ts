@@ -378,13 +378,19 @@ export function installPersona(templateDir: string, botsDir: string): Persona {
   const dir = join(botsDir, id)
   if (existsSync(dir)) throw new Error(`a bot called ${id} already exists`)
   mkdirSync(dir, { recursive: true })
-  for (const part of ['bot.toml', 'prompt.md', 'memory', 'skills']) {
-    if (existsSync(join(templateDir, part))) cpSync(join(templateDir, part), join(dir, part), { recursive: true })
+  try {
+    for (const part of ['bot.toml', 'prompt.md', 'memory', 'skills']) {
+      if (existsSync(join(templateDir, part))) cpSync(join(templateDir, part), join(dir, part), { recursive: true })
+    }
+    const p = loadPersona(dir)
+    // Every bot starts in Ask, whatever the template it came from says.
+    if (p.policy.mode === 'auto') setPersonaMode(p, 'ask')
+    return loadPersona(dir)
+  } catch (err) {
+    // Left behind, a copy that never got to Ask is a bot in Auto on the next reload.
+    rmSync(dir, { recursive: true, force: true })
+    throw err
   }
-  const p = loadPersona(dir)
-  // Every bot starts in Ask, whatever the template it came from says.
-  if (p.policy.mode === 'auto') setPersonaMode(p, 'ask')
-  return loadPersona(dir)
 }
 
 // Deleting a bot deletes its memory, which is the user's own writing and the

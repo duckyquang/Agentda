@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -435,6 +435,16 @@ describe('installing a bot from a template', () => {
     expect(installPersona(tpl, bots).policy.mode).toBe('ask')
     expect(readFileSync(join(bots, 'assistant', 'bot.toml'), 'utf8')).toBe('id = "assistant"\nname = "Assistant"\nmode = "ask"\n')
     expect(readFileSync(join(tpl, 'bot.toml'), 'utf8')).toBe('id = "assistant"\nname = "Assistant"\nmode = "auto"\n')
+  })
+
+  // A template kept somewhere read-only is copied read-only, and the copy
+  // cannot then be put in Ask.
+  it.skipIf(process.getuid?.() === 0)('takes away a copy it could not put in Ask', () => {
+    const tpl = template('id = "assistant"\nname = "Assistant"\nmode = "auto"\n')
+    chmodSync(join(tpl, 'bot.toml'), 0o444)
+    const bots = botsDir()
+    expect(() => installPersona(tpl, bots)).toThrow(/EACCES/)
+    expect(existsSync(join(bots, 'assistant'))).toBe(false)
   })
 })
 

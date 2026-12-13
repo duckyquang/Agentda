@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { amendmentReason, ApprovalQueue, ChatLog, defaultPolicy, OUTSIDE, openDb, type Persona } from '@agentda/core'
 import { PROVIDERS } from '@agentda/provider-api'
-import { type Browser, chromium, type Locator, type Page } from 'playwright'
+import { CronExpressionParser } from 'cron-parser'
+import { type Browser, type BrowserContext, type BrowserContextOptions, chromium, type Locator, type Page } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type ApiDeps, ControlApi } from '../src/api'
+import type { Schedule } from '../src/schedule'
 import type { Setup } from '../src/setup'
 
 // SYNTHETIC: the chat page in a real Chromium, against a real ControlApi with
@@ -44,9 +46,10 @@ let port: number
 let queue: ApprovalQueue
 let chatLog: ChatLog
 // The bots replying, anywhere, and the turn under way in each one's desktop
-// thread, kept as the daemon keeps it for a page that opens during one.
+// thread, kept as the daemon keeps it for a page that opens during one, with
+// the routine it runs for.
 const busy = new Set<string>()
-const running = new Map<string, { turn: string; steps: { name: string; input?: unknown; ok?: boolean; card?: string }[]; text: string; seq: number }>()
+const running = new Map<string, { turn: string; steps: { name: string; input?: unknown; ok?: boolean; card?: string }[]; text: string; seq: number; routine?: Run }>()
 const token = randomBytes(24).toString('hex')
 const sent: { text: string; clientId?: string; card?: string; literal?: boolean }[] = []
 const said: string[] = []
@@ -168,6 +171,107 @@ const setup = {
   },
 }
 
+// A routine's run, as the daemon puts it on what the run leaves in its
+// thread (RoutineMeta): the slot it ran for, its zone, and whether it ran
+// late or a person asked for it.
+type Run = { id: string; occurrence: string; tz?: string; late?: 'asleep' | 'stopped'; manual?: true }
+
+// A routine as Scheduled's read lists it (Schedule.list).
+type Listed = {
+  id: string
+  name: string
+  cron: string
+  tz: string | null
+  time: string | null
+  days: number[] | null
+  enabled: boolean
+  editable: boolean
+  recorded: boolean
+  prompt: string
+  running: boolean
+  next: string | null
+  last: { occurrence: string; status: string; detail: string | null; ranAt: string; late?: 'asleep' | 'stopped'; manual?: true } | null
+}
+
+// Where the daemon's computer is, and every tab that names no other zone.
+const ZONE = 'Europe/London'
+// When it is for the tabs that open Scheduled and for what it answers them:
+// a Monday morning in London.
+const NOW = new Date('2026-12-14T10:30:00Z')
+
+// Scheduled's routes, answered from memory in Schedule's shapes, per bot: a
+// bot with no plan has nothing scheduled and no brief to offer. What each
+// request sent is kept, and a change is announced as the daemon's reload
+// announces it.
+const plans = new Map<string, { state: 'offer' | 'on' | 'paused' | 'none'; canRead: boolean; routines: Listed[] }>()
+const scheduled: { method: string; bot: string; body?: unknown }[] = []
+// What the next change or Run now is refused with, in the daemon's words.
+let refusal: (Error & { field?: string; kind?: string }) | undefined
+const refuseNext = () => {
+  const no = refusal
+  refusal = undefined
+  if (no) throw no
+}
+const plan = (bot: string) => {
+  if (!plans.has(bot)) plans.set(bot, { state: 'none', canRead: false, routines: [] })
+  return plans.get(bot)!
+}
+const briefRow = (over: Partial<Listed> = {}): Listed => ({
+  id: 'morning-brief',
+  name: 'Morning brief',
+  cron: '0 8 * * 1-5',
+  tz: ZONE,
+  time: '08:00',
+  days: [1, 2, 3, 4, 5],
+  enabled: true,
+  editable: true,
+  recorded: false,
+  prompt: 'Write my morning brief.',
+  running: false,
+  next: '2026-12-15T08:00:00.000Z',
+  last: null,
+  ...over,
+})
+const schedule = {
+  list(bot = BOT) {
+    const p = plan(bot)
+    return { zone: ZONE, quietHours: null, brief: { state: p.state, canRead: p.canRead }, routines: structuredClone(p.routines) }
+  },
+  // The page changes nothing but the brief. Its cron and next run follow
+  // what was set, as the daemon reads them off bot.toml.
+  set(bot = BOT, _id: string, body: { time?: string; days?: number[]; tz?: string; enabled?: boolean }) {
+    scheduled.push({ method: 'POST', bot, body })
+    refuseNext()
+    const p = plan(bot)
+    let brief = p.routines.find((r) => r.editable)
+    if (!brief) p.routines.unshift((brief = briefRow({ enabled: false })))
+    Object.assign(brief, body)
+    const [hour, minute] = brief.time!.split(':').map(Number)
+    brief.cron = `${minute} ${hour} * * ${brief.days!.join(',')}`
+    brief.next = brief.enabled ? CronExpressionParser.parse(brief.cron, { currentDate: NOW, tz: brief.tz ?? ZONE }).next().toISOString() : null
+    p.state = brief.enabled ? 'on' : 'paused'
+    api.emit('bots', { changed: bot })
+    return schedule.list(bot)
+  },
+  remove(bot = BOT) {
+    scheduled.push({ method: 'DELETE', bot })
+    refuseNext()
+    const p = plan(bot)
+    p.routines = p.routines.filter((r) => !r.editable)
+    p.state = 'offer'
+    api.emit('bots', { changed: bot })
+    return schedule.list(bot)
+  },
+  // Running from then on, as the scheduler has it, until a test says not.
+  run(bot = BOT) {
+    scheduled.push({ method: 'run', bot })
+    refuseNext()
+    const brief = plan(bot).routines.find((r) => r.editable)
+    if (brief) brief.running = true
+    return { ok: true as const }
+  },
+}
+
 const persona = (id = BOT, name = 'Assistant', provider = 'openai-api'): Persona =>
   ({
     id,
@@ -206,12 +310,24 @@ function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, 
   return message
 }
 
+// Logged as if at the moment given: a routine's reply came when it ran, and
+// its label says so.
+function logAt(when: string, role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, unknown>) {
+  vi.useFakeTimers({ now: new Date(when), toFake: ['Date'] })
+  try {
+    return log(role, text, meta)
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
 // Numbered as the daemon numbers a turn's activity, and kept in what a read
 // returns in the same breath as it is sent. A step's end names its step: the
 // one given, or the newest of that tool still under way, as the daemon has it.
-function startTurn(bot = BOT) {
+// routine: the run a routine's turn is for, which its start carries.
+function startTurn(bot = BOT, routine?: Run) {
   const id = randomUUID()
-  const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean; card?: string }[], text: '', seq: 0 }
+  const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean; card?: string }[], text: '', seq: 0, ...(routine && { routine }) }
   const act = (kind: string, extra: Record<string, unknown> = {}) => {
     let step: number | undefined
     if (kind === 'tool') step = now.steps.push({ name: String(extra.name), input: extra.input }) - 1
@@ -225,7 +341,7 @@ function startTurn(bot = BOT) {
   }
   busy.add(bot)
   running.set(bot, now)
-  act('start')
+  act('start', routine && { routine })
   return {
     id,
     act,
@@ -257,6 +373,20 @@ function watch(p: Page): Page {
 }
 
 const inDialog = (p: Page) => p.evaluate(() => document.activeElement?.closest('dialog')?.id ?? null)
+
+// What a screen reader says after a field's name.
+const described = (l: Locator) => l.evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent).join(' '))
+
+// What a part of the page reads, line by line, with the narrow space before
+// AM that some locales use as a plain one.
+const plain = (s: string | null) => (s ?? '').replace(/ /g, ' ')
+const reads = (l: Locator) =>
+  l.evaluate((el) =>
+    (el as HTMLElement).innerText
+      .split('\n')
+      .map((s) => s.replace(/ /g, ' ').trim())
+      .filter(Boolean),
+  )
 
 // Text on the page as it is that fails WCAG 2.2 AA contrast against what it
 // sits on: 4.5:1, or 3:1 when large (24 px, or 18.66 px and bold). Disabled
@@ -358,6 +488,27 @@ async function holdRead(p: Page) {
   return go
 }
 
+// Holds the first request that matches until go() is called. The route
+// stays after it: with none left, Playwright stops intercepting and lets
+// through what another hold still has. Early, the daemon answers it at once,
+// and the page gets that answer only on go().
+async function hold(match: (url: URL) => boolean, p = page, early = false) {
+  let asking!: () => void
+  const asked = new Promise<void>((r) => (asking = r))
+  let go!: () => void
+  const going = new Promise<void>((r) => (go = r))
+  let used = false
+  await p.route(match, async (route) => {
+    if (used) return route.fallback()
+    used = true
+    const res = early ? await route.fetch() : undefined
+    asking()
+    await going
+    await (res ? route.fulfill({ response: res }) : route.continue())
+  })
+  return { asked, go }
+}
+
 // A turn's steps as drawn: what each says, and where it stands.
 const steps = (turn: Locator) => turn.locator('.step').evaluateAll((els) => els.map((li) => [li.querySelector('.what')?.textContent, (li as HTMLElement).dataset.state]))
 
@@ -432,6 +583,7 @@ beforeAll(async () => {
     // Oldest first, as the daemon keeps them.
     pending: () => queue.open().reverse(),
     setup: setup as unknown as Setup,
+    schedule: schedule as unknown as Schedule,
     chat: {
       read: (bot) => {
         const now = running.get(bot)
@@ -443,8 +595,13 @@ beforeAll(async () => {
         api.emit('chat-cleared', { bot, cleared })
         return cleared
       },
-      // Working… is a turn in this thread, as the daemon's peek has it.
-      peek: (bot) => ({ busy: running.has(bot), last: chatLog.newest(bot, `desktop:${bot}`) }),
+      // Working… is a turn in this thread, as the daemon's peek has it, and
+      // brief that the thread's newest message is the morning brief's reply.
+      peek: (bot) => {
+        const [newest] = chatLog.list(bot, `desktop:${bot}`, 1)
+        const brief = newest?.role === 'bot' && (newest.meta?.routine as Run | undefined)?.id === 'morning-brief'
+        return { busy: running.has(bot), last: chatLog.newest(bot, `desktop:${bot}`), brief }
+      },
     },
     // What sendToBot does: offer the words to the card they were typed at (the
     // newest when none is named), log them, with that card's id if they
@@ -2019,6 +2176,790 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await other.close()
   })
 
+  describe('scheduled work', () => {
+    // Each test has a tab of its own at NOW, in London unless it says
+    // otherwise, and in US English, where 8:00 reads 8:00 AM.
+    let ctx: BrowserContext | undefined
+    async function open(opts: BrowserContextOptions = {}) {
+      ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'en-US', timezoneId: ZONE, ...opts })
+      const tab = watch(await ctx.newPage())
+      await tab.clock.setFixedTime(NOW)
+      await tab.goto(api.url())
+      await tab.locator('#chat').waitFor()
+      return tab
+    }
+
+    // Opened from the header, once what is scheduled is read.
+    async function openScheduled(tab: Page) {
+      await tab.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      const view = tab.locator('#setup')
+      await view.getByRole('heading', { name: 'Scheduled', level: 1 }).waitFor()
+      await view.locator('.routines > :not([hidden])').first().waitFor()
+      return view
+    }
+
+    const brief = (over: Partial<Run> = {}): Run => ({ id: 'morning-brief', occurrence: '2026-12-14T08:00:00.000Z', tz: ZONE, ...over })
+    // A brief's reply as the daemon logs it: with its steps, and the line a
+    // later turn hears in the person's place.
+    const briefReply = (routine: Run, meta: Record<string, unknown> = {}) => ({
+      turn: randomUUID(),
+      tools: [{ name: 'mcp__github__issues_search', ok: true }],
+      routine: { ...routine, heard: `Morning brief (${routine.manual ? 'run now' : 'scheduled'})` },
+      ...meta,
+    })
+    const ran = (occurrence: string, ranAt: string, more: Partial<NonNullable<Listed['last']>> = {}): Listed['last'] => ({ occurrence, status: 'done', detail: null, ranAt, ...more })
+    const focused = (p: Page) => p.evaluate(() => document.activeElement?.textContent ?? null)
+    const isFocused = (l: Locator) => l.evaluate((el) => el === document.activeElement)
+    // The days a form has ticked, by the names a screen reader hears.
+    const chosen = (form: Locator) => form.getByRole('checkbox', { checked: true }).evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))
+    // A day as the eye finds it, and a finger taps it.
+    const chip = (form: Locator, day: string) => form.locator('label.day', { hasText: new RegExp(`^${day}$`) })
+    // What on the page has a background in colour rather than a grey: blue
+    // is for what waits on the person, and on Scheduled for Turn on alone.
+    const tinted = (p: Page) =>
+      p.evaluate(() =>
+        [...document.querySelectorAll('body *')]
+          .filter((el) => {
+            const [r, g, b, a = 1] = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) ?? []).map(Number)
+            return el.getClientRects().length > 0 && a > 0 && Math.max(r, g, b) - Math.min(r, g, b) > 30
+          })
+          .map((el) => el.textContent?.trim()),
+      )
+
+    afterEach(async () => {
+      await ctx?.close()
+      ctx = undefined
+      plans.clear()
+      scheduled.length = 0
+      refusal = undefined
+      busy.clear()
+      running.clear()
+      api.emit('chat-cleared', { bot: BOT, cleared: chatLog.clear(BOT, CHAT) })
+    })
+
+    it('puts Scheduled between Connections and New chat, in words at 1280 px and as a 44 px icon of that name on a phone, and opens it on the bot in view', async () => {
+      const tab = await open()
+      expect(await tab.locator('.bar-actions .btn').allTextContents()).toEqual(['Connections', 'Scheduled', 'New chat'])
+      const button = tab.getByRole('button', { name: 'Scheduled', exact: true })
+      expect((await button.locator('.label').boundingBox())!.width).toBeGreaterThan(40)
+      const view = await openScheduled(tab)
+      // With nothing to fill in, focus is on the heading.
+      expect(await focused(tab)).toBe('Scheduled')
+      expect(await view.locator('.lede').textContent()).toBe(
+        'Your assistant does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.',
+      )
+      // Such as your assistant would point the assistant at itself.
+      expect(await reads(view.locator('.routines'))).toEqual(['Nothing is scheduled for your assistant.'])
+      await view.getByRole('button', { name: 'Done' }).click()
+      await tab.locator('#input:focus').waitFor()
+      await ctx!.close()
+
+      const small = await open({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true })
+      const icon = small.getByRole('button', { name: 'Scheduled', exact: true })
+      expect(await icon.locator('svg').isVisible()).toBe(true)
+      const box = (await icon.boundingBox())!
+      expect([box.width, box.height].map(Math.round)).toEqual([44, 44])
+      expect([await tooSmall(small), await overflow(small)]).toEqual([[], 0])
+      // The bot's name keeps the room it needs beside the three.
+      const name = small.locator('#bot-label')
+      const room = (await name.boundingBox())!
+      expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      expect(room.x + room.width).toBeLessThanOrEqual((await small.locator('#open-connections').boundingBox())!.x)
+      await icon.click()
+      await small.locator('#setup').getByRole('heading', { name: 'Scheduled', level: 1 }).waitFor()
+    })
+
+    it('says so when what is scheduled can’t be read, and reads it again on Try again', async () => {
+      plans.set(BOT, { state: 'offer', canRead: true, routines: [] })
+      const tab = await open()
+      await tab.route((url) => url.pathname === '/api/setup/schedule', (route) => route.abort('connectionrefused'), { times: 1 })
+      await tab.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      const view = tab.locator('#setup')
+      const failed = view.getByRole('alert')
+      await failed.waitFor()
+      expect(await failed.textContent()).toBe("Couldn't read what's scheduled: Agentda is not answering. Check that it is still running, then try again.")
+      await view.getByRole('button', { name: 'Try again' }).click()
+      await view.locator('form.routine').waitFor()
+      expect(await failed.isVisible()).toBe(false)
+      // Focus on Try again, gone with it, is on the heading.
+      expect(await focused(tab)).toBe('Scheduled')
+      // Read again later and failing, it hides the form, and focus in it goes
+      // to Try again.
+      await view.locator('form.routine').getByLabel('Time').focus()
+      await tab.route((url) => url.pathname === '/api/setup/schedule', (route) => route.abort('connectionrefused'), { times: 1 })
+      api.emit('setup', { changed: 'github' })
+      await failed.waitFor()
+      expect(await focused(tab)).toBe('Try again')
+    })
+
+    it('turns the brief on at the time and on the days chosen, its one blue control in either theme, and says when GitHub isn’t there to read', async () => {
+      plans.set(BOT, { state: 'offer', canRead: false, routines: [] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const offer = view.locator('form.routine')
+      const time = offer.getByLabel('Time')
+      // In the box, on a pointer that brings up no keyboard over the form.
+      expect(await isFocused(time)).toBe(true)
+      expect(await reads(offer)).toEqual([
+        'Morning brief',
+        "Each morning it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything.",
+        "GitHub isn't connected yet, so the brief would have nothing to read.",
+        'Open Connections',
+        'Time',
+        'Days',
+        ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+        'Turn on',
+      ])
+      expect(await time.inputValue()).toBe('08:00')
+      const days = offer.getByRole('group', { name: 'Days' })
+      expect(await days.getByRole('checkbox').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual([
+        'Monday',
+        'Tuesday',
+        'Wednesday',
+        'Thursday',
+        'Friday',
+        'Saturday',
+        'Sunday',
+      ])
+      expect(await chosen(offer)).toEqual(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
+      expect(await tinted(tab)).toEqual(['Turn on'])
+      await tab.emulateMedia({ colorScheme: 'dark' })
+      expect(await tinted(tab)).toEqual(['Turn on'])
+      await tab.emulateMedia({ colorScheme: 'light' })
+
+      // Connected from the Connections it opens, the line goes, and focus,
+      // there when Connections closes, is on the heading.
+      await offer.getByRole('button', { name: 'Open Connections' }).click()
+      const drawer = tab.getByRole('dialog', { name: 'Connections' })
+      await drawer.waitFor()
+      plan(BOT).canRead = true
+      api.emit('setup', { changed: 'github' })
+      await offer.getByText("GitHub isn't connected yet").waitFor({ state: 'hidden' })
+      await tab.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      await expect.poll(() => focused(tab)).toBe('Scheduled')
+
+      await offer.getByRole('button', { name: 'Turn on' }).click()
+      const row = view.locator('article.routine')
+      await row.waitFor()
+      expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { time: '08:00', days: [1, 2, 3, 4, 5], tz: ZONE, enabled: true } }])
+      expect(await reads(row)).toEqual(['8:00 AM', 'On', 'Morning brief · Weekdays', "Hasn't run yet", 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await offer.isVisible()).toBe(false)
+      // On the switch, in place of the button that went, heard as on.
+      const toggle = row.getByRole('switch', { name: 'Morning brief', checked: true })
+      expect(await isFocused(toggle)).toBe(true)
+      expect(await view.locator('.scheduled > .fine').textContent()).toBe(
+        "If this computer is asleep or Agentda isn't running at the brief's time, it runs once both are back, up to 3 hours late. Missed for longer, it's skipped, with a note in the chat.",
+      )
+      await row.getByText('What it asks').click()
+      expect(await row.locator('.more .block').textContent()).toBe('Write my morning brief.')
+      // With no step forward left, nothing is blue.
+      expect(await tinted(tab)).toEqual([])
+      await tab.emulateMedia({ colorScheme: 'dark' })
+      expect(await tinted(tab)).toEqual([])
+
+      // Should GitHub go, the row says so as the offer did.
+      plan(BOT).canRead = false
+      api.emit('setup', { changed: 'github' })
+      await row.getByText("GitHub isn't connected yet, so the brief would have nothing to read.").waitFor()
+      expect(await row.getByRole('button', { name: 'Open Connections' }).isVisible()).toBe(true)
+    })
+
+    it('moves the brief with Edit in this browser’s zone, and puts a refused time or set of days on its field, in the daemon’s words', async () => {
+      plans.set(BOT, { state: 'on', canRead: true, routines: [briefRow()] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const edit = row.getByRole('button', { name: 'Edit' })
+      const time = row.getByLabel('Time')
+      await edit.click()
+      expect([await isFocused(time), await time.inputValue(), await chosen(row)]).toEqual([true, '08:00', ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']])
+      expect(await row.getByRole('button').allTextContents()).toEqual(['Cancel', 'Save', 'Remove'])
+      await row.getByRole('button', { name: 'Cancel' }).click()
+      expect([await focused(tab), scheduled]).toEqual(['Edit', []])
+
+      await edit.click()
+      const quiet = '06:30 falls inside quiet hours on this computer (23:00–7:00), when Assistant runs nothing on a schedule. Pick another time.'
+      refusal = Object.assign(new Error(quiet), { field: 'time' })
+      await time.fill('06:30')
+      await row.getByRole('button', { name: 'Save' }).click()
+      await row.getByText(quiet).waitFor()
+      expect([await time.getAttribute('aria-invalid'), await described(time), await isFocused(time)]).toEqual(['true', quiet, true])
+      expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { time: '06:30', days: [1, 2, 3, 4, 5], tz: ZONE } }])
+
+      refusal = Object.assign(new Error('Pick at least one day.'), { field: 'days' })
+      for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']) await chip(row, day).click()
+      await time.fill('07:15')
+      await row.getByRole('button', { name: 'Save' }).click()
+      await row.getByText('Pick at least one day.').waitFor()
+      const monday = row.getByRole('checkbox', { name: 'Monday' })
+      expect([await monday.getAttribute('aria-invalid'), await described(monday), await isFocused(monday)]).toEqual(['true', 'Pick at least one day.', true])
+      // Only the newest refusal is said.
+      expect([await time.getAttribute('aria-invalid'), await row.getByText(quiet).isVisible()]).toEqual([null, false])
+      expect(scheduled.at(-1)).toEqual({ method: 'POST', bot: BOT, body: { time: '07:15', days: [], tz: ZONE } })
+
+      for (const day of ['Mon', 'Wed', 'Fri']) await chip(row, day).click()
+      // Nothing is removed while it is saved.
+      const saving = await hold((url) => url.pathname === '/api/setup/schedule/morning-brief', tab)
+      await row.getByRole('button', { name: 'Save' }).click()
+      await saving.asked
+      expect(await row.getByRole('button', { name: 'Remove' }).isDisabled()).toBe(true)
+      saving.go()
+      await row.getByText('Morning brief · Mon, Wed, Fri').waitFor()
+      expect(scheduled.at(-1)).toEqual({ method: 'POST', bot: BOT, body: { time: '07:15', days: [1, 3, 5], tz: ZONE } })
+      expect(await reads(row)).toEqual(['7:15 AM', 'On', 'Morning brief · Mon, Wed, Fri', "Hasn't run yet", 'Next: Wednesday at 7:15 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await focused(tab)).toBe('Edit')
+      // Opened again, it has what was saved, and no mark of what was refused.
+      await edit.click()
+      expect([
+        await time.inputValue(),
+        await chosen(row),
+        await monday.getAttribute('aria-invalid'),
+        await row.locator('.error:not([hidden])').count(),
+        await row.getByRole('button', { name: 'Remove' }).isDisabled(),
+      ]).toEqual(['07:15', ['Monday', 'Wednesday', 'Friday'], null, 0, false])
+    })
+
+    it('pauses and resumes the brief with Space on its switch, which goes back with the reason when the daemon refuses, in ink in either theme', async () => {
+      plans.set(BOT, { state: 'on', canRead: true, routines: [briefRow()] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const toggle = row.getByRole('switch', { name: 'Morning brief' })
+      const now = () => Promise.all([toggle.getAttribute('aria-checked'), row.locator('.routine-state').textContent(), reads(row.locator('.lines'))])
+      expect(await now()).toEqual(['true', 'On', ["Hasn't run yet", 'Next: tomorrow at 8:00 AM']])
+      // The switch says on or off itself: the word beside it is for the eye.
+      expect(await row.locator('.routine-state > [aria-hidden="true"]').textContent()).toBe('On')
+      // Ink, on and off, in either theme: nothing about it waits on anyone.
+      const ink = async () => {
+        const seen: (string | undefined)[] = []
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await tab.emulateMedia({ colorScheme })
+          seen.push(...(await tinted(tab)))
+        }
+        await tab.emulateMedia({ colorScheme: 'light' })
+        return seen
+      }
+      expect(await ink()).toEqual([])
+
+      await toggle.focus()
+      await tab.keyboard.press('Space')
+      await expect.poll(now).toEqual(['false', 'Paused', ["Hasn't run yet", 'Paused']])
+      expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { enabled: false } }])
+      expect(await ink()).toEqual([])
+
+      const quiet = '08:00 falls inside quiet hours on this computer (6:00–9:00), when Assistant runs nothing on a schedule. Pick another time.'
+      refusal = Object.assign(new Error(quiet), { field: 'time' })
+      await tab.keyboard.press('Space')
+      await row.getByText(quiet).waitFor()
+      expect(await now()).toEqual(['false', 'Paused', ["Hasn't run yet", 'Paused']])
+      expect(scheduled.at(-1)).toEqual({ method: 'POST', bot: BOT, body: { enabled: true } })
+      expect([await isFocused(toggle), await row.locator('.error:not([hidden])').getAttribute('role')]).toEqual([true, 'alert'])
+
+      await tab.keyboard.press('Space')
+      await expect.poll(now).toEqual(['true', 'On', ["Hasn't run yet", 'Next: tomorrow at 8:00 AM']])
+      expect(await row.getByText(quiet).isVisible()).toBe(false)
+    })
+
+    it('keeps the switch where it was moved while the change is out, whatever reads of what is scheduled come back or are asked for meanwhile', async () => {
+      plans.set(BOT, { state: 'on', canRead: true, routines: [briefRow()] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const toggle = row.getByRole('switch', { name: 'Morning brief' })
+      // Out as the switch is moved: set off by a reply of the brief's, and
+      // answered at once, with the brief on.
+      const before = await hold((url) => url.pathname === '/api/setup/schedule', tab, true)
+      log('bot', 'Nothing is waiting on you.', briefReply(brief()))
+      await before.asked
+      const change = await hold((url) => url.pathname === '/api/setup/schedule/morning-brief', tab)
+      await toggle.focus()
+      await tab.keyboard.press('Space')
+      await change.asked
+      const back = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/schedule')
+      before.go()
+      await back
+      // Asked for meanwhile: GitHub was connected, say, and the status read
+      // that sets off asks for what is scheduled. Sent now, it could be
+      // answered before the change, and come back after it with the brief on.
+      let sent = 0
+      tab.on('request', (r) => void (new URL(r.url()).pathname === '/api/setup/schedule' && sent++))
+      const status = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup')
+      api.emit('setup', { changed: 'github' })
+      await status
+      await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([sent, await toggle.getAttribute('aria-checked')]).toEqual([0, 'false'])
+      change.go()
+      await expect.poll(() => Promise.all([toggle.getAttribute('aria-checked'), reads(row.locator('.lines'))])).toEqual(['false', ["Hasn't run yet", 'Paused']])
+    })
+
+    it('draws no read of what is scheduled that set out before a change and came back after it', async () => {
+      plans.set(BOT, { state: 'on', canRead: true, routines: [briefRow()] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const toggle = row.getByRole('switch', { name: 'Morning brief' })
+      const now = () => Promise.all([toggle.getAttribute('aria-checked'), reads(row.locator('.lines'))])
+      const off = ['false', ["Hasn't run yet", 'Paused']]
+      // Set off by a reply of the brief's, and answered at once, with the
+      // brief on.
+      const stale = await hold((url) => url.pathname === '/api/setup/schedule', tab, true)
+      log('bot', 'Nothing is waiting on you.', briefReply(brief()))
+      await stale.asked
+      // The change's news has the status read again, and that asks for what
+      // is scheduled. Asked for while the old read is out, it would have that
+      // one read once more rather than drawn, so it waits.
+      const news = await hold((url) => url.pathname === '/api/setup', tab)
+      await toggle.focus()
+      await tab.keyboard.press('Space')
+      await expect.poll(now).toEqual(off)
+      await news.asked
+      const back = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/schedule')
+      stale.go()
+      await back
+      await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await now()).toEqual(off)
+      const status = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup')
+      news.go()
+      await status
+      expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { enabled: false } }])
+    })
+
+    it('removes the brief through the confirm sheet, and offers it again with focus on its heading', async () => {
+      plans.set(BOT, { state: 'on', canRead: true, routines: [briefRow()] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      await row.getByRole('button', { name: 'Edit' }).click()
+      const remove = row.getByRole('button', { name: 'Remove' })
+      await remove.click()
+      const sheet = tab.getByRole('dialog', { name: 'Remove the morning brief?' })
+      await sheet.waitFor()
+      expect([await tab.locator('#confirm-text').textContent(), await sheet.getByRole('button').allTextContents()]).toEqual([
+        'It stops running, and Scheduled offers it again. Its past runs stay in the control panel.',
+        ['Cancel', 'Remove'],
+      ])
+      await sheet.getByRole('button', { name: 'Cancel' }).click()
+      await sheet.waitFor({ state: 'hidden' })
+      expect(scheduled).toEqual([])
+      await expect.poll(() => isFocused(remove)).toBe(true)
+
+      await remove.click()
+      await sheet.getByRole('button', { name: 'Remove' }).click()
+      await sheet.waitFor({ state: 'hidden' })
+      expect(scheduled).toEqual([{ method: 'DELETE', bot: BOT }])
+      const offer = view.locator('form.routine')
+      expect([await offer.isVisible(), await row.isVisible()]).toEqual([true, false])
+      // Once the sheet has closed, which it says a moment after it is gone.
+      await expect.poll(() => tab.evaluate(() => [document.activeElement?.tagName, document.activeElement?.textContent])).toEqual(['H2', 'Morning brief'])
+    })
+
+    it('runs the brief now from its row, on or paused, says it is running until its reply is in, and says under the row why the daemon refused', async () => {
+      plans.set(BOT, { state: 'paused', canRead: true, routines: [briefRow({ enabled: false, next: null })] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const lines = () => reads(row.locator('.lines'))
+      expect(await lines()).toEqual(["Hasn't run yet", 'Paused'])
+      await row.getByRole('button', { name: 'Run now' }).click()
+      await expect.poll(lines).toEqual(['Running now', 'Paused'])
+      expect(scheduled).toEqual([{ method: 'run', bot: BOT }])
+
+      refusal = Object.assign(new Error("It's running now."), { kind: 'running' })
+      await row.getByRole('button', { name: 'Run now' }).click()
+      const refused = row.locator('.error:not([hidden])')
+      await refused.waitFor()
+      expect([await refused.textContent(), await refused.getAttribute('role')]).toEqual(["It's running now.", 'alert'])
+      expect(scheduled).toEqual([
+        { method: 'run', bot: BOT },
+        { method: 'run', bot: BOT },
+      ])
+
+      // The run's reply has the view read again: it ran, and when.
+      const now = brief({ occurrence: 'run-now:2026-12-14T10:30:00.000Z', manual: true })
+      const t = startTurn(BOT, now)
+      Object.assign(plan(BOT).routines[0], { running: false, last: ran(now.occurrence, '2026-12-14T10:31:10.000Z', { detail: 'run now', manual: true }) })
+      log('bot', 'Nothing is waiting on you.', briefReply(now, { turn: t.id }))
+      t.end()
+      await expect.poll(lines).toEqual(['Ran today at 10:30 AM (Run now)', 'Paused'])
+
+      // A run with no reply leaves nothing that names it, and the view is
+      // read again at its turn's end.
+      const again = brief({ occurrence: 'run-now:2026-12-14T10:30:30.000Z', manual: true })
+      plan(BOT).routines[0].running = true
+      const u = startTurn(BOT, again)
+      await expect.poll(lines).toEqual(['Running now', 'Paused'])
+      Object.assign(plan(BOT).routines[0], { running: false, last: ran(again.occurrence, '2026-12-14T10:30:45.000Z', { status: 'error', detail: 'no reply', manual: true }) })
+      log('note', '(no reply)', { kind: 'warning', turn: u.id })
+      u.end()
+      await expect.poll(lines).toEqual(['Stopped with an error today at 10:30 AM: no reply', 'Paused'])
+    })
+
+    it('lists the bot’s other routines as its bot.toml sets them, with nothing to change them by', async () => {
+      plans.set(BOT, {
+        state: 'none',
+        canRead: true,
+        routines: [
+          { ...briefRow(), id: 'day-summary', name: 'Day summary', cron: '0 18 * * *', days: [0, 1, 2, 3, 4, 5, 6], time: '18:00', enabled: false, editable: false, next: null },
+          {
+            ...briefRow(),
+            id: 'standup',
+            name: 'Standup',
+            cron: '*/30 9-17 * * 1-5',
+            time: null,
+            days: null,
+            editable: false,
+            recorded: true,
+            next: '2026-12-14T11:00:00.000Z',
+            last: ran('2026-12-14T10:00:00.000Z', '2026-12-14T10:00:05.000Z'),
+          },
+        ],
+      })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const rows = view.locator('article.routine:visible')
+      expect(await rows.count()).toBe(2)
+      expect(await reads(rows.nth(0))).toEqual(['6:00 PM', 'Off', 'Day summary · Every day', "Hasn't run yet", 'Set in bot.toml.'])
+      expect(await reads(rows.nth(1))).toEqual([
+        'On',
+        'Standup',
+        'Runs on its own schedule: */30 9-17 * * 1-5',
+        'Ran today at 10:00 AM',
+        'Next: today at 11:00 AM',
+        'Recorded steps. Review them in the control panel. Open the control panel',
+      ])
+      expect(await rows.nth(1).locator('code').textContent()).toBe('*/30 9-17 * * 1-5')
+      expect(await rows.nth(1).getByRole('link', { name: 'Open the control panel' }).getAttribute('href')).toBe('/advanced')
+      expect([await view.getByRole('switch').count(), await view.locator('.routines').getByRole('button').count()]).toEqual([0, 0])
+      // With no brief, nothing on when one catches up, and nothing said is empty.
+      expect([await view.locator('.scheduled > .fine').isVisible(), await view.getByText('Nothing is scheduled').isVisible()]).toEqual([false, false])
+    })
+
+    it('says how the brief last ran and when it runs next in words of the day, and its days as a person would', async () => {
+      const b = briefRow()
+      plans.set(BOT, { state: 'on', canRead: true, routines: [b] })
+      const tab = await open()
+      const view = await openScheduled(tab)
+      const row = view.locator('article.routine')
+      const now = async () => [plain(await row.locator('.routine-time').textContent()), await row.locator('h2').textContent(), ...(await reads(row.locator('.lines')))]
+      // Each as the view reads it once the daemon's reload of the bots says so.
+      const says: [Partial<Listed>, string[]][] = [
+        [{ last: ran('2026-12-14T08:00:00.000Z', '2026-12-14T08:00:41.000Z') }, ['8:00 AM', 'Morning brief · Weekdays', 'Ran today at 8:00 AM', 'Next: tomorrow at 8:00 AM']],
+        [
+          { last: ran('2026-12-14T08:00:00.000Z', '2026-12-14T09:12:00.000Z', { detail: 'ran late: this computer was asleep at its time', late: 'asleep' }) },
+          ['8:00 AM', 'Morning brief · Weekdays', 'Ran today at 9:12 AM, late: this computer was asleep at 8:00 AM', 'Next: tomorrow at 8:00 AM'],
+        ],
+        [
+          { last: ran('2026-12-14T08:00:00.000Z', '2026-12-14T08:31:00.000Z', { detail: "ran late: Agentda wasn't running at its time", late: 'stopped' }) },
+          ['8:00 AM', 'Morning brief · Weekdays', "Ran today at 8:31 AM, late: Agentda wasn't running at 8:00 AM", 'Next: tomorrow at 8:00 AM'],
+        ],
+        [
+          { last: ran('run-now:2026-12-14T10:15:00.000Z', '2026-12-14T10:15:40.000Z', { detail: 'run now', manual: true }) },
+          ['8:00 AM', 'Morning brief · Weekdays', 'Ran today at 10:15 AM (Run now)', 'Next: tomorrow at 8:00 AM'],
+        ],
+        [
+          { last: ran('2026-12-11T08:00:00.000Z', '2026-12-11T11:00:00.000Z', { status: 'skipped', detail: "Agentda wasn't running" }) },
+          ['8:00 AM', 'Morning brief · Weekdays', "Didn't run on Friday at 8:00 AM: Agentda wasn't running", 'Next: tomorrow at 8:00 AM'],
+        ],
+        [
+          { last: ran('2026-12-02T08:00:00.000Z', '2026-12-02T08:00:30.000Z', { status: 'error', detail: 'GitHub answered 502' }) },
+          ['8:00 AM', 'Morning brief · Weekdays', 'Stopped with an error on 2 Dec at 8:00 AM: GitHub answered 502', 'Next: tomorrow at 8:00 AM'],
+        ],
+        [{ running: true }, ['8:00 AM', 'Morning brief · Weekdays', 'Running now', 'Next: tomorrow at 8:00 AM']],
+        [
+          { running: false, time: '12:00', days: [0, 1, 2, 3, 4, 5, 6], last: ran('2026-12-13T12:00:00.000Z', '2026-12-13T12:00:30.000Z'), next: '2026-12-14T12:00:00.000Z' },
+          ['12:00 PM', 'Morning brief · Every day', 'Ran yesterday at 12:00 PM', 'Next: today at 12:00 PM'],
+        ],
+        [
+          { time: '09:30', days: [0, 6], last: ran('2026-12-13T09:30:00.000Z', '2026-12-13T09:30:30.000Z'), next: '2026-12-19T09:30:00.000Z' },
+          ['9:30 AM', 'Morning brief · Weekends', 'Ran yesterday at 9:30 AM', 'Next: Saturday at 9:30 AM'],
+        ],
+        [{ time: '08:00', days: [1, 3, 5], last: null, next: '2026-12-16T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Wed, Fri', "Hasn't run yet", 'Next: Wednesday at 8:00 AM']],
+        [{ days: [0, 1], next: '2026-12-20T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Sun', "Hasn't run yet", 'Next: Sunday at 8:00 AM']],
+        [{ days: [1], next: '2026-12-21T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon', "Hasn't run yet", 'Next: 21 Dec at 8:00 AM']],
+      ]
+      for (const [change, words] of says) {
+        Object.assign(b, change)
+        api.emit('bots', { changed: BOT })
+        await expect.poll(now).toEqual(words)
+      }
+    })
+
+    it('says a routine’s times in its own zone, named when it isn’t this browser’s, and saves the brief in this browser’s zone', async () => {
+      plans.set(BOT, {
+        state: 'on',
+        canRead: true,
+        routines: [
+          briefRow({ last: ran('2026-12-11T08:00:00.000Z', '2026-12-11T08:00:41.000Z') }),
+          // With no zone of its own, it runs in the daemon's.
+          { ...briefRow(), id: 'day-summary', name: 'Day summary', cron: '0 18 * * *', tz: null, time: '18:00', days: [0, 1, 2, 3, 4, 5, 6], editable: false, next: '2026-12-14T18:00:00.000Z' },
+          { ...briefRow(), id: 'standup', name: 'Standup', cron: '30 9 * * 1-5', tz: 'America/New_York', time: '09:30', editable: false, next: '2026-12-14T14:30:00.000Z' },
+          // In a zone the daemon's cron reader takes and this browser can't
+          // say a time in: its cron, and the rest in this browser's zone.
+          { ...briefRow(), id: 'night-check', name: 'Night check', cron: '0 21 * * *', tz: 'UTC+5', time: '21:00', days: [0, 1, 2, 3, 4, 5, 6], editable: false, next: '2026-12-14T16:00:00.000Z' },
+        ],
+      })
+      const tab = await open({ timezoneId: 'America/New_York' })
+      const view = await openScheduled(tab)
+      const rows = view.locator('article.routine')
+      expect(await reads(rows.nth(0))).toEqual(['8:00 AM', 'On', 'Morning brief · Weekdays', 'In Europe/London time', 'Ran on Friday at 8:00 AM', 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await reads(rows.nth(1))).toEqual(['6:00 PM', 'On', 'Day summary · Every day', 'In Europe/London time', "Hasn't run yet", 'Next: today at 6:00 PM', 'Set in bot.toml.'])
+      expect(await reads(rows.nth(2))).toEqual(['9:30 AM', 'On', 'Standup · Weekdays', "Hasn't run yet", 'Next: today at 9:30 AM', 'Set in bot.toml.'])
+      expect(await reads(rows.nth(3))).toEqual(['On', 'Night check', 'Runs on its own schedule: 0 21 * * *', "Hasn't run yet", 'Next: today at 11:00 AM', 'Set in bot.toml.'])
+      // Its label in the thread says the same.
+      logAt('2026-12-14T08:00:40Z', 'bot', 'Nothing is waiting on you.', briefReply(brief()))
+      await expect.poll(async () => plain(await tab.locator('.routine-mark').textContent())).toBe('Morning brief · scheduled for 8:00 AM (Europe/London time)')
+
+      // Saved here, it moves to this clock: someone who has moved means theirs.
+      await rows.nth(0).getByRole('button', { name: 'Edit' }).click()
+      await rows.nth(0).getByRole('button', { name: 'Save' }).click()
+      await rows.nth(0).getByRole('button', { name: 'Edit' }).waitFor()
+      expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'America/New_York' } }])
+      expect(await reads(rows.nth(0))).toEqual(['8:00 AM', 'On', 'Morning brief · Weekdays', 'Ran on Friday at 3:00 AM', 'Next: today at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
+    })
+
+    it('marks a brief’s reply with the slot it ran for and how late, where nobody asked for it, live and from the log, and reads the mark out first', async () => {
+      const tab = await open()
+      const first = logAt('2026-12-14T08:00:40Z', 'bot', 'Nothing is waiting on you.', briefReply(brief()))
+      await tab.locator(`.reply[data-id="${first.id}"]`).waitFor()
+      await expect.poll(async () => plain(await tab.locator('#say').textContent())).toBe('Morning brief, scheduled for 8:00 AM. Your assistant said: Nothing is waiting on you.')
+      logAt('2026-12-14T09:12:05Z', 'bot', 'Nothing is waiting on you.', briefReply(brief({ late: 'asleep' })))
+      logAt('2026-12-14T08:31:10Z', 'bot', 'Nothing is waiting on you.', briefReply(brief({ late: 'stopped' })))
+      // With no steps, the mark is over the reply itself.
+      logAt('2026-12-14T10:15:30Z', 'bot', 'Nothing is waiting on you.', briefReply(brief({ occurrence: 'run-now:2026-12-14T10:15:00.000Z', manual: true }), { tools: [] }))
+      logAt('2026-12-14T08:00:40Z', 'bot', 'Nothing is waiting on you.', briefReply(brief({ occurrence: '2026-12-11T08:00:00.000Z' })))
+      const last = logAt('2026-12-14T13:00:30Z', 'bot', 'Nothing is waiting on you.', briefReply(brief({ occurrence: '2026-12-14T13:00:00.000Z', tz: 'America/New_York' })))
+      // Each mark and what it is over: the turn the reply is in, or the reply.
+      const marks = () =>
+        tab.locator('#list').evaluate((list) =>
+          [...list.querySelectorAll('.routine-mark')].map((mark) => {
+            const next = mark.nextElementSibling!
+            return `${mark.textContent!.replace(/ /g, ' ')} / ${next.matches('.turn') && next.querySelector('.reply') ? 'turn' : next.className}`
+          }),
+        )
+      const drawn = [
+        'Morning brief · scheduled for 8:00 AM / turn',
+        'Morning brief · scheduled for 8:00 AM, ran at 9:12 AM after this computer woke / turn',
+        'Morning brief · scheduled for 8:00 AM, ran at 8:31 AM after Agentda started / turn',
+        'Morning brief · run now / reply',
+        'Morning brief · scheduled for Friday at 8:00 AM / turn',
+        'Morning brief · scheduled for 8:00 AM (America/New York time) / turn',
+      ]
+      await tab.locator(`.reply[data-id="${last.id}"]`).waitFor()
+      expect(await marks()).toEqual(drawn)
+      expect(await tab.locator('#list .me').count()).toBe(0)
+      await tab.reload()
+      await tab.locator(`.reply[data-id="${last.id}"]`).waitFor()
+      expect(await marks()).toEqual(drawn)
+      expect(await tab.locator('#list .me').count()).toBe(0)
+    })
+
+    it('links a brief to GitHub alone, as it streams and once it is in, and shows any other address after its label as text', async () => {
+      const tab = await open()
+      const text = [
+        'Waiting for your review (1)',
+        '[octo/app#41](https://github.com/octo/app/pull/41) Fix login redirect',
+        '',
+        'Worth a look',
+        '',
+        'octo/api#12 asks you to [sign in again](http://login.evil.example/session) at <https://evil.example/a> or https://paste.example/x',
+      ].join('\n')
+      const links = (l: Locator) => l.locator('a').evaluateAll((as) => as.map((a) => `${a.textContent} ${a.getAttribute('href')}`))
+      const t = startTurn(BOT, brief())
+      t.act('text', { text })
+      const live = tab.locator('.turn .reply').last()
+      await live.getByText('Worth a look').waitFor()
+      expect(await links(live)).toEqual(['octo/app#41 https://github.com/octo/app/pull/41'])
+      const worth = 'octo/api#12 asks you to sign in again (http://login.evil.example/session) at <https://evil.example/a> or https://paste.example/x'
+      expect(await live.locator('p').last().textContent()).toBe(worth)
+
+      const m = log('bot', text, briefReply(brief(), { turn: t.id }))
+      t.end()
+      const done = tab.locator(`.reply[data-id="${m.id}"]`)
+      await done.waitFor()
+      expect([await links(done), await done.locator('p').last().textContent()]).toEqual([['octo/app#41 https://github.com/octo/app/pull/41'], worth])
+      // A reply the person asked for keeps its links.
+      const asked = log('bot', text)
+      const reply = tab.locator(`.reply[data-id="${asked.id}"]`)
+      await reply.waitFor()
+      expect(await links(reply)).toEqual([
+        'octo/app#41 https://github.com/octo/app/pull/41',
+        'sign in again http://login.evil.example/session',
+        'https://evil.example/a https://evil.example/a',
+        'https://paste.example/x https://paste.example/x',
+      ])
+    })
+
+    it('says in a sentence when and why a routine didn’t run, quietly, with Run now where it can help and Open Connections when there was nothing to read', async () => {
+      const tab = await open()
+      const skipped = (text: string, routine: Run, meta: Record<string, unknown> = {}) => log('note', text, { kind: 'skipped', routine, ...meta })
+      const notes = [
+        skipped("(skipped: Agentda wasn't running)", brief()),
+        skipped("(skipped: GitHub isn't connected)", brief({ occurrence: 'run-now:2026-12-14T10:20:00.000Z', manual: true })),
+        skipped('(skipped: the run before it was still going)', brief()),
+        skipped('assistant is recording a routine right now — stop the recording first.', brief()),
+        skipped('(skipped: missed while this computer was asleep)', { id: 'day-summary', occurrence: '2026-12-14T18:00:00.000Z' }),
+        skipped('(skipped: quiet hours (23:00–7:00))', brief({ occurrence: '2026-12-14T13:00:00.000Z', tz: 'America/New_York' }), { turn: randomUUID() }),
+      ]
+      const note = (i: number) => tab.locator(`[data-id="${notes[i].id}"]`)
+      await note(notes.length - 1).waitFor()
+      const shown = await Promise.all(notes.map(async (_, i) => [plain(await note(i).locator('p').first().textContent()), ...(await note(i).getByRole('button').allTextContents())]))
+      expect(shown).toEqual([
+        ["Morning brief didn't run at 8:00 AM: Agentda wasn't running.", 'Run now'],
+        ["Morning brief didn't run: GitHub isn't connected.", 'Open Connections'],
+        ["Morning brief didn't run at 8:00 AM: the run before it was still going."],
+        ["Morning brief didn't run at 8:00 AM: assistant is recording a routine right now — stop the recording first."],
+        ["Day summary didn't run at 6:00 PM: missed while this computer was asleep."],
+        ["Morning brief didn't run at 8:00 AM (America/New York time): quiet hours (23:00–7:00).", 'Run now'],
+      ])
+      // Not read out: nothing waits on the person.
+      await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await tab.locator('#say').textContent(), await tab.locator('#shout').textContent()]).toEqual(['', ''])
+
+      await note(0).getByRole('button', { name: 'Run now' }).click()
+      await expect.poll(() => scheduled).toEqual([{ method: 'run', bot: BOT }])
+      refusal = Object.assign(new Error("It's running now."), { kind: 'running' })
+      await note(0).getByRole('button', { name: 'Run now' }).click()
+      await note(0).getByRole('alert').getByText("It's running now.").waitFor()
+
+      await note(1).getByRole('button', { name: 'Open Connections' }).click()
+      const drawer = tab.getByRole('dialog', { name: 'Connections' })
+      await drawer.waitFor()
+      await tab.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      await expect.poll(() => focused(tab)).toBe('Open Connections')
+    })
+
+    it('puts Run now beside the fix on a note that the brief failed, which links to GitHub alone', async () => {
+      const tab = await open()
+      const failed = (text: string, error: string, routine?: Run) => log('note', text, { kind: 'error', error, provider: 'openai-api', turn: randomUUID(), ...(routine && { routine }) })
+      const auth = failed('auth: The provider refused this API key. Check it on the settings page or enter a new one.', 'auth', brief())
+      const other = failed('other: GitHub answered 502 Bad Gateway. See https://www.githubstatus.com', 'other', brief())
+      const asked = failed('auth: The provider refused this API key. Check it on the settings page or enter a new one.', 'auth')
+      const note = (m: { id: number }) => tab.locator(`[data-id="${m.id}"]`)
+      await note(asked).waitFor()
+      expect(await note(auth).getByRole('button').allTextContents()).toEqual(['Open Connections', 'Run now'])
+      // On one line, the fix first, with a gap between.
+      const [fix, again] = await note(auth).getByRole('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
+      expect([fix.top === again.top, Math.round(again.left - fix.right)]).toEqual([true, 8])
+      expect([await note(other).getByRole('button').allTextContents(), await note(asked).getByRole('button').allTextContents()]).toEqual([['Run now'], ['Open Connections']])
+      // Left by a routine, it links to GitHub alone, as its reply does.
+      expect([await note(other).locator('p').first().textContent(), await note(other).locator('a').count()]).toEqual(['GitHub answered 502 Bad Gateway. See https://www.githubstatus.com', 0])
+      await note(auth).getByRole('button', { name: 'Run now' }).click()
+      await expect.poll(() => scheduled).toEqual([{ method: 'run', bot: BOT }])
+    })
+
+    it('heads a running brief Writing your morning brief, live and after a reload, with an ink hint that what is sent waits, and leaves the title alone', async () => {
+      const tab = await open()
+      const t = startTurn(BOT, brief())
+      t.act('tool', { name: 'mcp__github__issues_search', input: { query: 'is:pr is:open review-requested:@me', per_page: 10 } })
+      const heading = tab.locator('.turn .steps > summary').last()
+      await expect.poll(() => heading.textContent()).toBe('Writing your morning brief')
+      const hint = tab.locator('#hint')
+      const told = () => Promise.all([hint.isVisible(), hint.textContent(), hint.evaluate((el) => getComputedStyle(el).color), tab.title()])
+      const ink = [true, 'Writing your morning brief. What you send now is answered after it.', 'rgb(110, 110, 115)', 'Agentda']
+      expect(await told()).toEqual(ink)
+      // Sent meanwhile, words wait for it, and the hint stays.
+      await tab.locator('#input').fill('What is on today?')
+      await tab.locator('#input').press('Enter')
+      await tab.locator('.me[data-id]', { hasText: 'What is on today?' }).waitFor()
+      expect(await told()).toEqual(ink)
+      // Should a card come up, its hint takes the place of this one.
+      const { decided } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Agenda', body: 'Attached.' })
+      await expect.poll(() => hint.textContent()).toBe('Type yes or no to answer “Send email · Gmail”, or use its buttons.')
+      expect(await hint.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(28, 61, 124)')
+      await tab.locator('article.card').getByRole('button', { name: 'Deny' }).click()
+      await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+      await expect.poll(told).toEqual(ink)
+
+      await tab.reload()
+      await tab.locator('#chat').waitFor()
+      await expect.poll(() => tab.locator('.turn .steps > summary').last().textContent()).toBe('Writing your morning brief')
+      expect(await told()).toEqual(ink)
+      // It goes with the turn, not with the next read of the bots' list.
+      let release!: () => void
+      const held = new Promise<void>((r) => (release = r))
+      await tab.route(
+        (url) => url.pathname === '/api/chats',
+        async (route) => {
+          await held
+          await route.continue()
+        },
+      )
+      t.end()
+      await expect.poll(() => hint.isVisible()).toBe(false)
+      release()
+
+      // Any other routine's turn is Working, with no hint.
+      const other = startTurn(BOT, { id: 'day-summary', occurrence: '2026-12-14T18:00:00.000Z' })
+      await tab.locator('.turn .steps > summary', { hasText: 'Working' }).waitFor()
+      expect(await hint.isVisible()).toBe(false)
+      other.end()
+    })
+
+    it('fits Scheduled and a brief in the thread to a 375 px phone in the dark: the chips five and two, a ring where the keyboard lands, and a switch that jumps when motion is reduced', async () => {
+      plans.set(BOT, { state: 'offer', canRead: false, routines: [] })
+      const small = await open({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
+      const fits = async () => [await overflow(small), await tooSmall(small), await lowContrast(small)]
+      const view = await openScheduled(small)
+      // On touch, the heading, so no keyboard covers the form.
+      expect(await focused(small)).toBe('Scheduled')
+      expect(await fits()).toEqual([0, [], []])
+      const tops = await view.locator('form.routine label.day').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)))
+      expect([tops.slice(0, 5).every((y) => y === tops[0]), tops.slice(5).every((y) => y === tops[5]), tops[5] > tops[0]]).toEqual([true, true, true])
+      // In the dark a day chosen, and the switch on, are ringed as well: their
+      // fill is all but the quiet one.
+      const ringed = (l: Locator) => l.evaluate((el) => getComputedStyle(el).boxShadow.includes('inset'))
+      const offer = view.locator('form.routine')
+      expect([await ringed(chip(offer, 'Mon')), await ringed(chip(offer, 'Sat'))]).toEqual([true, false])
+      // The ring a key brings shows on the chip, its box being hidden.
+      const ring = () => small.evaluate(() => {
+        const el = document.activeElement!
+        const shown = el.closest('.day') ?? el
+        return [el.getAttribute('aria-label'), el.matches(':focus-visible'), getComputedStyle(shown).outlineStyle]
+      })
+      await view.getByRole('button', { name: 'Turn on' }).focus()
+      await small.keyboard.press('Shift+Tab')
+      expect(await ring()).toEqual(['Sunday', true, 'solid'])
+
+      await view.getByRole('button', { name: 'Turn on' }).click()
+      const row = view.locator('article.routine')
+      await row.waitFor()
+      expect([await fits(), await ringed(row.locator('.track'))]).toEqual([[0, [], []], true])
+      // Away and back by key, the switch has its ring.
+      await small.keyboard.press('Tab')
+      await small.keyboard.press('Shift+Tab')
+      expect(await ring()).toEqual(['Morning brief', true, 'solid'])
+      await row.getByRole('button', { name: 'Edit' }).click()
+      expect(await fits()).toEqual([0, [], []])
+      await row.getByRole('button', { name: 'Cancel' }).click()
+
+      // Its knob slides as it turns, unless motion is reduced.
+      const toggle = row.getByRole('switch', { name: 'Morning brief' })
+      const turn = async (to: string) => {
+        const moved = await toggle.evaluate((el) => {
+          ;(el as HTMLElement).click()
+          return [...el.querySelectorAll('.track, .knob')].flatMap((x) => x.getAnimations().map((a) => (a as CSSTransition).transitionProperty))
+        })
+        await row.locator('.lines p', { hasText: to }).waitFor()
+        return moved
+      }
+      expect(await turn('Paused')).toContain('transform')
+      await small.emulateMedia({ reducedMotion: 'reduce' })
+      // Turned in the frame the media changes in, the knob may not slide
+      // whatever the page says, so a frame goes by first.
+      await small.evaluate(() => new Promise(requestAnimationFrame))
+      expect(await turn('Next:')).toEqual([])
+
+      await view.getByRole('button', { name: 'Done' }).click()
+      const long = 'https://github.com/a-very-long-organisation-name/a-repository-with-a-long-name/pull/12345'
+      log('bot', `[octo/app#41](${long}) Fix login redirect, and [sign in again](http://login.evil.example/session/with/a/long/path/that/does/not/wrap)`, briefReply(brief()))
+      const note = log('note', "(skipped: Agentda wasn't running)", { kind: 'skipped', routine: brief() })
+      await small.locator(`[data-id="${note.id}"]`).waitFor()
+      expect(await fits()).toEqual([0, [], []])
+    })
+  })
+
   describe('more than one bot', () => {
     const picker = (p = page) => p.getByRole('dialog', { name: 'Bots' })
     const openai = PROVIDERS.find((s) => s.id === 'openai-api')!
@@ -2044,33 +2985,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // a hidden ", " between them.
     const row = (id: string, p = page) => picker(p).locator(`.pick[data-id="${id}"]`)
 
-    // What a screen reader says after a field's name.
-    const described = (l: Locator) => l.evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent).join(' '))
-
     // Chosen from the picker. Focus goes to the box once that bot's thread is drawn.
     async function choose(id: string) {
       await page.locator('#bot-switch').click()
       await row(id).click()
       await page.locator('#input:focus').waitFor()
-    }
-
-    // Holds the first request that matches until go() is called. The route
-    // stays after it: with none left, Playwright stops intercepting and lets
-    // through what another hold still has.
-    async function hold(match: (url: URL) => boolean) {
-      let asking!: () => void
-      const asked = new Promise<void>((r) => (asking = r))
-      let go!: () => void
-      const going = new Promise<void>((r) => (go = r))
-      let used = false
-      await page.route(match, async (route) => {
-        if (used) return route.fallback()
-        used = true
-        asking()
-        await going
-        await route.continue()
-      })
-      return { asked, go }
     }
 
     // Uses the model on this computer from the model step, refused as Setup
@@ -2109,6 +3028,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       for (const id of [...bots.splice(1).map((b) => b.id), ...gone.splice(0)]) chatLog.clear(id, `desktop:${id}`)
       busy.clear()
       running.clear()
+      plans.clear()
+      scheduled.length = 0
       await page.close()
       page = watch(await browser.newPage({ viewport: { width: 1280, height: 860 } }))
       await page.goto(api.url())
@@ -2388,6 +3309,19 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.keyboard.press('Escape')
     })
 
+    it('says New brief for a bot whose newest message is its morning brief, New for any other reply, and neither in blue', async () => {
+      await add(persona('coach', 'Coach'), persona('dev', 'Dev'))
+      log('bot', 'Your week is clear.', undefined, 'coach')
+      const routine = { id: 'morning-brief', occurrence: '2026-12-14T08:00:00.000Z', heard: 'Morning brief (scheduled)' }
+      log('bot', 'Nothing is waiting on you.', { turn: randomUUID(), tools: [], routine }, 'dev')
+      // Anywhere else, a brief is a reply.
+      await expect.poll(() => page.locator('#elsewhere').textContent()).toBe(`New reply from ${iso('Coach')} and ${iso('Dev')}.`)
+      expect([await page.locator('#bot-dot').evaluate((el) => getComputedStyle(el).backgroundColor), await page.title()]).toEqual(['rgb(29, 29, 31)', 'Agentda'])
+      await page.locator('#bot-switch').click()
+      await expect.poll(() => picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Coach, New', 'Dev, New brief'])
+      await page.keyboard.press('Escape')
+    })
+
     it('shows the bot chosen last, however late what was read for the one before comes in', async () => {
       // Said before the page listed them, so neither row says New.
       log('bot', 'Dev’s own thread.', undefined, 'dev')
@@ -2452,6 +3386,112 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
       expect(await page.locator('#bot-label').textContent()).toBe('Aria')
       reread.go()
+    })
+
+    it('draws nothing in Scheduled that was read or changed for another bot, however late it comes', async () => {
+      plans.set('dev', { state: 'offer', canRead: true, routines: [] })
+      await add(persona('dev', 'Dev'), persona('aria', 'Aria'))
+      const view = page.locator('#setup')
+      const offer = view.locator('form.routine')
+      const openFor = async (id: string) => {
+        await choose(id)
+        await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
+        await view.getByRole('heading', { name: 'Scheduled', level: 1 }).waitFor()
+      }
+      const nothing = [`Nothing is scheduled for ${iso('Aria')}.`, "The morning brief needs a bot that can use GitHub's tools, such as your assistant."]
+      // What the view shows, and where focus is.
+      const shown = async () => [await reads(view.locator('.routines')), await page.evaluate(() => document.activeElement?.textContent)]
+
+      // Dev's read, answered once Aria's view is open.
+      const read = await hold((url) => url.pathname === '/api/setup/schedule' && url.searchParams.get('bot') === 'dev')
+      await openFor('dev')
+      await read.asked
+      await view.getByRole('button', { name: 'Done' }).click()
+      await openFor('aria')
+      await expect.poll(shown).toEqual([nothing, 'Scheduled'])
+      expect(await view.locator('.lede').textContent()).toBe(`${iso('Aria')} does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.`)
+      const answered = page.waitForResponse((r) => new URL(r.url()).searchParams.get('bot') === 'dev')
+      read.go()
+      await answered
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await shown()).toEqual([nothing, 'Scheduled'])
+
+      // Dev's brief turned on, answered once Aria's view is open.
+      await view.getByRole('button', { name: 'Done' }).click()
+      await openFor('dev')
+      await offer.waitFor()
+      const turning = await hold((url) => url.pathname === '/api/setup/schedule/morning-brief')
+      await offer.getByRole('button', { name: 'Turn on' }).click()
+      await turning.asked
+      await view.getByRole('button', { name: 'Done' }).click()
+      await openFor('aria')
+      await expect.poll(shown).toEqual([nothing, 'Scheduled'])
+      const turned = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/schedule/morning-brief')
+      turning.go()
+      await turned
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      // On for Dev, which it was asked for, and nothing of it under Aria's name.
+      expect(scheduled).toEqual([{ method: 'POST', bot: 'dev', body: { time: '08:00', days: [1, 2, 3, 4, 5], tz: expect.any(String), enabled: true } }])
+      expect(await shown()).toEqual([nothing, 'Scheduled'])
+      await view.getByRole('button', { name: 'Done' }).click()
+      await openFor('dev')
+      await view.locator('article.routine').waitFor()
+    })
+
+    it('turns nothing on for a bot chosen before its status is in, and turns it on once it is', async () => {
+      plans.set('dev', { state: 'offer', canRead: true, routines: [] })
+      await add(persona('dev', 'Dev'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev')
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await status.asked
+      // What is scheduled is read for the bot chosen, and said of it by the
+      // name the list has for it.
+      await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      const view = page.locator('#setup')
+      const offer = view.locator('form.routine')
+      await offer.waitFor()
+      expect(await view.locator('.lede').textContent()).toBe(`${iso('Dev')} does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.`)
+      const early = 'The bot you chose has not loaded yet: wait a moment, or reload the page'
+      await offer.getByRole('button', { name: 'Turn on' }).click()
+      await offer.getByText(early).waitFor()
+      expect(scheduled).toEqual([])
+
+      const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup' && new URL(r.url()).searchParams.get('bot') === 'dev')
+      status.go()
+      await answered
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      await offer.getByRole('button', { name: 'Turn on' }).click()
+      await view.locator('article.routine').waitFor()
+      const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)
+      expect(scheduled).toEqual([{ method: 'POST', bot: 'dev', body: { time: '08:00', days: [1, 2, 3, 4, 5], tz: zone, enabled: true } }])
+      expect(await offer.getByText(early).isVisible()).toBe(false)
+    })
+
+    it('closes Scheduled when the bot it is open for is removed, and draws nothing that comes back for that bot', async () => {
+      plans.set('dev', { state: 'on', canRead: true, routines: [briefRow()] })
+      plans.set(BOT, { state: 'offer', canRead: true, routines: [] })
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      const view = page.locator('#setup')
+      const brief = view.locator('article.routine')
+      await brief.waitFor()
+      const run = await hold((url) => url.pathname === '/api/setup/schedule/morning-brief/run')
+      await brief.getByRole('button', { name: 'Run now' }).click()
+      await run.asked
+      remove('dev')
+      await page.locator('#chat').waitFor()
+      expect(await page.locator('#bot-label').textContent()).toBe('Assistant')
+      const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/schedule/morning-brief/run')
+      run.go()
+      await answered
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await page.locator('#chat').isVisible(), scheduled]).toEqual([true, [{ method: 'run', bot: 'dev' }]])
+      // Opened again, it is the assistant's.
+      await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      await view.locator('form.routine').waitFor()
+      expect(await brief.isVisible()).toBe(false)
     })
 
     it('shows what the newest list of the bots says, however late an older one comes in', async () => {

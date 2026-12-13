@@ -230,6 +230,53 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .new-bot .fine { margin-top: 8px; }
 .new-bot > .fine { margin-top: 12px; }
 
+/* Scheduled: the brief laid out as an alarm in Apple's Clock is, and the
+   bot's other routines under it. Ink throughout but for Turn on. */
+.stack > :not([hidden]) ~ * { margin-top: 12px; }
+.routines { display: grid; gap: 12px; margin-top: 28px; }
+.scheduled > .fine { margin-top: 16px; }
+.routine { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); overflow-wrap: anywhere; }
+.routine h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 600; letter-spacing: -0.015em; }
+.routine h2:focus { outline: none; }
+.routine .about, .routine .lines { font-size: var(--t-sub); color: var(--ink-2); }
+.routine-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.routine-time { font-size: var(--t-large); font-weight: 300; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.routine-state { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: var(--t-sub); color: var(--ink-2); }
+/* Its name sits right under the time, as an alarm's label does. */
+.routine .routine-top + h2 { margin-top: 2px; }
+.routine .inline > .about { flex: 1 1 16rem; }
+.routine .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.routine .actions.end { justify-content: flex-end; }
+.routine .more > summary { padding-left: 0; }
+.routine .more .block { margin-top: 6px; max-height: none; font-size: var(--t-sub); }
+.when .input { width: 11rem; max-width: 100%; }
+.days { min-width: 0; margin: 0; padding: 0; border: 0; }
+.days legend { padding: 0; margin: 0 0 6px; font-size: var(--t-sub); font-weight: 500; }
+.day-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.day {
+  position: relative; display: inline-grid; place-items: center; min-width: 44px; height: 44px; margin: 0; padding: 0 8px;
+  border-radius: 999px; background: var(--fill); color: var(--ink); cursor: pointer;
+  transition: background-color 180ms ease;
+}
+.day:has(input:checked) { background: var(--strong); color: var(--on-strong); }
+.day:has(input:focus-visible) { outline: 3px solid var(--ring); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .day:hover { background: var(--fill-2); }
+  .day:has(input:checked):hover { background: var(--strong-2); }
+}
+.toggle { flex: none; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: none; cursor: pointer; }
+.toggle .track { position: relative; width: 51px; height: 31px; border-radius: 999px; background: var(--fill-2); transition: background-color 200ms ease; }
+.toggle[aria-checked="true"] .track { background: var(--strong); }
+.toggle .knob {
+  position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%;
+  background: var(--on-strong); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); transition: transform 200ms var(--ease-out);
+}
+.toggle[aria-checked="true"] .knob { transform: translateX(20px); }
+@media (prefers-color-scheme: dark) {
+  /* Translucent ink is all but the quiet fill here: a ring says what is on. */
+  .day:has(input:checked), .toggle[aria-checked="true"] .track { box-shadow: inset 0 0 0 1.5px var(--ink-2); }
+}
+
 .svc { padding: 22px 0; border-top: 1px solid var(--line); }
 .setup .svc:first-of-type { margin-top: 28px; }
 .svc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
@@ -354,7 +401,9 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .note .icon { margin-top: 1px; }
 .note p { overflow-wrap: anywhere; }
 .note.bad { color: var(--ink); font-size: var(--t-sub); }
-.note.bad > div > * + * { margin-top: 8px; }
+.note > div > * + * { margin-top: 8px; }
+/* Above a routine's reply: nobody asked for it in the thread. */
+.routine-mark { display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: -8px; font-size: var(--t-foot); color: var(--ink-2); text-align: center; }
 
 .steps { font-size: var(--t-foot); color: var(--ink-2); }
 .steps > summary {
@@ -422,6 +471,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .composer-wrap { padding: 8px 20px calc(16px + env(safe-area-inset-bottom)); background: var(--bg); }
 .composer-in { max-width: calc(var(--measure) + 40px); margin: 0 auto; }
 .hint { font-size: var(--t-foot); color: var(--blue-ink); margin: 0 0 8px 6px; overflow-wrap: anywhere; }
+.hint.ink { color: var(--ink-2); }
 .composer-in > .error { margin: 0 0 8px 6px; }
 .composer {
   display: flex; align-items: flex-end; gap: 8px;
@@ -523,6 +573,7 @@ dialog::backdrop { background: var(--veil); }
   .steps > summary, .done > summary { min-height: 44px; }
   .switch { min-height: 44px; min-width: 44px; }
   .pick { min-height: 44px; }
+  .toggle { min-height: 44px; }
 }
 @media (max-width: 600px) {
   /* The switch's 44 px pads the name already, so the bar stays under 80 px. */
@@ -559,6 +610,8 @@ dialog::backdrop { background: var(--veil); }
   @starting-style { .card { transform: none; } .drawer[open] { transform: none; } .sheet[open] { transform: none; } .picker[open] { transform: none; } }
   .spin { animation-duration: 2400ms; }
   .waiting .dot { animation: none; }
+  /* The knob jumps, and the colour changes. */
+  .toggle .track, .toggle .knob { transition: none; }
 }
 </style>
 </head>
@@ -597,6 +650,7 @@ dialog::backdrop { background: var(--veil); }
       </div>
       <div class="bar-actions">
         <button id="open-connections" class="btn" type="button"><span class="label">Connections</span></button>
+        <button id="open-schedule" class="btn" type="button"><span class="label">Scheduled</span></button>
         <button id="new-chat" class="btn" type="button"><span class="label">New chat</span></button>
       </div>
     </div>
@@ -699,6 +753,7 @@ const ICONS = {
   alert: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7.5v5.5M12 16.6v.1' }]],
   compose: [['path', { d: 'M11.5 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h10a2.5 2.5 0 0 0 2.5-2.5v-4.5' }], ['path', { d: 'M17.6 3.9a1.9 1.9 0 0 1 2.7 2.7L12.6 14.3l-3.5.9.9-3.5z' }]],
   sliders: [['path', { d: 'M4 7.5h9M17 7.5h3M4 16.5h3M11 16.5h9' }], ['circle', { cx: 15, cy: 7.5, r: 2 }], ['circle', { cx: 9, cy: 16.5, r: 2 }]],
+  clock: [['circle', { cx: 12, cy: 12, r: 8.5 }], ['path', { d: 'M12 7.5V12l3 2' }]],
 }
 
 function icon(name, cls = 'icon') {
@@ -866,8 +921,9 @@ const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
 // A change goes to the bot in view only once its status is in: until then
 // what a step shows is the last bot's, and what is chosen there would land
 // on this one. A check changes no bot, and answers with this one's status.
+// Scheduled's read changes nothing either, and is about the bot it names.
 const setupPath = (p = '') => {
-  if (p && p !== '/check' && st?.assistant && st.assistant.id !== bot) {
+  if (p && p !== '/check' && p !== '/schedule' && st?.assistant && st.assistant.id !== bot) {
     // Read again, so a moment is enough when the last read failed.
     refreshSoon()
     throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
@@ -955,10 +1011,11 @@ const isFence = (line) => {
 const isTable = (lines, i) => lines[i].includes('|') && SEPARATOR.test((lines[i + 1] ?? '').trimEnd()) && (lines[i + 1] ?? '').includes('-')
 const opens = (lines, i) => isFence(lines[i]) || HEADING.test(lines[i]) || RULE.test(lines[i]) || QUOTE.test(lines[i]) || ITEM.test(lines[i]) || isTable(lines, i)
 
-function markdown(src) {
+// links: as in inline(), which every line goes through.
+function markdown(src, links = true) {
   const out = document.createDocumentFragment()
   try {
-    blocks(String(src).replace(/\r\n?/g, '\n').split('\n'), out)
+    blocks(String(src).replace(/\r\n?/g, '\n').split('\n'), out, links)
   } catch {
     // A reply this cannot draw is still shown, as written: one that throws
     // would otherwise stop every later load of the thread at that message.
@@ -967,7 +1024,7 @@ function markdown(src) {
   return out
 }
 
-function blocks(lines, into, depth = 0) {
+function blocks(lines, into, links, depth = 0) {
   let i = 0
   while (i < lines.length) {
     const line = lines[i]
@@ -995,7 +1052,7 @@ function blocks(lines, into, depth = 0) {
       let end = text.length
       while (end && text[end - 1] === '#') end--
       if (!end || /[ \t]/.test(text[end - 1])) text = text.slice(0, end).trimEnd()
-      into.append(h('p', { class: 'md-h' }, inline(text)))
+      into.append(h('p', { class: 'md-h' }, inline(text, links)))
       i++
       continue
     }
@@ -1009,29 +1066,29 @@ function blocks(lines, into, depth = 0) {
       const body = []
       while (i < lines.length && QUOTE.test(lines[i])) body.push(lines[i++].replace(/^ {0,3}> ?/, ''))
       const quote = h('blockquote')
-      blocks(body, quote, depth + 1)
+      blocks(body, quote, links, depth + 1)
       into.append(quote)
       continue
     }
     if (isTable(lines, i)) {
-      i = tableBlock(lines, i, into)
+      i = tableBlock(lines, i, into, links)
       continue
     }
     if (ITEM.test(line)) {
-      i = listBlock(lines, i, into)
+      i = listBlock(lines, i, into, links)
       continue
     }
     const p = h('p')
     do {
       if (p.firstChild) p.append(h('br'))
-      p.append(inline(lines[i].trim()))
+      p.append(inline(lines[i].trim(), links))
       i++
     } while (i < lines.length && lines[i].trim() && !opens(lines, i))
     into.append(p)
   }
 }
 
-function listBlock(lines, i, into) {
+function listBlock(lines, i, into, links) {
   const first = ITEM.exec(lines[i])
   const indent = width(first[1])
   const ordered = /\d/.test(first[2])
@@ -1042,13 +1099,13 @@ function listBlock(lines, i, into) {
     const line = lines[i]
     const m = ITEM.exec(line)
     if (m && width(m[1]) === indent && /\d/.test(m[2]) === ordered) {
-      li = h('li', {}, inline(m[3]))
+      li = h('li', {}, inline(m[3], links))
       el.append(li)
       i++
       continue
     }
     if (m && width(m[1]) > indent) {
-      i = listBlock(lines, i, li)
+      i = listBlock(lines, i, li, links)
       continue
     }
     if (!line.trim()) {
@@ -1063,7 +1120,7 @@ function listBlock(lines, i, into) {
       continue
     }
     if (!opens(lines, i)) {
-      li.append(h('br'), inline(line.trim()))
+      li.append(h('br'), inline(line.trim(), links))
       i++
       continue
     }
@@ -1097,11 +1154,11 @@ function cells(row) {
   return out
 }
 
-function tableBlock(lines, i, into) {
+function tableBlock(lines, i, into, links) {
   const head = cells(lines[i])
   const align = cells(lines[i + 1]).map((c) => (/^:-+:$/.test(c) ? 'center' : /-+:$/.test(c) ? 'right' : ''))
   const cell = (tag, text, k) => {
-    const el = h(tag, {}, inline(text))
+    const el = h(tag, {}, inline(text, links))
     if (align[k]) el.style.textAlign = align[k]
     return el
   }
@@ -1149,7 +1206,11 @@ function trimUrl(url) {
 
 const loose = (s, start, after) => !/\w/.test(s[start - 1] ?? '') && !/\w/.test(s[after] ?? '')
 
+// links: false for none, or a check that a safe address must pass as well to
+// be one. An address it refuses is shown, as text: behind a label, a planted
+// one would look like wherever the label says.
 function inline(s, links = true) {
+  const linked = (href) => !!href && (links === true || links(href))
   const out = document.createDocumentFragment()
   let buf = ''
   const put = (node) => {
@@ -1194,7 +1255,7 @@ function inline(s, links = true) {
         const target = s.slice(close + 2, end).trim().split(/\s+/)[0].replace(/^<|>$/g, '')
         const href = safeUrl(target)
         const label = inline(s.slice(i + 1, close), false)
-        put(href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : h('span', {}, label))
+        put(linked(href) ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : h('span', {}, label, href && ` (${href})`))
         i = end + 1
         continue
       }
@@ -1203,7 +1264,7 @@ function inline(s, links = true) {
       AUTOLINK.lastIndex = i
       const m = AUTOLINK.exec(s)
       const href = m && safeUrl(m[1])
-      if (href) {
+      if (linked(href)) {
         put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, m[1]))
         i += m[0].length
         continue
@@ -1230,7 +1291,7 @@ function inline(s, links = true) {
       const m = BARE.exec(s)
       const url = m && trimUrl(m[0])
       const href = url && safeUrl(url)
-      if (href) {
+      if (linked(href)) {
         put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, url))
         i += url.length
         continue
@@ -1514,14 +1575,111 @@ const toEnd = () => {
   thread.scrollTop = thread.scrollHeight
 }
 
-// Not in the thread yet: where it goes depends on who asks.
-function newTurn(id) {
-  const label = h('span', {}, 'Working')
+// ---------------------------------------------- what routines leave in it
+
+// A routine runs on its own, so what it leaves says which one it was and
+// when, in its own zone. Only the brief can be run from here.
+const BRIEF = 'morning-brief'
+// What the daemon says for a brief with nothing it could read, and for a slot
+// that came while the run before it was going, whose brief is on its way.
+const NOTHING_TO_READ = "GitHub isn't connected"
+const STILL_GOING = 'the run before it was still going'
+const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone
+// A zone this browser can say a time in. One the daemon's cron reader takes,
+// such as UTC+5, need not be.
+const known = (tz) => {
+  try {
+    return !!tz && !!new Intl.DateTimeFormat('en', { timeZone: tz })
+  } catch {
+    return false
+  }
+}
+const zoned = (tz) => (known(tz) ? tz : here())
+const zoneName = (tz) => tz.replace(/_/g, ' ')
+// As the daemon names a routine: morning-brief is "Morning brief".
+const routineName = (id) => cap(String(id).replace(/[-_]+/g, ' ').trim())
+const at = (when, tz) => new Date(when).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: tz })
+// The day an instant falls on in a zone, as a number, so two can be compared.
+function dayOf(when, tz) {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date(when)).map((x) => [x.type, x.value]),
+  )
+  return Date.UTC(p.year, p.month - 1, p.day) / 864e5
+}
+// What a routine leaves was written with nobody there, from what strangers
+// wrote, such as on GitHub: it links there and nowhere else.
+const onGitHub = (href) => new URL(href).hostname === 'github.com'
+
+// Above a routine's reply, the slot it ran for, and when it ran if that was
+// late. ts: when the reply came, the nearest the chat has to when it ran.
+function routineLabel(r, ts) {
+  const name = routineName(r.id)
+  const slot = Date.parse(r.occurrence)
+  if (r.manual) return `${name} · run now`
+  if (!Number.isFinite(slot)) return name
+  const tz = zoned(r.tz)
+  const day = dayOf(slot, tz) === dayOf(ts, tz) ? '' : `${new Date(slot).toLocaleDateString('en-GB', { weekday: 'long', timeZone: tz })} at `
+  const late = r.late ? `, ran at ${at(ts, tz)} after ${r.late === 'asleep' ? 'this computer woke' : 'Agentda started'}` : ''
+  return `${name} · scheduled for ${day}${at(slot, tz)}${late}${tz === here() ? '' : ` (${zoneName(tz)} time)`}`
+}
+
+const routineMark = (r, ts) => h('p', { class: 'routine-mark' }, icon('clock'), h('span', {}, routineLabel(r, ts)))
+
+// What a reply reads out: a routine's says first which one it was.
+const saidAloud = (m, b) => {
+  const r = m.meta?.routine
+  return `${r ? `${routineLabel(r, m.ts).replace(' · ', ', ')}. ` : ''}${botName(true, b)} said: ${m.text.slice(0, 600)}`
+}
+
+const connections = () => h('button', { class: 'btn', type: 'button', onclick: (e) => openDrawer(e.currentTarget) }, 'Open Connections')
+
+// The brief run now, from a note of its own: disabled while it is asked, and
+// what the daemon says to it, under the note.
+function runNow() {
+  const refused = h('p', { class: 'error', role: 'alert', hidden: true })
+  const go = h('button', { class: 'btn', type: 'button' }, 'Run now')
+  go.addEventListener('click', async () => {
+    go.disabled = true
+    refused.hidden = true
+    try {
+      await call('POST', setupPath(`/schedule/${BRIEF}/run`))
+    } catch (err) {
+      if (err.status !== 401) problem(refused, err, nameOf(named))
+    } finally {
+      go.disabled = false
+      if (document.activeElement === document.body) go.focus()
+    }
+  })
+  return [go, refused]
+}
+
+// A routine that didn't run says when it should have and why, in a sentence
+// of its own. Its note comes as "(skipped: why)", or, from a bot that was
+// recording, as the reason alone. The brief can be run now from it, unless
+// its last run is still going or the recording has to stop first.
+function skipNote(m) {
+  const r = m.meta.routine
+  const skipped = /^\(skipped: ([\s\S]*)\)$/.exec(m.text)
+  const why = skipped?.[1] ?? m.text
+  const slot = Date.parse(r.occurrence)
+  const tz = zoned(r.tz)
+  const when = r.manual || !Number.isFinite(slot) ? '' : ` at ${at(slot, tz)}${tz === here() ? '' : ` (${zoneName(tz)} time)`}`
+  const fix = r.id !== BRIEF ? [] : why === NOTHING_TO_READ ? [connections()] : skipped && why !== STILL_GOING ? runNow() : []
+  return h('div', { class: 'note' }, icon('alert'), h('div', {}, h('p', {}, `${routineName(r.id)} didn't run${when}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`), fix))
+}
+
+// What a turn is doing, in words. A brief is nobody's question.
+const working = (t) => (t.routine?.id === BRIEF ? 'Writing your morning brief' : 'Working')
+
+// Not in the thread yet: where it goes depends on who asks. routine: the
+// routine it runs for, if any.
+function newTurn(id, routine) {
+  const label = h('span', {}, working({ routine }))
   const mark = spinner()
   const steps = h('ul', { class: 'step-list' })
   const details = h('details', { class: 'steps', open: true }, h('summary', {}, mark, label), steps)
   const el = h('div', { class: 'turn' }, details)
-  const t = { id, el, details, label, mark, steps, live: null, text: '', frame: 0, seq: 0 }
+  const t = { id, el, details, label, mark, steps, live: null, text: '', frame: 0, seq: 0, routine }
   turns.set(id, t)
   running = t
   return t
@@ -1551,7 +1709,7 @@ function setStep(li, state) {
 function paintTurn(t) {
   if (!t || t.ended) return
   const held = openCards().some((c) => c.turn === t)
-  t.label.textContent = held ? 'Waiting for you' : 'Working'
+  t.label.textContent = held ? 'Waiting for you' : working(t)
   t.mark.hidden = held
 }
 
@@ -1579,7 +1737,7 @@ function drawLive(t) {
     t.frame = 0
     if (!t.live) return
     const pinned = nearBottom()
-    t.live.replaceChildren(markdown(closeTail(t.text)))
+    t.live.replaceChildren(markdown(closeTail(t.text), t.routine ? onGitHub : true))
     if (pinned) toEnd()
   })
 }
@@ -1615,6 +1773,7 @@ function endTurn(t) {
   }
   if (!t.el.children.length) t.el.remove()
   if (running === t) running = null
+  updateHint()
 }
 
 function onActivity(a) {
@@ -1625,12 +1784,14 @@ function onActivity(a) {
   if (t && a.seq <= t.seq) return
   if (!t) {
     if (logged.has(a.turn) || a.kind === 'end' || a.kind === 'tool-done') return
-    t = newTurn(a.turn)
+    t = newTurn(a.turn, a.routine)
     list.append(t.el)
   }
   t.seq = a.seq
-  if (a.kind === 'start') running = t
-  else if (a.kind === 'text') {
+  if (a.kind === 'start') {
+    running = t
+    updateHint()
+  } else if (a.kind === 'text') {
     t.text += a.text ?? ''
     drawLive(t)
   } else if (a.kind === 'tool') addStep(t, a.name, a.step)
@@ -1669,10 +1830,10 @@ function errorNote(m) {
   const provider = st?.providers?.find((p) => p.id === meta.provider)
   let text = m.text.replace(/^[\w-]+: /, '')
   if (meta.error === 'auth') text = `${provider?.label ?? 'The provider'} refused the API key. Open Connections to check it, or add a new one.`
-  const fix = meta.error === 'auth' || meta.error === 'limit'
-    ? h('button', { class: 'btn', type: 'button', onclick: (e) => openDrawer(e.currentTarget) }, 'Open Connections')
-    : null
-  return h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, inline(cap(text))), fix))
+  const fix = meta.error === 'auth' || meta.error === 'limit' ? connections() : null
+  // The brief can be run again from where it failed, once what failed is fixed.
+  const [again, refused] = meta.routine?.id === BRIEF ? runNow() : []
+  return h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, inline(cap(text), meta.routine ? onGitHub : true)), again ? h('div', { class: 'inline' }, fix, again) : fix, refused))
 }
 
 function note(m) {
@@ -1688,6 +1849,7 @@ function note(m) {
   }
   if (meta.kind === 'error') return errorNote(m)
   if (meta.kind === 'warning' && m.text === '(no reply)') return quiet('No reply came back. Try again, or ask in other words.', 'alert')
+  if (meta.kind === 'skipped' && meta.routine) return skipNote(m)
   if (meta.kind === 'skipped') return quiet(cap(m.text.replace(/^\(skipped: ([\s\S]*)\)$/, 'Skipped: $1')), 'alert')
   return quiet(m.text, meta.kind === 'warning' ? 'alert' : null)
 }
@@ -1707,7 +1869,8 @@ function addMessage(m, { quietly = false } = {}) {
     if (t && !t.ended) inTurn(t, el)
     else if (!el.isConnected) list.append(el)
   } else if (m.role === 'bot') {
-    el = h('div', { class: 'reply' }, h('p', { class: 'vh' }, `${botName(true)} said:`), markdown(m.text))
+    const r = meta.routine
+    el = h('div', { class: 'reply' }, h('p', { class: 'vh' }, `${botName(true)} said:`), markdown(m.text, r ? onGitHub : true))
     const t = meta.turn && turns.get(meta.turn)
     if (t) {
       // In place of the text streamed for it.
@@ -1718,7 +1881,9 @@ function addMessage(m, { quietly = false } = {}) {
       t.live = null
     } else if (meta.tools?.length) list.append(h('div', { class: 'turn' }, stepsSummary(meta.tools), el))
     else list.append(el)
-    if (!quietly) announce(`${botName(true)} said: ${m.text.slice(0, 600)}`)
+    // Over the steps too: nobody asked for any of it in this thread.
+    if (r) (el.closest('.turn') ?? el).before(routineMark(r, m.ts))
+    if (!quietly) announce(saidAloud(m))
   } else {
     el = note(m)
     if (!el) return
@@ -1852,8 +2017,17 @@ const openCards = () => [...cards.values()].filter((c) => !c.done)
 const hint = $('hint')
 function updateHint() {
   const newest = openCards().at(-1)
-  hint.hidden = !newest
-  hint.replaceChildren(...(newest ? ['Type yes or no to answer “', ...plainly(newest.title), '”, or use its buttons.'] : []))
+  // A brief holds up what is sent while it runs, and waits on nobody: ink.
+  const brief = !newest && running?.routine?.id === BRIEF
+  hint.hidden = !newest && !brief
+  hint.classList.toggle('ink', brief)
+  hint.replaceChildren(
+    ...(newest
+      ? ['Type yes or no to answer “', ...plainly(newest.title), '”, or use its buttons.']
+      : brief
+        ? ['Writing your morning brief. What you send now is answered after it.']
+        : []),
+  )
   document.title = newest || waitingElsewhere ? 'Waiting for you · Agentda' : 'Agentda'
 }
 
@@ -1872,7 +2046,7 @@ function renderThread(data) {
   // nothing about this thread: the bot may be answering somewhere else. Made
   // before the messages, so anything it has logged already lands in it.
   const r = data.running
-  const now = r?.turn ? newTurn(r.turn) : null
+  const now = r?.turn ? newTurn(r.turn, r.routine) : null
   if (now) {
     for (const [i, s] of (r.steps ?? []).entries()) {
       const li = addStep(now, s.name, i)
@@ -2078,6 +2252,7 @@ function applyStatus(next) {
   stepServices.update()
   drawer.update()
   newBotView.update()
+  scheduleView.update()
   updateEmpty()
 }
 
@@ -2915,6 +3090,8 @@ drawerEl.addEventListener('close', () => {
   opener = null
   if (visible(back)) back.focus()
   else if (view === 'chat') input.focus()
+  // Such as Scheduled's Open Connections, gone once GitHub was connected there.
+  else if (view === 'setup') $('setup-body').querySelector('h1')?.focus()
 })
 $('connections-close').append(icon('cross'))
 $('connections-close').addEventListener('click', () => drawerEl.close())
@@ -3133,7 +3310,7 @@ function pickRow(b) {
     const fresh = !wait && !now.busy && !!painted?.get(now.id)?.[1]
     state.classList.toggle('wait', wait)
     state.classList.toggle('new', fresh)
-    state.replaceChildren(...(wait ? [h('span', { class: 'dot' }), 'Waiting for you'] : now.busy ? [spinner(), 'Working…'] : fresh ? [h('span', { class: 'dot' }), 'New'] : []))
+    state.replaceChildren(...(wait ? [h('span', { class: 'dot' }), 'Waiting for you'] : now.busy ? [spinner(), 'Working…'] : fresh ? [h('span', { class: 'dot' }), now.brief ? 'New brief' : 'New'] : []))
     gap.textContent = state.textContent ? ', ' : ''
   }
   paint(b)
@@ -3288,6 +3465,454 @@ $('bots-new').addEventListener('click', () => {
   newBotView.open()
 })
 
+// ------------------------------------------------------------- Scheduled
+
+// What the bot in view does on its own. The morning brief is turned on,
+// moved, paused, run now and removed here; its other routines are its
+// bot.toml's to set, and are only listed. A time is said from the time and
+// days the daemon reads off a cron, never from the cron, in the routine's
+// own zone.
+const scheduleView = (() => {
+  // Monday first. Sunday is 0, as in a cron.
+  const WEEK = [1, 2, 3, 4, 5, 6, 0]
+  // From 1 to 7 January 2024, a Monday to a Sunday.
+  const dayName = (d, weekday) => new Date(Date.UTC(2024, 0, d || 7)).toLocaleDateString(undefined, { weekday, timeZone: 'UTC' })
+  const timeWords = (time) => {
+    const [hh, mm] = time.split(':').map(Number)
+    return new Date(2000, 0, 1, hh, mm).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  }
+  function daysWords(days) {
+    const all = [...days].sort((a, b) => a - b).join()
+    if (all === '1,2,3,4,5') return 'Weekdays'
+    if (all === '0,1,2,3,4,5,6') return 'Every day'
+    if (all === '0,6') return 'Weekends'
+    return WEEK.filter((d) => days.includes(d)).map((d) => dayName(d, 'short')).join(', ')
+  }
+  // Today, yesterday or a day of the week before; or today, tomorrow or a
+  // day of the week ahead; and the date beyond either.
+  function dayWords(when, tz, ahead = false) {
+    const n = dayOf(when, tz) - dayOf(Date.now(), tz)
+    if (n === 0) return 'today'
+    if (n === (ahead ? 1 : -1)) return ahead ? 'tomorrow' : 'yesterday'
+    const near = ahead ? n > 0 && n < 7 : n < 0 && n > -7
+    const words = new Date(when).toLocaleDateString('en-GB', { ...(near ? { weekday: 'long' } : { day: 'numeric', month: 'short' }), timeZone: tz })
+    return ahead ? words : `on ${words}`
+  }
+  // From the ledger's newest row. A slot that ran on time is said at its own
+  // time, and one that ran late at when it ran.
+  function lastWords(r, tz) {
+    const l = r.last
+    if (r.running || l?.status === 'running') return 'Running now'
+    if (!l) return "Hasn't run yet"
+    const asked = l.manual ? l.occurrence.slice('run-now:'.length) : l.occurrence
+    const slot = `${dayWords(asked, tz)} at ${at(asked, tz)}`
+    const why = l.detail ? `: ${l.detail}` : ''
+    if (l.status === 'skipped') return `Didn't run ${slot}${why}`
+    if (l.status === 'error') return `Stopped with an error ${slot}${why}`
+    if (l.manual) return `Ran ${slot} (Run now)`
+    if (l.late) return `Ran ${dayWords(l.ranAt, tz)} at ${at(l.ranAt, tz)}, late: ${l.late === 'asleep' ? 'this computer was asleep' : "Agentda wasn't running"} at ${at(asked, tz)}`
+    return `Ran ${slot}`
+  }
+  const nextWords = (r, tz) => (!r.enabled ? (r.editable ? 'Paused' : '') : r.next ? `Next: ${dayWords(r.next, tz, true)} at ${at(r.next, tz)}` : '')
+  // zone: where a routine's cron is read, its own or this computer's.
+  const said = (r, zone) => !!r.time && known(zone)
+  // Under a routine's name: the zone it is said in, when this browser's is
+  // another; its cron, when its time can't be said; how it last ran; and
+  // when it runs next.
+  function lines(r, zone) {
+    const tz = zoned(zone)
+    return [
+      tz !== here() && `In ${zoneName(tz)} time`,
+      !said(r, zone) && ['Runs on its own schedule: ', h('code', {}, r.cron)],
+      lastWords(r, tz),
+      nextWords(r, tz),
+    ].filter(Boolean).map((x) => h('p', {}, x))
+  }
+  const github = () => h('div', { class: 'inline' }, h('p', { class: 'about' }, "GitHub isn't connected yet, so the brief would have nothing to read."), connections())
+
+  // Time and Days, as Turn on and Edit ask for them. A refusal that names one
+  // is said under it, and it is marked and focused, as on the New bot form.
+  function whenFields() {
+    const time = h('input', { class: 'input', type: 'time', step: '60', id: uid() })
+    const timeError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+    const daysError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+    const boxes = WEEK.map((d) => h('input', { class: 'vh', type: 'checkbox', value: d, 'aria-label': dayName(d, 'long') }))
+    const el = h('div', { class: 'stack' },
+      h('div', { class: 'when' }, h('label', { for: time.id }, 'Time'), time, timeError),
+      h('fieldset', { class: 'days' },
+        h('legend', {}, 'Days'),
+        h('div', { class: 'day-list' }, boxes.map((b) => h('label', { class: 'day' }, b, h('span', { 'aria-hidden': 'true' }, dayName(+b.value, 'short'))))),
+        daysError))
+    const clear = () => {
+      timeError.hidden = daysError.hidden = true
+      invalid(time)
+      for (const b of boxes) invalid(b)
+    }
+    return {
+      el,
+      time,
+      clear,
+      set(hhmm, days) {
+        time.value = hhmm
+        for (const b of boxes) b.checked = days.includes(+b.value)
+        clear()
+      },
+      value: () => ({ time: time.value, days: boxes.filter((b) => b.checked).map((b) => +b.value) }),
+      refuse(err) {
+        const [line, fields] = err.field === 'time' ? [timeError, [time]] : [daysError, boxes]
+        problem(line, err, nameOf(named))
+        for (const f of fields) invalid(f, line)
+        fields[0].focus()
+      },
+    }
+  }
+
+  // The brief, offered: the view's one step forward, and its only blue.
+  const offerTitle = h('h2', { id: uid(), tabindex: '-1' }, icon('clock'), 'Morning brief')
+  const offerWhen = whenFields()
+  const offerGithub = github()
+  const turnOn = h('button', { class: 'btn primary', type: 'submit' }, 'Turn on')
+  const offerError = h('p', { class: 'error', role: 'alert', hidden: true })
+  const offer = h('form', { class: 'routine stack', 'aria-labelledby': offerTitle.id, hidden: true },
+    offerTitle,
+    h('p', { class: 'about' }, "Each morning it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything."),
+    offerGithub,
+    offerWhen.el,
+    offerError,
+    h('div', { class: 'actions end' }, turnOn))
+
+  // The brief's row, laid out as an alarm in Apple's Clock. Drawn in place,
+  // so a read that comes meanwhile keeps focus where it is, and what Edit has
+  // typed.
+  const brief = (() => {
+    const time = h('p', { class: 'routine-time' })
+    const state = h('span', { 'aria-hidden': 'true' })
+    const toggle = h('button', { class: 'toggle', type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Morning brief' },
+      h('span', { class: 'track' }, h('span', { class: 'knob' })))
+    const top = h('div', { class: 'routine-top' }, time, h('span', { class: 'routine-state' }, state, toggle))
+    const title = h('h2', { id: uid(), tabindex: '-1' })
+    const about = h('div', { class: 'lines' })
+    const githubLine = github()
+    const asks = h('div', { class: 'block' })
+    const run = h('button', { class: 'btn', type: 'button' }, 'Run now')
+    const edit = h('button', { class: 'btn', type: 'button' }, 'Edit')
+    const error = h('p', { class: 'error', role: 'alert', hidden: true })
+    const shown = h('div', { class: 'stack' },
+      about,
+      githubLine,
+      h('details', { class: 'more' }, h('summary', {}, 'What it asks', icon('chevron')), asks),
+      h('div', { class: 'actions' }, run, edit),
+      error)
+    const when = whenFields()
+    const save = h('button', { class: 'btn strong', type: 'submit' }, 'Save')
+    const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel')
+    const remove = h('button', { class: 'btn', type: 'button' }, 'Remove')
+    const editError = h('p', { class: 'error', role: 'alert', hidden: true })
+    const form = h('form', { class: 'stack', hidden: true }, when.el, editError, h('div', { class: 'actions' }, cancel, save), h('div', { class: 'actions' }, remove))
+    const el = h('article', { class: 'routine stack', 'aria-labelledby': title.id, hidden: true }, top, title, shown, form)
+    let r = null
+    let d = null
+    let editing = false
+
+    // Heard as "Morning brief, switch, on": the word beside it is for the eye.
+    const flip = (on) => {
+      toggle.setAttribute('aria-checked', String(on))
+      state.textContent = on ? 'On' : 'Paused'
+    }
+    function draw() {
+      const zone = r.tz ?? d.zone
+      const sayable = said(r, zone)
+      top.hidden = shown.hidden = editing
+      form.hidden = !editing
+      time.hidden = !sayable
+      time.textContent = sayable ? timeWords(r.time) : ''
+      title.textContent = editing || !sayable ? r.name : `${r.name} · ${daysWords(r.days)}`
+      flip(r.enabled)
+      about.replaceChildren(...lines(r, zone))
+      githubLine.hidden = d.brief.canRead
+      asks.textContent = r.prompt
+    }
+
+    // Moved at once, and back if the daemon refuses.
+    toggle.addEventListener('click', async () => {
+      const o = opening
+      if (!current(o) || o.busy) return
+      const on = toggle.getAttribute('aria-checked') !== 'true'
+      flip(on)
+      error.hidden = true
+      const n = ++o.n
+      try {
+        drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { enabled: on }))
+      } catch (err) {
+        if (err.status === 401 || !current(o)) return
+        flip(!on)
+        problem(error, err, nameOf(named))
+      }
+    })
+    run.addEventListener('click', async () => {
+      const o = opening
+      if (!current(o) || o.busy) return
+      run.disabled = true
+      error.hidden = true
+      try {
+        await act(o, 'POST', `/schedule/${BRIEF}/run`)
+        read(o)
+      } catch (err) {
+        if (err.status !== 401 && current(o)) problem(error, err, nameOf(named))
+      } finally {
+        run.disabled = false
+        if (document.activeElement === document.body) run.focus()
+      }
+    })
+    edit.addEventListener('click', () => {
+      editing = true
+      when.set(r.time ?? '08:00', r.days ?? [1, 2, 3, 4, 5])
+      editError.hidden = true
+      draw()
+      if (fine.matches) when.time.focus()
+      else title.focus()
+    })
+    cancel.addEventListener('click', () => {
+      editing = false
+      draw()
+      edit.focus()
+    })
+    // The zone sent is this browser's now: someone who has moved and sets a
+    // time means their new clock.
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const o = opening
+      if (!current(o) || o.busy) return
+      when.clear()
+      editError.hidden = true
+      // Remove as well: one change at a time.
+      save.disabled = remove.disabled = true
+      const n = ++o.n
+      try {
+        const data = await act(o, 'POST', `/schedule/${BRIEF}`, { ...when.value(), tz: here() })
+        editing = false
+        if (drew(o, n, data)) edit.focus()
+      } catch (err) {
+        if (err.status === 401 || !current(o)) return
+        if (err.field === 'time' || err.field === 'days') when.refuse(err)
+        else problem(editError, err, nameOf(named))
+      } finally {
+        save.disabled = remove.disabled = false
+        if (document.activeElement === document.body && !form.hidden) save.focus()
+      }
+    })
+    remove.addEventListener('click', () => {
+      const o = opening
+      confirmThen({
+        title: 'Remove the morning brief?',
+        text: 'It stops running, and Scheduled offers it again. Its past runs stay in the control panel.',
+        action: 'Remove',
+        // Nothing is sent once the view has been left, for this bot or another.
+        run: async () => {
+          if (!current(o)) return
+          const n = ++o.n
+          const data = await act(o, 'DELETE', `/schedule/${BRIEF}`)
+          editing = false
+          drew(o, n, data)
+        },
+        after: () => (visible(offerTitle) ? offerTitle : heading),
+      })
+    })
+
+    return {
+      el,
+      show(routine, data) {
+        r = routine
+        d = data
+        draw()
+      },
+      reset() {
+        editing = false
+        error.hidden = editError.hidden = true
+        form.hidden = true
+      },
+      focus: () => toggle.focus(),
+    }
+  })()
+
+  const heading = h('h1', { tabindex: '-1' }, 'Scheduled')
+  const lede = h('p', { class: 'lede' })
+  const failText = h('p', { class: 'error', role: 'alert' })
+  const tryAgain = h('button', { class: 'btn', type: 'button', onclick: () => read(opening) }, 'Try again')
+  const failure = h('div', { class: 'stack', hidden: true }, failText, h('div', {}, tryAgain))
+  const nothingText = h('p')
+  const nothingFine = h('p', { class: 'fine' }, "The morning brief needs a bot that can use GitHub's tools, such as your assistant.")
+  const nothing = h('div', { class: 'stack', hidden: true }, nothingText, nothingFine)
+  const routines = h('div', { class: 'routines' }, failure, offer, brief.el, nothing)
+  const after = h('p', { class: 'fine', hidden: true }, "If this computer is asleep or Agentda isn't running at the brief's time, it runs once both are back, up to 3 hours late. Missed for longer, it's skipped, with a note in the chat.")
+  const el = h('div', { class: 'scheduled' }, heading, lede, routines, after,
+    h('div', { class: 'setup-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openChat() }, 'Done')))
+
+  // The view as opened for one bot, until it is left: no bot is chosen from
+  // it, and one removed meanwhile closes it. What it asked meanwhile is drawn
+  // only while it is still the one shown: an answer that comes after a switch
+  // draws nothing, and acts for nobody.
+  let opening = null
+  const current = (o) => !!o && opening === o && view === 'setup' && el.isConnected
+
+  // An answer, unless one to a later request is drawn already: a read that
+  // set out before a change would draw the brief as it was.
+  function drew(o, n, data) {
+    if (!current(o) || n < o.shown) return false
+    o.shown = n
+    const lost = failure.contains(document.activeElement)
+    render(data)
+    if (lost) heading.focus()
+    return true
+  }
+
+  // A change, or Run now. While it is out no read is sent, and none that
+  // comes back is drawn: the daemon may have answered it before the change,
+  // and it would put the switch back. It is read once more after instead.
+  async function act(o, method, path, body) {
+    o.busy = true
+    try {
+      return await call(method, setupPath(path), body)
+    } finally {
+      o.busy = false
+      if (o.stale) {
+        o.stale = false
+        read(o)
+      }
+    }
+  }
+
+  // One read at a time; asked for again meanwhile, it reads once more after.
+  async function read(o, first = false) {
+    if (!current(o)) return
+    if (o.busy) return void (o.stale = true)
+    if (o.reading) return void (o.again = true)
+    o.reading = true
+    const n = ++o.n
+    let data = null
+    let failed = null
+    try {
+      data = await call('GET', setupPath('/schedule'))
+    } catch (err) {
+      failed = err
+    }
+    o.reading = false
+    if (o.busy || o.again) {
+      o.again = false
+      return void read(o, first)
+    }
+    if (!failed) {
+      // As newBotView opens: in the box on a fine pointer, if there is one.
+      if (drew(o, n, data) && first && fine.matches && !offer.hidden && document.activeElement === heading) offerWhen.time.focus()
+    } else if (failed.status !== 401 && current(o) && n > o.shown) {
+      // Focus in what is hidden, such as Edit's time, goes to Try again.
+      const lost = routines.contains(document.activeElement)
+      problem(failText, new Error(`Couldn't read what's scheduled: ${failed.message}`), nameOf(named))
+      for (const x of [offer, brief.el, nothing, after]) x.hidden = true
+      failure.hidden = false
+      routines.replaceChildren(failure, offer, brief.el, nothing)
+      if (lost) tryAgain.focus()
+    }
+  }
+
+  const refresh = () => read(opening)
+
+  // The other routines have nothing to type in, and are made again only when
+  // what they say changes, so focus on a link in one stays where it is.
+  let rows = new Map()
+  function render(d) {
+    failure.hidden = true
+    const b = d.routines.find((r) => r.editable)
+    offer.hidden = d.brief.state !== 'offer'
+    offerGithub.hidden = d.brief.canRead
+    brief.el.hidden = !b
+    if (b) brief.show(b, d)
+    after.hidden = !b
+    nothing.hidden = d.brief.state !== 'none' || d.routines.length > 0
+    const was = rows
+    rows = new Map()
+    const others = d.routines.filter((r) => !r.editable).map((r) => {
+      const key = JSON.stringify([r, d.zone, here(), new Date().toDateString()])
+      const kept = was.get(r.id)
+      rows.set(r.id, kept?.key === key ? kept : { key, el: routineRow(r, d) })
+      return rows.get(r.id).el
+    })
+    const kids = [failure, offer, brief.el, nothing, ...others]
+    if (kids.length !== routines.children.length || kids.some((k, i) => routines.children[i] !== k)) routines.replaceChildren(...kids)
+  }
+
+  // Another of the bot's routines: read here, set in its bot.toml.
+  function routineRow(r, d) {
+    const zone = r.tz ?? d.zone
+    const sayable = said(r, zone)
+    const title = h('h2', { id: uid() }, sayable ? `${r.name} · ${daysWords(r.days)}` : r.name)
+    return h('article', { class: 'routine stack', 'aria-labelledby': title.id },
+      h('div', { class: 'routine-top' }, sayable ? h('p', { class: 'routine-time' }, timeWords(r.time)) : null, h('span', { class: 'routine-state' }, r.enabled ? 'On' : 'Off')),
+      title,
+      h('div', { class: 'lines' }, lines(r, zone)),
+      h('p', { class: 'about' }, r.recorded ? ['Recorded steps. Review them in the control panel. ', h('a', { href: '/advanced' }, 'Open the control panel')] : 'Set in bot.toml.'))
+  }
+
+  // Said of the bot in view as the header names it, before its status is in.
+  function names() {
+    lede.textContent = `${botName(true, named)} does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.`
+    nothingText.textContent = `Nothing is scheduled for ${botName(false, named)}.`
+    // Of the assistant itself, "such as your assistant" would be no help.
+    nothingFine.hidden = !!named?.default
+  }
+
+  offer.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const o = opening
+    if (!current(o) || o.busy) return
+    offerWhen.clear()
+    offerError.hidden = true
+    turnOn.disabled = true
+    const n = ++o.n
+    try {
+      // Heard as the brief's switch, on.
+      if (drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { ...offerWhen.value(), tz: here(), enabled: true }))) brief.focus()
+    } catch (err) {
+      if (err.status === 401 || !current(o)) return
+      if (err.field === 'time' || err.field === 'days') offerWhen.refuse(err)
+      else problem(offerError, err, nameOf(named))
+    } finally {
+      turnOn.disabled = false
+      if (document.activeElement === document.body && !offer.hidden) turnOn.focus()
+    }
+  })
+
+  return {
+    // As newBotView opens: from the top, with focus on the heading until
+    // what is scheduled is in.
+    open() {
+      switching = null
+      show('setup')
+      $('setup-count').textContent = ''
+      $('setup-body').replaceChildren(el)
+      const o = { n: 0, shown: 0 }
+      opening = o
+      rows = new Map()
+      offerWhen.set('08:00', [1, 2, 3, 4, 5])
+      offerError.hidden = true
+      brief.reset()
+      for (const x of [failure, offer, brief.el, nothing, after]) x.hidden = true
+      routines.replaceChildren(failure, offer, brief.el, nothing)
+      names()
+      scrollTo(0, 0)
+      heading.focus()
+      read(o, true)
+    },
+    // The bot's name, once its status is in, and what is scheduled again:
+    // a bot changed, a service was connected, or the stream came back.
+    update() {
+      names()
+      refresh()
+    },
+    refresh,
+  }
+})()
+
 // ------------------------------------------------------------ live updates
 
 const EVENTS = ['chat', 'chat-cleared', 'activity', 'approval', 'resolved', 'setup', 'bots']
@@ -3370,7 +3995,7 @@ function handle(type, d) {
       // send doesn't put them back in the box.
       const m = d.message
       const kind = m?.meta?.kind
-      if (m?.role === 'bot') announce(`${botName(true, named)} said: ${m.text.slice(0, 600)}`)
+      if (m?.role === 'bot') announce(saidAloud(m, named))
       else if (m?.role === 'note' && (kind === 'error' || kind === 'warning')) announce(note(m).querySelector('p').textContent, kind === 'error')
       else if (m?.role === 'user' && drafts.has(m.meta?.clientId)) drafts.get(m.meta.clientId).dataset.id = m.id
       reload()
@@ -3382,6 +4007,12 @@ function handle(type, d) {
     const card = cards.get(d.id)
     if (card) settle(card, d)
   } else if (type === 'setup' || type === 'bots') refreshSoon()
+  // How the bot's routines last ran, and whether one runs now, as Scheduled
+  // shows them: read again when one starts or logs, and when any turn ends,
+  // as a routine's can end with nothing logged that names it. A changed
+  // routine comes as a bots event, and the status read it sets off reads them
+  // again.
+  if (d.bot === bot && (type === 'chat' ? d.message?.meta?.routine : type === 'activity' && (d.routine || d.kind === 'end'))) scheduleView.refresh()
   if (pinned) toEnd()
   // What the other bots are doing changes with these, and not with every word streamed.
   if (type !== 'activity' || d.kind === 'start' || d.kind === 'end') chatsSoon()
@@ -3493,6 +4124,8 @@ $('avatar').append(logo(32))
 $('empty-logo').append(logo(44))
 $('send').append(icon('up'))
 $('open-connections').prepend(icon('sliders'))
+$('open-schedule').prepend(icon('clock'))
+$('open-schedule').addEventListener('click', () => scheduleView.open())
 $('new-chat').prepend(icon('compose'))
 $('bot-switch').insertBefore(icon('chevron', 'icon chev'), $('bot-dot'))
 $('bots-new').prepend(icon('plus'))

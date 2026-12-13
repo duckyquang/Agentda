@@ -696,11 +696,16 @@ type ChatSender = { platform: string; id: string; outside?: string }
 // Outside content said to a room reaches every member's turn in the chat its
 // discussion runs in, so their conversations there are marked before it is
 // posted. A discussion going on in another chat cannot be marked from here,
-// so it is not joined from here either: what comes back says so.
+// so it is not joined from here either: what comes back says so. Nor is one
+// while another room discusses too, since the discussion in this chat may be
+// that room's, and then this one's chat is not known.
 function outsideToRoom(id: string, chat: string): string | undefined {
   const room = roomHub.get(id)
   if (!room) return
-  if (roomHub.isRunning(id) && !roomHub.talkingIn(chat)) return `${id} is discussing in another chat right now: send this when it has finished.`
+  if (roomHub.isRunning(id)) {
+    if (!roomHub.talkingIn(chat)) return `${id} is discussing in another chat right now: send this when it has finished.`
+    if (roomHub.rooms().some((r) => r.id !== id && roomHub.isRunning(r.id))) return `${id} is discussing right now, and so is another room: send this when it has finished.`
+  }
   for (const m of room.members) sessions.taint(m.bot, chat)
 }
 

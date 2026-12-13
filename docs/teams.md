@@ -66,10 +66,11 @@ for an owner's or an approver's tap, even in Auto, and the card says why. The co
 marked too, so the writes after it keep asking until a new conversation starts (`/new` in
 chat, Start new chat in the app).
 
-In a chat bound to a room, the message goes to the whole room, so every room member's
-conversation in that chat is marked before it is posted. A room already discussing in another
-chat is not joined from this one: the bot says so, and the message can be sent once the
-discussion has finished.
+In a chat bound to a room, or with `/room <id> <message>`, the message goes to the whole room,
+so every room member's conversation in that chat is marked before it is posted. A room already
+discussing in another chat is not joined from this one, and while two rooms are discussing,
+neither is joined this way, because the daemon cannot then tell which chat each is in. The
+bot says so, and the message can be sent once the discussion has finished.
 
 ## Forwarded messages
 

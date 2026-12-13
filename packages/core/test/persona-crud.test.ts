@@ -446,5 +446,13 @@ describe('installing a bot from a template', () => {
     expect(() => installPersona(tpl, bots)).toThrow(/EACCES/)
     expect(existsSync(join(bots, 'assistant'))).toBe(false)
   })
+
+  // The line the switch to Ask changes is in the string; the mode is below it.
+  it('takes away a copy that still reads Auto after the switch to Ask', () => {
+    const tpl = template('id = "assistant"\nname = "Assistant"\nabout = """\nmode = "in a string"\n"""\nmode = "auto"\n')
+    const bots = botsDir()
+    expect(() => installPersona(tpl, bots)).toThrow(`${join(tpl, 'bot.toml')} could not be put in Ask: set mode = "ask" in it by hand`)
+    expect(existsSync(join(bots, 'assistant'))).toBe(false)
+  })
 })
 

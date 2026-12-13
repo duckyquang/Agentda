@@ -385,7 +385,14 @@ export function installPersona(templateDir: string, botsDir: string): Persona {
     const p = loadPersona(dir)
     // Every bot starts in Ask, whatever the template it came from says.
     if (p.policy.mode === 'auto') setPersonaMode(p, 'ask')
-    return loadPersona(dir)
+    // Read back as the next start will read it: setPersonaMode changes the
+    // first line that starts `mode =`, and a template can put one in a
+    // multi-line string above its real mode.
+    const installed = loadPersona(dir)
+    if (installed.policy.mode !== 'ask') {
+      throw new Error(`${join(templateDir, 'bot.toml')} could not be put in Ask: set mode = "ask" in it by hand`)
+    }
+    return installed
   } catch (err) {
     // Left behind, a copy that never got to Ask is a bot in Auto on the next reload.
     rmSync(dir, { recursive: true, force: true })

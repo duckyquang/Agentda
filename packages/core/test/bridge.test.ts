@@ -68,7 +68,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
 
 // Someone else on the same platform, once the first person has paired.
 const pair = (h: ReturnType<typeof harness>, id: string, role: 'owner' | 'approver' | 'member') =>
-  h.owners.claim('testchat', h.owners.mintCode('testchat', role), id)
+  h.owners.claim('testchat', h.owners.invite('testchat', role), id)
 
 describe('bridge rules, shared by every platform', () => {
   it('answers the paired owner and drops a stranger', async () => {
@@ -144,6 +144,30 @@ describe('bridge rules, shared by every platform', () => {
     await h.bridge.closeCard(req.id, 'deny (timeout)')
     expect(h.closed).toEqual([`card-${req.id}`])
     h.queue.denyAll()
+  })
+})
+
+// SYNTHETIC: made-up accounts and codes.
+describe('pairing once someone is paired', () => {
+  it('pairs someone who sends an invite code, as what it was made for, and tells them what that lets them do', async () => {
+    const h = harness({ paired: 'U1' })
+    const code = h.owners.invite('testchat', 'approver')
+    expect(await h.bridge.authenticate('U2', `here it is: ${code}`, h.reply)).toBe(false) // pairing is not a turn
+    expect(h.owners.role('testchat', 'U2')).toBe('approver')
+    expect(h.replies).toEqual(['Paired as an approver: you can talk to these bots and answer their approvals. Every decision is recorded under your name.'])
+    expect(await h.bridge.authenticate('U2', 'hello', h.reply)).toBe(true)
+  })
+
+  it('answers a stranger with nothing, whatever they send: a wrong code, a used one, one that ran out, or the code the daemon printed', async () => {
+    const h = harness({ paired: 'U1' })
+    const used = h.owners.invite('testchat', 'member')
+    h.owners.claim('testchat', used, 'U2')
+    for (const text of ['hello', 'deadbeef', used, h.owners.invite('testchat', 'owner', -1), h.owners.mintCode('testchat')]) {
+      expect(await h.bridge.authenticate('U9', text, h.reply)).toBe(false)
+    }
+    expect(h.owners.isOwner('testchat', 'U9')).toBe(false)
+    expect(h.replies).toEqual([])
+    expect(h.dropped).toEqual(Array(5).fill('U9:not a paired owner on testchat'))
   })
 })
 

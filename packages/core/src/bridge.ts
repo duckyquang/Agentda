@@ -77,6 +77,13 @@ const COMMANDS = new Map<string, 'anyone' | 'approver' | 'owner'>([
   ['stop-recording', 'owner'],
 ])
 
+// What someone who pairs with an invite is told they may now do.
+const JOINED: Record<Role, string> = {
+  owner: 'Paired as an owner: you can talk to these bots, answer their approvals, and run every command.',
+  approver: 'Paired as an approver: you can talk to these bots and answer their approvals. Every decision is recorded under your name.',
+  member: 'Paired as a member: you can talk to these bots, but your taps do not count as approvals.',
+}
+
 // The rules that must be identical on every platform (FR-18): who may talk,
 // who may approve, and what a message means. Platform code below this line
 // deals with SDKs; platform code never deals with permission.
@@ -92,20 +99,28 @@ export class Bridge {
     return this.transport.platform
   }
 
-  // Returns false when the sender is not allowed to be here. First contact with
-  // no owner yet may pair and nothing else — a bot's handle is public on every
-  // one of these platforms, so "a human approved" has to mean a specific human.
+  // Returns false when the sender is not allowed to be here. Someone not paired
+  // may pair and nothing else — a bot's handle is public on every one of these
+  // platforms, so "a human approved" has to mean a specific human. Which codes
+  // count is Owners' to say: the printed one while nobody is paired, an invite
+  // until it expires.
   async authenticate(userId: string | undefined, text: string | undefined, reply: (s: string) => Promise<void>): Promise<boolean> {
     if (userId && this.host.owners.isOwner(this.platform, userId)) return true
+    const code = text?.trim().split(/\s+/).pop()
+    if (userId && code && this.host.owners.claim(this.platform, code, userId)) {
+      const role = this.host.owners.role(this.platform, userId)!
+      await reply(
+        role === 'owner' && this.host.owners.count(this.platform) === 1
+          ? 'Paired. This account is now the owner — only you can talk to these bots or answer approvals.'
+          : JOINED[role],
+      )
+      return false
+    }
     if (this.host.owners.count(this.platform) === 0 && text) {
-      const code = text.trim().split(/\s+/).pop() ?? ''
-      if (userId && this.host.owners.claim(this.platform, code, userId)) {
-        await reply('Paired. This account is now the owner — only you can talk to these bots or answer approvals.')
-        return false
-      }
       await reply('Send the pairing code the daemon printed at startup to claim this bot.')
       return false
     }
+    // Anything else from a stranger is dropped, logged, and not answered.
     this.host.logDropped(String(userId ?? 'unknown'), `not a paired owner on ${this.platform}`)
     return false
   }

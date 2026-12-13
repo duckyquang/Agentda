@@ -19,6 +19,10 @@ const CAN_APPROVE: Role[] = ['owner', 'approver']
 const CAN_ADMIN: Role[] = ['owner']
 
 export class Owners {
+  // How long an invite code stays good. A day reaches someone in another time
+  // zone; after it, a code pasted somewhere and forgotten lets nobody in.
+  static readonly INVITE_TTL_MS = 24 * 60 * 60_000
+
   constructor(private db: Db) {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS owners (
@@ -41,6 +45,9 @@ export class Owners {
     if (!columns.includes('role')) this.db.exec(`ALTER TABLE owners ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'`)
     const codeColumns = (this.db.prepare('PRAGMA table_info(pairing_codes)').all() as { name: string }[]).map((c) => c.name)
     if (!codeColumns.includes('role')) this.db.exec(`ALTER TABLE pairing_codes ADD COLUMN role TEXT NOT NULL DEFAULT 'owner'`)
+    // Set on invites only. A code without one is a first pairing code, and
+    // every code minted before invites had an expiry stays one.
+    if (!codeColumns.includes('expires_at')) this.db.exec('ALTER TABLE pairing_codes ADD COLUMN expires_at TEXT')
   }
 
   role(platform: string, userId: string | number): Role | undefined {
@@ -87,15 +94,29 @@ export class Owners {
   }
 
   // A short, single-use code the human DMs to the bot to prove which account is
-  // theirs. Short because it's typed by hand and lives for one pairing.
+  // theirs. Short because it's typed by hand and lives for one pairing. This
+  // one is the first pairing on a platform: it counts only while nobody there
+  // is paired.
   mintCode(platform: string, role: Role = 'owner'): string {
     const code = randomBytes(4).toString('hex')
     this.db.prepare('INSERT INTO pairing_codes (code, platform, role) VALUES (?, ?, ?)').run(code, platform, role)
     return code
   }
 
+  // A code for one more person on a platform where someone is paired already.
+  // Good once, until it expires.
+  invite(platform: string, role: Role, ttlMs = Owners.INVITE_TTL_MS): string {
+    const code = randomBytes(4).toString('hex')
+    this.db
+      .prepare('INSERT INTO pairing_codes (code, platform, role, expires_at) VALUES (?, ?, ?, ?)')
+      .run(code, platform, role, new Date(Date.now() + ttlMs).toISOString())
+    return code
+  }
+
   // Single-use by construction: the UPDATE only matches an unused row, so two
-  // racing claims cannot both succeed.
+  // racing claims cannot both succeed. An invite counts until it expires; a
+  // first pairing code only while nobody on the platform is paired, so once
+  // the owner has paired, a code the daemon printed lets nobody else in.
   claim(platform: string, code: string, userId: string | number, label?: string): boolean {
     // The role travels with the code, so an invite decides what the person
     // gets before they ever use it.
@@ -103,8 +124,12 @@ export class Owners {
       .prepare(`SELECT role FROM pairing_codes WHERE code = ? AND platform = ? AND used_at IS NULL`)
       .get(code.trim(), platform) as { role: Role } | undefined
     const r = this.db
-      .prepare(`UPDATE pairing_codes SET used_at = datetime('now') WHERE code = ? AND platform = ? AND used_at IS NULL`)
-      .run(code.trim(), platform)
+      .prepare(
+        `UPDATE pairing_codes SET used_at = datetime('now')
+         WHERE code = ? AND platform = ? AND used_at IS NULL
+           AND (expires_at > ? OR (expires_at IS NULL AND NOT EXISTS (SELECT 1 FROM owners WHERE platform = ?)))`,
+      )
+      .run(code.trim(), platform, new Date().toISOString(), platform)
     if (r.changes === 0) return false
     this.db
       .prepare('INSERT OR REPLACE INTO owners (platform, user_id, label, role) VALUES (?, ?, ?, ?)')

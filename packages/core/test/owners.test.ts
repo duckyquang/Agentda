@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openDb } from '../src/db'
 import { Owners } from '../src/owners'
 
@@ -99,6 +99,65 @@ describe('owner pairing', () => {
     const o = fresh()
     expect(o.canApprove('telegram', 999)).toBe(false)
     expect(o.role('telegram', 999)).toBeUndefined()
+  })
+})
+
+// SYNTHETIC: made-up accounts and codes, and a clock the tests move.
+describe('invites', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('lets one more person in while someone is paired, once, as what the invite was for', () => {
+    const o = fresh()
+    o.claim('telegram', o.mintCode('telegram'), 111)
+    const code = o.invite('telegram', 'approver')
+    expect(o.claim('telegram', code, 222)).toBe(true)
+    expect(o.role('telegram', 222)).toBe('approver')
+    expect(o.claim('telegram', code, 333)).toBe(false)
+  })
+
+  it('takes a code the daemon printed only while nobody on that platform is paired', () => {
+    const o = fresh()
+    const printed = o.mintCode('telegram')
+    const another = o.mintCode('telegram')
+    expect(o.claim('telegram', printed, 111)).toBe(true)
+    // A second printed code, say from a bridge that started later, lets nobody else in.
+    expect(o.claim('telegram', another, 222)).toBe(false)
+    expect(o.isOwner('telegram', 222)).toBe(false)
+    // Nobody is paired on Discord yet.
+    expect(o.claim('discord', o.mintCode('discord'), 222)).toBe(true)
+  })
+
+  it('lets an invite run out unused after a day', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-13T09:00:00Z'))
+    const o = fresh()
+    o.claim('telegram', o.mintCode('telegram'), 111)
+    const early = o.invite('telegram', 'member')
+    const late = o.invite('telegram', 'member')
+    vi.setSystemTime(new Date('2026-12-14T08:59:59Z'))
+    expect(o.claim('telegram', early, 222)).toBe(true)
+    vi.setSystemTime(new Date('2026-12-14T09:00:01Z'))
+    expect(o.claim('telegram', late, 333)).toBe(false)
+    expect(o.isOwner('telegram', 333)).toBe(false)
+  })
+
+  it('keeps the codes of a database from before invites ran out as they were: good only while nobody is paired', () => {
+    const path = join(dir, `before-expiry${n++}.db`)
+    const old = openDb(path)
+    // The two tables as the daemon kept them until now.
+    old.exec(`
+      CREATE TABLE owners (platform TEXT NOT NULL, user_id TEXT NOT NULL, label TEXT, paired_at TEXT NOT NULL DEFAULT (datetime('now')), role TEXT NOT NULL DEFAULT 'owner', PRIMARY KEY (platform, user_id));
+      CREATE TABLE pairing_codes (code TEXT PRIMARY KEY, platform TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), used_at TEXT, role TEXT NOT NULL DEFAULT 'owner');
+      INSERT INTO pairing_codes (code, platform) VALUES ('a1b2c3d4', 'telegram');
+      INSERT INTO pairing_codes (code, platform, role) VALUES ('e5f6a7b8', 'telegram', 'member');
+    `)
+    old.close()
+    const o = new Owners(openDb(path))
+    expect(o.claim('telegram', 'a1b2c3d4', 111)).toBe(true)
+    // An /invite from before could not be claimed once the owner had paired,
+    // and still cannot.
+    expect(o.claim('telegram', 'e5f6a7b8', 222)).toBe(false)
+    expect(o.claim('telegram', o.invite('telegram', 'member'), 222)).toBe(true)
   })
 })
 

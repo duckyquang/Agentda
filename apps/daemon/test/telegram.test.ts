@@ -118,7 +118,7 @@ describe('telegram bridge access control', () => {
 
   it('a member’s typed yes leaves the card open, since typing is no way around the button', async () => {
     const h = harness({ paired: 111 })
-    h.owners.claim('telegram', h.owners.mintCode('telegram', 'member'), 222)
+    h.owners.claim('telegram', h.owners.invite('telegram', 'member'), 222)
     h.bridge.bot.api.config.use(async () => ({ ok: true as const, result: {} as any }))
     void h.queue.request(
       { bot: 'chief', chat: '42', tool: 'mcp__email__email_send', input: { to: 'a@b.c' } },
@@ -157,7 +157,7 @@ describe('telegram bridge access control', () => {
 
   it('a member’s /invite is turned away with the role it needs, and never reaches the command handler', async () => {
     const h = harness({ paired: 111 })
-    h.owners.claim('telegram', h.owners.mintCode('telegram', 'member'), 222)
+    h.owners.claim('telegram', h.owners.invite('telegram', 'member'), 222)
     const sent: string[] = []
     h.bridge.bot.api.config.use(async (_prev, method, payload: any) => {
       if (method === 'sendMessage') sent.push(payload.text)

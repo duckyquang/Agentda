@@ -918,7 +918,8 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     const role = args.trim() === 'approver' ? 'approver' : args.trim() === 'owner' ? 'owner' : 'member'
     // On the platform it was asked on: pairing is per platform.
     return reply(
-      `Invite code for a ${role} on ${from.platform}: ${owners.mintCode(from.platform, role)}\n` +
+      `Invite code for a ${role} on ${from.platform}: ${owners.invite(from.platform, role)}\n` +
+        `It works once, for ${Owners.INVITE_TTL_MS / 3_600_000} hours: they send it to the bot from their own account.\n` +
         (role === 'member'
           ? 'They will be able to talk to the bots. Their taps will not count as approvals.'
           : 'They will be able to answer approval cards, and every decision will be recorded under their name.'),

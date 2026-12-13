@@ -859,7 +859,11 @@ const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
 // what a step shows is the last bot's, and what is chosen there would land
 // on this one. A check changes no bot, and answers with this one's status.
 const setupPath = (p = '') => {
-  if (p && p !== '/check' && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
+  if (p && p !== '/check' && st?.assistant && st.assistant.id !== bot) {
+    // Read again, so a moment is enough when the last read failed.
+    refreshSoon()
+    throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
+  }
   return `/api/setup${p}?bot=${encodeURIComponent(bot)}`
 }
 let firstRun = false
@@ -1883,6 +1887,9 @@ function renderThread(data) {
 }
 
 function clearThread() {
+  // Not drawn, the thread is read again instead: cleared here, it would lose
+  // the note that its read failed, and the way to try again.
+  if (drawn !== bot) return void reload()
   const keep = [...openCards().map((c) => c.el), ...(running ? [running.el] : [])]
   for (const [id, c] of cards) if (c.done) cards.delete(id)
   for (const [id, t] of turns) if (t !== running) turns.delete(id)
@@ -2975,8 +2982,8 @@ async function switchTo(b, { toCard = false } = {}) {
   // The old bot's thread, cards and turn leave the page now, and no thread is
   // drawn till this one's is read. clearThread() keeps open cards and the
   // running turn, which here are the old bot's.
-  renderThread({})
   drawn = null
+  renderThread({})
   chatsSoon()
   await reload()
 }

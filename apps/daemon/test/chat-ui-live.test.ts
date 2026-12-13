@@ -3070,6 +3070,27 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect.poll(() => page.locator('#bot-model').textContent()).toBe('Not set up yet')
     })
 
+    it('reads a bot’s status again when a change is refused for want of it, so the change can be made a moment later', async () => {
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('scout').click()
+      await page.locator('#list .note.bad').waitFor()
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      await local.getByText('The bot you chose has not loaded yet: wait a moment, or reload the page', { exact: true }).waitFor()
+      await expect.poll(() => page.locator('#bot-model').textContent()).toBe('Not set up yet')
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      await expect.poll(() => bots.find((b) => b.id === 'scout')?.provider).toBe('ollama')
+    })
+
     it('keeps the New bot form open when a switch begun before it lands', async () => {
       await add(persona('aria', 'Aria'))
       const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
@@ -3104,6 +3125,34 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       status.go()
       await expect.poll(() => page.locator('#empty').isVisible()).toBe(true)
       expect(await page.locator('#empty-text').textContent()).toBe(`${iso('Aria')} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`)
+    })
+
+    it('shows no empty state under a bot made again with the name of one removed while in view, when its status could not be read', async () => {
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      // Gone, and the assistant's thread it went back to could not be read.
+      await page.route(
+        (url) => url.pathname === `/api/chat/${BOT}`,
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      remove('dev')
+      await page.locator('#thread-failed').waitFor()
+      // Made again in the control panel, and chosen from the list once the page has it.
+      const again = page.waitForResponse(
+        async (r) => new URL(r.url()).pathname === '/api/chats' && ((await r.json()) as { bots: { id: string }[] }).bots.some((b) => b.id === 'dev'),
+      )
+      await add(persona('dev', 'Dev'))
+      await again
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await expect.poll(() => page.locator('#thread-failed').textContent()).toBe('The status could not be read.Try again')
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#empty').isVisible()]).toEqual(['Dev', false])
     })
 
     it('names a bot removed after it was chosen and before its thread came, though the New bot form was opened meanwhile', async () => {
@@ -3161,6 +3210,25 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
       await choose('dev')
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {
+      await add(persona('dev', 'Dev'))
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      await page.getByRole('button', { name: 'New chat' }).click()
+      const sheet = page.getByRole('dialog', { name: `Start a new chat with ${iso('Dev')}?` })
+      await sheet.getByRole('button', { name: 'Start new chat' }).click()
+      await sheet.waitFor({ state: 'hidden' })
+      await expect.poll(() => page.locator('#empty').isVisible()).toBe(true)
+      expect([await page.locator('#thread-failed').count(), chatLog.list('dev', 'desktop:dev')]).toEqual([0, []])
     })
 
     it('says so when the thread of a bot chosen back mid-switch could not be read, and reads it when that bot is chosen again', async () => {

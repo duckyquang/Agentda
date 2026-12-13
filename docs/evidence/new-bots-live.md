@@ -179,6 +179,11 @@ prompt tells the model that sending pauses for the person's approval and to make
 and wait, and that run's reasoning leaned on it: "the action itself will require
 approval".
 
+Later that morning the shipped prompt made the call in 9 more of 30 runs: 16 of 60 in all
+at `bad031a`, nearer one run in four than one in five. At that rate 9 refusals in a row
+come up about one time in sixteen, still within chance. Three changes to the wording were
+tried against it, and none ships: [harm-line-live.md](harm-line-live.md).
+
 ## 5. Cards and the audit log
 
 Over the 17 runs of sections 2 and 3, 66 cards, all denied, and 75 calls allowed, all

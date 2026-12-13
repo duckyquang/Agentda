@@ -658,9 +658,10 @@ describe.runIf(live)('desktop UI in a real browser', () => {
       await expect(settled).resolves.toMatchObject({ decision: 'allow' })
       await drawn()
       release()
+      // In the daemon's words for a typed answer that came too late.
       await expect.poll(last).toEqual([
         ['msg', 'Approved — mcp__email__email_send.'],
-        ['msg sys', 'too late — that card was already answered, ran out of time or was withdrawn, so this answer was not used'],
+        ['msg sys', 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used'],
       ])
       await page.unroute('**/api/approve', hold)
     }
@@ -714,14 +715,21 @@ describe.runIf(live)('desktop UI in a real browser', () => {
       await route.continue()
     })
     const asked = sent.length
+    const shown = () => page.locator('#view .msg').allTextContents()
+    const from = (await shown()).length
     await page.fill('#text', 'yes')
     await page.click('#composer button.primary')
     await posted
     // Its time runs out while the answer is on its way.
     queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
     await settled
+    await drawn()
     release()
-    await page.locator('.msg.sys', { hasText: 'that card was answered, ran out of time or was withdrawn before this reached it' }).waitFor({ timeout: 10_000 })
+    await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual([
+      'yes',
+      'Denied — mcp__email__email_send.',
+      'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used',
+    ])
     expect(sent.length).toBe(asked)
     // Back in the box, to send again or change.
     expect(await page.inputValue('#text')).toBe('yes')

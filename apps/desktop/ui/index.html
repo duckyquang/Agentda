@@ -279,8 +279,9 @@ function wireCards() {
 
 // Not settled by this answer: something settled the card first, and that may
 // have been a yes given elsewhere, so this says the answer was not used, not
-// how the card ended.
-const TOO_LATE = 'too late — that card was already answered, ran out of time or was withdrawn, so this answer was not used'
+// how the card ended. In the words the daemon gives a typed or spoken answer
+// that came too late (apps/daemon/src/api.ts), since it is the same thing.
+const TOO_LATE = 'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used'
 
 async function decide(id, decision) {
   // The inbox shows cards from every bot, so the note goes in the thread the

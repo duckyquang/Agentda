@@ -916,14 +916,15 @@ describe.runIf(live)('work a webhook turn hands to another bot', () => {
     await idle('keeper')
   }, 60_000)
 
-  // chief hands to lead, so lead's next webhook turn runs in chief's thread,
-  // and the work that turn hands keeper waits behind keeper's own turn:
-  // nothing runs in chief's thread meanwhile, and chief is idle.
+  // lead's webhook turn runs in lead's own thread, and the work it hands
+  // keeper waits behind keeper's own turn. lead stays busy until keeper has
+  // answered, so its thread can't be started over meanwhile. The count of
+  // hops on their way is what holds a chat bridge's /new, which checks no
+  // bot's queue.
   it('will not start a thread over while work handed on in it waits for the next bot', async () => {
-    autoBot('chief')
-    expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
-    expect((await d().api('POST', '/api/send', { bot: 'chief', text: 'file the report' })).status).toBe(202)
-    await idle('chief', 'lead', 'keeper')
+    // Started over first, so keeper's card there names the work handed on,
+    // not the mark the first case left on keeper's conversation in it.
+    expect((await d().api('DELETE', '/api/chat/lead')).status).toBe(200)
     expect((await d().api('POST', '/api/send', { bot: 'keeper', text: 'wait for it' })).status).toBe(202)
     await until(() => (held.length ? true : undefined), 30_000, 'keeper’s held reply')
     const from = d().seen.length
@@ -931,8 +932,7 @@ describe.runIf(live)('work a webhook turn hands to another bot', () => {
       expect((await fire('lead', 'gh', { title: 'Sam: the login page is down' })).status).toBe(202)
       const handed = () => d().seen.slice(from).some((e) => e.event === 'message-out' && e.data.text.endsWith('handing this to keeper'))
       await until(() => (handed() ? true : undefined), 30_000, 'the handoff to keeper')
-      expect(await busy('chief')).toBe(false)
-      expect(await d().api('DELETE', '/api/chat/chief')).toEqual({
+      expect(await d().api('DELETE', '/api/chat/lead')).toEqual({
         status: 409,
         body: { error: 'a reply is still in progress: start a new conversation when it has finished' },
       })
@@ -940,10 +940,10 @@ describe.runIf(live)('work a webhook turn hands to another bot', () => {
       held.shift()!()
     }
     const card = await until(() => d().seen.slice(from).find((e) => e.event === 'approval' && e.data.bot === 'keeper')?.data, 30_000, 'keeper’s card')
-    expect(card).toMatchObject({ chat: 'desktop:chief', reason: OUTSIDE.task })
+    expect(card).toMatchObject({ chat: 'desktop:lead', reason: OUTSIDE.task })
     await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
     await idle('lead', 'keeper')
-    expect((await d().api('DELETE', '/api/chat/chief')).status).toBe(200)
+    expect((await d().api('DELETE', '/api/chat/lead')).status).toBe(200)
   }, 60_000)
 })
 

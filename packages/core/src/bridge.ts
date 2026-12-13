@@ -248,12 +248,14 @@ export class Bridge {
 
   // A button press. The security-critical check is the same everywhere: it is
   // only an approval if the person pressing it is allowed to approve — which,
-  // once a team exists, is narrower than being paired at all.
-  decide(userId: string | undefined, data: string): { ok: boolean; text: string } {
+  // once a team exists, is narrower than being paired at all. A refused press
+  // leaves the card open, so the platform must leave its buttons alone too and
+  // tell only the one who pressed.
+  decide(userId: string | undefined, data: string): { ok: boolean; text: string; refused?: boolean } {
     if (!userId || !this.host.owners.canApprove(this.platform, userId)) {
       const paired = !!userId && this.host.owners.isOwner(this.platform, userId)
       this.host.logDropped(String(userId ?? 'unknown'), `button press from ${paired ? 'someone who may not approve' : 'a stranger'} on ${this.platform}`)
-      return { ok: false, text: paired ? 'You can talk to these bots, but you cannot approve their actions.' : 'Not your bot.' }
+      return { ok: false, refused: true, text: paired ? 'You can talk to these bots, but you cannot approve their actions.' : 'Not your bot.' }
     }
     const [action, id] = data.split(':')
     const decision = action === 'ok' ? 'allow' : 'deny'

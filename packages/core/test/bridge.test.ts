@@ -114,11 +114,14 @@ describe('bridge rules, shared by every platform', () => {
     await new Promise((r) => setImmediate(r))
     const id = h.queue.open()[0].id
 
-    expect(h.bridge.decide('U999', `ok:${id}`)).toMatchObject({ ok: false, text: 'Not your bot.' })
+    // Refused, so the card is still open and keeps its buttons.
+    expect(h.bridge.decide('U999', `ok:${id}`)).toEqual({ ok: false, refused: true, text: 'Not your bot.' })
     expect(h.queue.pendingCount()).toBe(1)
 
     expect(h.bridge.decide('U1', `ok:${id}`)).toMatchObject({ ok: true, text: 'Approved' })
     await expect(pending).resolves.toMatchObject({ decision: 'allow', source: 'human-tap' })
+    // Answered already, which is not a refusal: this card closes.
+    expect(h.bridge.decide('U1', `ok:${id}`)).toEqual({ ok: false, text: 'Already resolved' })
   })
 
   it('routes commands, card answers, and addressed messages', async () => {
@@ -202,7 +205,7 @@ describe('a team, where being paired is not the same as being allowed to approve
     expect(await h.bridge.authenticate('U1', 'hello', h.reply)).toBe(true)
     // They cannot answer for them.
     const verdict = h.bridge.decide('U1', `ok:${id}`)
-    expect(verdict.ok).toBe(false)
+    expect(verdict).toMatchObject({ ok: false, refused: true })
     expect(verdict.text).toMatch(/cannot approve/)
     expect(h.queue.pendingCount()).toBe(1)
     h.queue.denyAll()

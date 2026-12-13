@@ -14,9 +14,11 @@ that matters is not who can chat — it is whose tap counts as an approval.
 The first person to pair is an owner, so nothing changes for one person. Everyone paired
 before roles existed stays an owner too.
 
-A member's tap is refused with a message saying so. Typing "yes" at a card doesn't answer
-it either, or the button would be guarded and the keyboard would not: the card stays open,
-and the words are taken as an ordinary message.
+A member's tap is refused with a note only they see, and the card keeps its buttons for
+someone who may answer it. A stranger's tap, in a group or channel where they can see the
+card, is refused the same way. Typing "yes" at a card doesn't answer it either, or the button
+would be guarded and the keyboard would not: the card stays open, and the words are taken as
+an ordinary message.
 
 ## Who may run which command
 

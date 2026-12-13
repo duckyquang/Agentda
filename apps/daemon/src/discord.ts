@@ -104,8 +104,8 @@ export function createDiscordBridge(deps: DiscordDeps) {
     // after. Settling the queue is in-process, so nothing is being stalled.
     await interaction.deferUpdate().catch(() => {})
     const verdict = bridge.decide(interaction.user.id, interaction.customId)
-    if (!verdict.ok && verdict.text === 'Not your bot.') {
-      await interaction.followUp({ content: 'Not your bot — only the paired owner can approve.', ephemeral: true }).catch(() => {})
+    if (verdict.refused) {
+      await interaction.followUp({ content: verdict.text, ephemeral: true }).catch(() => {})
       return
     }
     await interaction.message

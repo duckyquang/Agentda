@@ -96,6 +96,10 @@ export function createSlackBridge(deps: SlackDeps) {
       await ack()
       const b = body as { user: { id: string }; actions: { value: string }[]; channel?: { id: string }; message?: { ts: string } }
       const verdict = bridge.decide(b.user.id, b.actions[0].value)
+      if (verdict.refused) {
+        await client.chat.postEphemeral({ channel: b.channel?.id ?? '', user: b.user.id, text: verdict.text }).catch(() => {})
+        return
+      }
       if (b.channel?.id && b.message?.ts) {
         await client.chat
           .update({
@@ -104,11 +108,6 @@ export function createSlackBridge(deps: SlackDeps) {
             text: `Approval ${verdict.ok ? verdict.text.toLowerCase() : 'already resolved'}`,
             blocks: [],
           })
-          .catch(() => {})
-      }
-      if (!verdict.ok && verdict.text === 'Not your bot.') {
-        await client.chat
-          .postEphemeral({ channel: b.channel?.id ?? '', user: b.user.id, text: 'Not your bot — only the paired owner can approve.' })
           .catch(() => {})
       }
     })

@@ -6,8 +6,9 @@ import { ChannelType, Events, MessageReferenceType } from 'discord.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createDiscordBridge } from '../src/discord'
 
-// SYNTHETIC: a made-up owner, messages and channel, handed straight to the
-// bridge's listener and transport. Nothing logs in, so nothing reaches Discord.
+// SYNTHETIC: made-up people, messages, button presses and channel, handed
+// straight to the bridge's listeners and transport. Nothing logs in, so
+// nothing reaches Discord.
 let dir: string
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'agentda-dc-'))
@@ -19,11 +20,12 @@ function harness() {
   const db = openDb(join(dir, `dc${n++}.db`))
   const owners = new Owners(db)
   owners.claim('discord', owners.mintCode('discord'), 'U1')
+  const queue = new ApprovalQueue(db, {})
   const outside: (string | undefined)[] = []
   const d = createDiscordBridge({
     token: 'fake-token-for-tests',
     owners,
-    queue: new ApprovalQueue(db, {}),
+    queue,
     personas: () => [{ id: 'chief' } as any],
     onMessage: async (_p, _chat, _text, _reply, from) => void outside.push(from.outside),
     onCommand: async () => {},
@@ -41,7 +43,7 @@ function harness() {
     messages: { fetch: async () => ({ edit: async (body: { content: string }) => void edited.push(body.content) }) },
   }
   d.client.channels.fetch = (async () => channel) as any
-  return { d, outside, sent, edited }
+  return { d, owners, queue, outside, sent, edited }
 }
 
 describe('discord bridge', () => {
@@ -72,6 +74,33 @@ describe('discord bridge', () => {
     expect(sent.length).toBe(3)
     expect(edited.at(-1)!.length).toBeLessThanOrEqual(1900)
     expect(edited.at(-1)).toMatch(/^chief is working on it…\n· mcp__files__read\n[^]*\n… \(cut short\)$/)
+    await d.client.destroy()
+  })
+
+  it('leaves a card as it was when someone who may not approve presses it, and tells only them why', async () => {
+    const { d, owners, queue } = harness()
+    owners.claim('discord', owners.invite('discord', 'member'), 'U3')
+    void queue.request({ bot: 'chief', chat: 'C1', tool: 'Write', input: {} }, { mode: 'ask', grants: ['*'], autoApprove: [], alwaysAsk: [] })
+    await new Promise((r) => setImmediate(r))
+    const [listener] = d.client.listeners(Events.InteractionCreate)
+    const notes: string[] = []
+    const cards: string[] = []
+    const press = (user: string) =>
+      listener({
+        isButton: () => true,
+        deferUpdate: async () => {},
+        user: { id: user },
+        customId: `ok:${queue.open()[0].id}`,
+        followUp: async (m: { content: string; ephemeral: boolean }) => void notes.push(`${m.ephemeral ? 'to them alone' : 'to everyone'}: ${m.content}`),
+        message: { content: 'approval card', edit: async (m: { content: string }) => void cards.push(m.content) },
+      })
+    await press('U9')
+    await press('U3')
+    expect(cards).toEqual([])
+    expect(notes).toEqual(['to them alone: Not your bot.', 'to them alone: You can talk to these bots, but you cannot approve their actions.'])
+    expect(queue.pendingCount()).toBe(1)
+    await press('U1')
+    expect(cards).toEqual(['approval card\n\n✓ approved'])
     await d.client.destroy()
   })
 })

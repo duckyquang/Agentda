@@ -73,7 +73,7 @@ export function createBridge(deps: TelegramDeps) {
   bot.on('callback_query:data', async (ctx) => {
     const verdict = bridge.decide(ctx.from?.id === undefined ? undefined : String(ctx.from.id), ctx.callbackQuery.data)
     await ctx.answerCallbackQuery({ text: verdict.text })
-    if (verdict.text === 'Not your bot.') return
+    if (verdict.refused) return
     // Edit the card so the buttons can't be pressed twice and the outcome is visible.
     await ctx
       .editMessageText(`${ctx.callbackQuery.message?.text ?? 'Approval'}\n\n${verdict.ok ? (verdict.text === 'Approved' ? '✓ approved' : '✗ denied') : '(already resolved)'}`)

@@ -121,6 +121,23 @@ describe('telegram bridge access control', () => {
     await expect(pending).resolves.toMatchObject({ decision: 'deny' })
   })
 
+  it('a member’s tap is refused with a note to them alone, and the card keeps its buttons for someone who may answer it', async () => {
+    const h = harness({ paired: 111 })
+    h.owners.claim('telegram', h.owners.invite('telegram', 'member'), 222)
+    void h.queue.request({ bot: 'chief', chat: '42', tool: 'Write', input: {} }, { mode: 'ask', grants: ['*'], autoApprove: [], alwaysAsk: [] })
+    await new Promise((r) => setImmediate(r))
+    const calls: string[] = []
+    h.bridge.bot.api.config.use(async (_prev, method, payload: any) => {
+      calls.push(`${method}: ${payload.text}`)
+      return { ok: true as const, result: true as any }
+    })
+    await h.bridge.bot.handleUpdate(callbackUpdate(222, `ok:${h.queue.open()[0].id}`) as any)
+    // No editMessageText, which would drop the keyboard and say the card was answered.
+    expect(calls).toEqual(['answerCallbackQuery: You can talk to these bots, but you cannot approve their actions.'])
+    expect(h.queue.pendingCount()).toBe(1)
+    h.queue.denyAll()
+  })
+
   it('a member’s typed yes leaves the card open, since typing is no way around the button', async () => {
     const h = harness({ paired: 111 })
     h.owners.claim('telegram', h.owners.invite('telegram', 'member'), 222)

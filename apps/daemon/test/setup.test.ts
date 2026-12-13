@@ -927,10 +927,10 @@ describe('POST /api/setup/bot', () => {
 
   it('copies the chain and model of the bot ?bot= names, the default bot’s when it names none, and refuses one that is gone', async () => {
     const h = await harness()
-    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['xai-api', 'openai-api'], model: 'grok-3' })
+    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['xai-api', 'ollama'], model: 'grok-3', packs: ['github'] })
     expect((await h.call('POST', '/api/setup/bot?bot=dev', { name: 'Coach' })).body).toEqual({ ok: true, id: 'coach', name: 'Coach' })
     const coach = loadPersona(join(h.botsDir, 'coach'))
-    expect(coach).toMatchObject({ providers: [{ provider: 'xai-api' }, { provider: 'openai-api' }], model: 'grok-3' })
+    expect(coach).toMatchObject({ providers: [{ provider: 'xai-api' }, { provider: 'ollama' }], model: 'grok-3', packs: shipped.packs })
     // No words: the shipped prompt, renamed.
     expect(coach.prompt).toBe(pagePrompt(prompt, 'Coach', ''))
     expect((await h.call('POST', '/api/setup/bot', { name: 'Scout' })).body).toEqual({ ok: true, id: 'scout', name: 'Scout' })
@@ -1050,6 +1050,20 @@ describe('POST /api/setup/bot', () => {
       status: 400,
       body: { error: 'you already have a bot called Zo\u{EB}: pick another name', kind: 'invalid', field: 'name' },
     })
+    await h.close()
+  })
+
+  // Failing over onto a metered provider is the opt-in of the bot it was set
+  // on, and the copy is by name, which loses a mark made by hand.
+  it('copies a chain only up to the first metered provider it would fail over to', async () => {
+    const h = await harness()
+    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['xai-api', 'openai-api', 'ollama'], allowMeteredFailover: true })
+    mkdirSync(join(h.botsDir, 'local'))
+    writeFileSync(join(h.botsDir, 'local', 'bot.toml'), 'id = "local"\nname = "Local"\nproviders = [{ provider = "claude" }, { provider = "ollama", metered = true }]\n')
+    expect((await h.call('POST', '/api/setup/bot?bot=dev', { name: 'Coach' })).body.id).toBe('coach')
+    expect((await h.call('POST', '/api/setup/bot?bot=local', { name: 'Near' })).body.id).toBe('near')
+    expect(loadPersona(join(h.botsDir, 'coach'))).toMatchObject({ providers: [{ provider: 'xai-api', metered: true }], allowMeteredFailover: false })
+    expect(loadPersona(join(h.botsDir, 'near')).providers).toEqual([{ provider: 'claude', metered: false }])
     await h.close()
   })
 })

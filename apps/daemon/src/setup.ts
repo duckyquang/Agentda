@@ -402,8 +402,12 @@ export class Setup {
 
   // Everything but the name and the words comes from the repo's bots/assistant,
   // which is the bot that was measured: its packs, its gate lists, Ask mode.
-  // The model is the bot in view's. Everything is checked before anything is
-  // written, and nothing here waits, so a second submit meets the first's name.
+  // The model is the bot in view's, and so is its chain of providers, up to
+  // the first metered one it would fail over to: failing over onto a metered
+  // provider is the bot in view's opt-in, not this one's, and the chain is
+  // copied by name, which loses a mark made by hand. Everything is checked
+  // before anything is written, and nothing here waits, so a second submit
+  // meets the first's name.
   newBot(from: string | undefined, body: unknown): { ok: true; id: string; name: string } {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse('send a name, and what the bot should do', { kind: 'invalid' })
     const extra = Object.keys(body).find((k) => k !== 'name' && k !== 'instructions')
@@ -414,10 +418,11 @@ export class Setup {
     const name = this.checkName(rawName)
     const words = this.checkWords(instructions)
     const shipped = loadPersona(this.deps.shipped)
+    const metered = base.providers.findIndex((x, i) => i > 0 && x.metered)
     const p = this.deps.create({
       id: this.freeId(name),
       name,
-      providers: base.providers.map((x) => x.provider),
+      providers: base.providers.slice(0, metered < 0 ? undefined : metered).map((x) => x.provider),
       ...(base.model && { model: base.model }),
       packs: shipped.packs,
       autoApprove: shipped.policy.autoApprove,

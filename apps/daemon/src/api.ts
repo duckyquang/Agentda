@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { amendmentReason, parseApprovalReply, safeMemoryName } from '@agentda/core'
 import type { ApprovalQueue, ApprovalRequest, ChatMessage, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec, RoutineRun } from '@agentda/core'
+import type { Schedule } from './schedule'
 import type { Setup } from './setup'
 
 // An open approval as a page is shown it. replaces: what the memory file a
@@ -39,6 +40,9 @@ export interface ApiDeps {
   send: (botId: string, text: string, opts?: { literal?: boolean; clientId?: string; card?: string }) => void
   // The setup page's routes. Optional so a client built before it constructs.
   setup?: Setup
+  // The chat page's Scheduled view, under the setup routes: the bot in view's
+  // routines, and the morning brief to turn on, move, remove or run now.
+  schedule?: Schedule
   // A bot's desktop thread as the daemon logged it. busy: a turn of this bot
   // runs or waits, in any chat. running: the turn under way in this thread,
   // if any, with its tool steps, the text streamed so far, the seq of the
@@ -296,6 +300,14 @@ export class ControlApi {
             return void json(200, await setup.use(String(body.provider ?? ''), body.model ? String(body.model) : undefined, bot))
           }
           if (req.method === 'POST' && path === '/bot') return void json(200, setup.newBot(bot, await readBody(req)))
+          const sched = /^\/schedule(?:\/([\w-]+)(\/run)?)?$/.exec(path)
+          if (sched && this.deps.schedule) {
+            const [, id, run] = sched
+            if (req.method === 'GET' && !id) return void json(200, this.deps.schedule.list(bot))
+            if (req.method === 'POST' && id && !run) return void json(200, this.deps.schedule.set(bot, id, await readBody(req)))
+            if (req.method === 'DELETE' && id && !run) return void json(200, this.deps.schedule.remove(bot, id))
+            if (req.method === 'POST' && id && run) return void json(200, this.deps.schedule.run(bot, id))
+          }
           if (req.method === 'DELETE' && keyRoute) return void json(200, setup.removeKey(keyRoute[1]))
           if (req.method === 'POST' && path === '/github') return void json(200, await setup.connectGithub(String((await readBody(req)).token ?? '')))
           if (req.method === 'DELETE' && path === '/github') return void json(200, setup.disconnectGithub())

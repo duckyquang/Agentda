@@ -1,17 +1,21 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { decide, loadPersona, withPacks } from '@agentda/core'
+import { decide, installPersona, LATE, loadPersona, loadPersonas, openDb, type Persona, RUN_NOW, withPacks } from '@agentda/core'
 import { connectorPacks } from '@agentda/mcp-connectors'
-import { describe, expect, it } from 'vitest'
-import { canRead } from '../src/schedule'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { canRead, Schedule } from '../src/schedule'
 
-// SYNTHETIC: the GitHub token and the briefer bot are made up. Nothing here
-// starts a server or reaches GitHub: whether a brief could read is for the
-// gate to say, from the bot's policy alone.
+// SYNTHETIC: the GitHub token, the ledger's rows and every bot are made up,
+// but for the shipped assistant and the chief example, which are copied in.
+// The scheduler is a stand-in that runs nothing. Nothing here starts a server
+// or reaches GitHub: whether a brief could read is for the gate to say, from
+// the bot's policy alone.
 
-const assistant = loadPersona(fileURLToPath(new URL('../../../bots/assistant', import.meta.url)))
+const shipped = fileURLToPath(new URL('../../../bots/assistant', import.meta.url))
+const chief = fileURLToPath(new URL('../../../examples/bots/chief', import.meta.url))
+const assistant = loadPersona(shipped)
 // An empty environment, so nothing set in the shell running this gets read.
 const packs = connectorPacks({ command: 'node', args: ['server.ts'] }, undefined, {})
 
@@ -38,5 +42,442 @@ describe('whether a brief has anything to read', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+let root: string
+beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'agentda-schedule-'))
+})
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+// A Monday, at 06:00 UTC.
+const MONDAY = new Date('2026-12-14T06:00:00Z')
+
+// A bots folder and a database of their own, read as the daemon reads them,
+// with GitHub connected, and a scheduler that only keeps what it was asked to
+// run: one run of a routine at a time, as the real one does.
+function harness(from = shipped) {
+  const home = mkdtempSync(join(root, 'home-'))
+  const botsDir = join(home, 'bots')
+  mkdirSync(botsDir)
+  const db = openDb(join(home, 'agentda.db'))
+  const read = () => loadPersonas(botsDir).map((p) => withPacks(p, packs, { GITHUB_TOKEN: 'x' }))
+  let personas: Persona[] = []
+  const reloads: string[] = []
+  const running = new Set<string>()
+  const schedule = new Schedule({
+    personas: () => personas,
+    reload: (bot) => {
+      reloads.push(bot)
+      personas = read()
+    },
+    shipped: from,
+    db,
+    scheduler: {
+      runNow: (p, id) => {
+        if (running.has(`${p.id}/${id}`)) return false
+        running.add(`${p.id}/${id}`)
+        return true
+      },
+      isRunning: (bot, id) => running.has(`${bot}/${id}`),
+    },
+    now: () => MONDAY,
+  })
+  const bot = (id: string, toml: string) => {
+    mkdirSync(join(botsDir, id))
+    writeFileSync(join(botsDir, id, 'bot.toml'), `id = "${id}"\n${toml}`)
+    personas = read()
+  }
+  const install = (template: string) => {
+    installPersona(template, botsDir)
+    personas = read()
+  }
+  const toml = (id: string) => readFileSync(join(botsDir, id, 'bot.toml'), 'utf8')
+  return { schedule, db, bot, install, toml, reloads, running, botsDir }
+}
+
+// The brief as the page leaves it in a bot.toml.
+const brief = (lines: string) => `\n[[routines]]\nid = "morning-brief"\n${lines}reads_only = true\nprompt = "brief me"\n`
+
+// A refusal as the route answers it.
+function refusal(f: () => unknown) {
+  try {
+    f()
+  } catch (err) {
+    const { message, kind, field } = err as Error & { kind?: string; field?: string }
+    return { error: message, ...(kind && { kind }), ...(field && { field }) }
+  }
+  throw new Error('it was not refused')
+}
+
+describe('what the Scheduled view shows', () => {
+  it('offers the brief to a bot with GitHub’s tools until it is set up, shows it on or paused after, and offers it to no other bot', () => {
+    const h = harness()
+    h.install(shipped)
+    h.install(chief)
+    h.bot('scout', 'packs = ["github"]\n')
+    h.bot('on', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "Europe/London"\n')}`)
+    h.bot('paused', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "Europe/London"\nenabled = false\n')}`)
+    h.bot('coder', 'provider = "codex"\npacks = ["github"]\n')
+    h.bot('shipped-coder', `provider = "codex"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\nenabled = false\n')}`)
+    h.bot('plain', 'packs = ["gmail"]\n')
+    const view = (bot: string) => {
+      const { brief, routines } = h.schedule.list(bot)
+      return [brief.state, brief.canRead, routines.map((r) => [r.id, r.editable])]
+    }
+    // As shipped it is offered, and not listed as a routine.
+    expect(view('assistant')).toEqual(['offer', true, []])
+    expect(view('scout')).toEqual(['offer', true, []])
+    expect(view('on')).toEqual(['on', true, [['morning-brief', true]]])
+    expect(view('paused')).toEqual(['paused', true, [['morning-brief', true]]])
+    // Codex runs no GitHub tools, so as shipped it is nothing at all there.
+    expect(view('coder')).toEqual(['none', false, []])
+    expect(view('shipped-coder')).toEqual(['none', false, []])
+    expect(view('plain')).toEqual(['none', false, []])
+    // A routine of its own that only shares the brief's id.
+    expect(view('chief')).toEqual(['none', false, [['morning-brief', false]]])
+    expect(h.schedule.list('chief').quietHours).toEqual({ start: 23, end: 7 })
+    expect(h.schedule.list('scout').quietHours).toBeNull()
+    expect(h.schedule.list('scout').zone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone)
+  })
+
+  // With TZ empty, or a zone Intl doesn't know, Node keeps the clock in UTC
+  // and names it Etc/Unknown, or nothing.
+  it('says a routine with no zone of its own runs in UTC when this computer’s zone has no name', () => {
+    const h = harness()
+    h.bot('scout', 'packs = ["github"]\n')
+    const was = process.env.TZ
+    try {
+      for (const tz of ['', 'Nowhere/Land']) {
+        process.env.TZ = tz
+        expect(h.schedule.list('scout').zone, tz).toBe('UTC')
+      }
+    } finally {
+      if (was === undefined) delete process.env.TZ
+      else process.env.TZ = was
+    }
+  })
+
+  it('says a routine’s time and days when the form can, and leaves a cron it can’t to be shown as it is', () => {
+    const h = harness()
+    const crons = [
+      ...['0 8 * * 1-5', '30 7 * * *', '5 18 * * 0,6', '0 9 * * 5-7', '0 9 * * 7,1', '0 9 * * 0-7'],
+      ...['*/15 9 * * *', '0 9-17 * * 1-5', '0 9 1 * *', '0 9 * 1 *', '0 5 * * * *', '0 9 * * MON', '0 9 * * 5-2', '60 9 * * *', '0 24 * * *'],
+    ]
+    h.bot('chief', crons.map((cron, i) => `\n[[routines]]\nid = "r${i}"\ncron = "${cron}"\nprompt = "p"\n`).join(''))
+    const { routines } = h.schedule.list('chief')
+    expect(routines.map((r) => [r.cron, r.time, r.days])).toEqual([
+      ['0 8 * * 1-5', '08:00', [1, 2, 3, 4, 5]],
+      ['30 7 * * *', '07:30', [0, 1, 2, 3, 4, 5, 6]],
+      ['5 18 * * 0,6', '18:05', [0, 6]],
+      ['0 9 * * 5-7', '09:00', [0, 5, 6]],
+      ['0 9 * * 7,1', '09:00', [0, 1]],
+      ['0 9 * * 0-7', '09:00', [0, 1, 2, 3, 4, 5, 6]],
+      ['*/15 9 * * *', null, null],
+      ['0 9-17 * * 1-5', null, null],
+      ['0 9 1 * *', null, null],
+      ['0 9 * 1 *', null, null],
+      // Every hour at five past, to the second.
+      ['0 5 * * * *', null, null],
+      ['0 9 * * MON', null, null],
+      ['0 9 * * 5-2', null, null],
+      ['60 9 * * *', null, null],
+      ['0 24 * * *', null, null],
+    ])
+    // None has a zone of its own, nor is any the brief, or recorded.
+    expect(routines.map((r) => [r.tz, r.editable, r.recorded])).toEqual(crons.map(() => [null, false, false]))
+  })
+
+  it('lets the page change only the brief, and says which routines were recorded', () => {
+    const h = harness()
+    h.bot(
+      'scout',
+      'packs = ["github"]\n\n[[routines]]\nid = "digest"\ncron = "0 9 * * 1"\nreads_only = true\nprompt = "p"\n\n[[routines]]\nid = "pay"\ncron = "0 9 * * 1"\nprompt = "p"\nsteps = "pay.toml"\n',
+    )
+    expect(h.schedule.list('scout').routines.map((r) => [r.id, r.editable, r.recorded])).toEqual([
+      ['digest', false, false],
+      ['pay', false, true],
+    ])
+  })
+
+  it('says when each routine runs next, in its own zone, and nothing for one that is off or can’t be read', () => {
+    const h = harness()
+    const routine = (id: string, cron: string, tz: string, enabled = true) => `\n[[routines]]\nid = "${id}"\ncron = "${cron}"\ntz = "${tz}"\nprompt = "p"\nenabled = ${enabled}\n`
+    h.bot(
+      'chief',
+      routine('london', '0 8 * * 1-5', 'Europe/London') +
+        routine('york', '0 8 * * 1-5', 'America/New_York') +
+        routine('off', '0 8 * * 1-5', 'UTC', false) +
+        routine('garbled', 'every morning', 'UTC') +
+        routine('nowhere', '0 8 * * *', 'Mars/Base'),
+    )
+    expect(h.schedule.list('chief').routines.map((r) => r.next)).toEqual(['2026-12-14T08:00:00.000Z', '2026-12-14T13:00:00.000Z', null, null, null])
+  })
+
+  it('tells how a routine last ran, whether late or asked for, from the newest row the ledger has for it', () => {
+    const h = harness()
+    h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\n')}`)
+    const last = () => h.schedule.list('scout').routines[0].last
+    expect(last()).toBeNull()
+    const row = h.db.prepare('INSERT INTO routine_runs (bot, routine, occurrence, ran_at, status, detail) VALUES (?, ?, ?, ?, ?, ?)')
+    row.run('scout', 'morning-brief', '2026-12-11T08:00:00.000Z', '2026-12-11 09:12:00', 'done', LATE.asleep)
+    expect(last()).toEqual({ occurrence: '2026-12-11T08:00:00.000Z', status: 'done', detail: LATE.asleep, ranAt: '2026-12-11T09:12:00.000Z', late: 'asleep' })
+    // Written later, but it ran earlier; and other routines' and bots' rows.
+    row.run('scout', 'morning-brief', '2026-12-10T08:00:00.000Z', '2026-12-10 08:00:00', 'done', null)
+    row.run('scout', 'digest', '2026-12-12T08:00:00.000Z', '2026-12-12 08:00:00', 'done', RUN_NOW)
+    row.run('other', 'morning-brief', 'run-now:2026-12-12T08:00:00.000Z', '2026-12-12 08:00:00', 'done', RUN_NOW)
+    expect(last()?.occurrence).toBe('2026-12-11T08:00:00.000Z')
+    row.run('scout', 'morning-brief', '2026-12-12T08:00:00.000Z', '2026-12-12 08:31:00', 'done', LATE.stopped)
+    expect(last()).toMatchObject({ status: 'done', late: 'stopped' })
+    row.run('scout', 'morning-brief', 'run-now:2026-12-12T10:15:00.000Z', '2026-12-12 10:15:00', 'done', RUN_NOW)
+    expect(last()).toEqual({ occurrence: 'run-now:2026-12-12T10:15:00.000Z', status: 'done', detail: RUN_NOW, ranAt: '2026-12-12T10:15:00.000Z', manual: true })
+    // Two in the same second: the one written last. Asked for, whatever came
+    // of it.
+    row.run('scout', 'morning-brief', 'run-now:2026-12-12T10:15:30.000Z', '2026-12-12 10:15:00', 'skipped', 'soft budget reached: 50 turns per day (estimate)')
+    expect(last()).toMatchObject({ status: 'skipped', manual: true })
+    expect(last()).not.toHaveProperty('late')
+  })
+})
+
+describe('turning the brief on, moving it and pausing it', () => {
+  it('gives a bot without the brief the shipped one, on, at the time and in the zone the page sent', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    const before = h.toml('scout')
+    const view = h.schedule.set('scout', 'morning-brief', { time: '07:30', days: [5, 1, 3], tz: 'Asia/Tokyo', enabled: true })
+    expect(h.reloads).toEqual(['scout'])
+    const ship = assistant.routines.find((r) => r.id === 'morning-brief')!
+    expect(view.brief.state).toBe('on')
+    expect(view.routines).toEqual([
+      {
+        id: 'morning-brief',
+        name: 'Morning brief',
+        cron: '30 7 * * 1,3,5',
+        tz: 'Asia/Tokyo',
+        time: '07:30',
+        days: [1, 3, 5],
+        enabled: true,
+        editable: true,
+        recorded: false,
+        prompt: ship.prompt,
+        running: false,
+        // Wednesday at 07:30 in Tokyo.
+        next: '2026-12-15T22:30:00.000Z',
+        last: null,
+      },
+    ])
+    expect(loadPersona(join(h.botsDir, 'scout')).routines).toEqual([{ ...ship, cron: '30 7 * * 1,3,5', tz: 'Asia/Tokyo', enabled: true }])
+    expect(h.toml('scout').startsWith(before)).toBe(true)
+  })
+
+  it('turns the brief on with no time or days sent at the shipped one’s, on unless told otherwise, and with no zone sent in this computer’s', () => {
+    const h = harness()
+    h.install(shipped)
+    h.bot('scout', 'packs = ["github"]\n')
+    h.bot('later', 'packs = ["github"]\n')
+    const set = (bot: string, body: object) => h.schedule.set(bot, 'morning-brief', body).routines.map((r) => [r.cron, r.tz, r.enabled])
+    // Off, as it shipped, it goes on as a missing one does.
+    expect(set('assistant', { tz: 'Europe/London' })).toEqual([['0 8 * * 1-5', 'Europe/London', true]])
+    expect(set('scout', {})).toEqual([['0 8 * * 1-5', Intl.DateTimeFormat().resolvedOptions().timeZone, true]])
+    expect(h.schedule.set('later', 'morning-brief', { time: '09:00', days: [1], tz: 'UTC', enabled: false }).brief.state).toBe('paused')
+  })
+
+  // Turned on by hand in bot.toml, where it runs in this computer's zone.
+  it('pauses a brief with no zone of its own in this computer’s, so that it isn’t taken for the shipped one, never set up', () => {
+    const h = harness()
+    h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\nenabled = true\n')}`)
+    expect(h.schedule.list('scout').brief.state).toBe('on')
+    const { brief: after, routines } = h.schedule.set('scout', 'morning-brief', { enabled: false })
+    expect([after.state, routines.map((r) => r.tz)]).toEqual(['paused', [Intl.DateTimeFormat().resolvedOptions().timeZone]])
+  })
+
+  it('turns the shipped brief on where it stands in bot.toml, and changes nothing else in the file', () => {
+    const h = harness()
+    h.install(shipped)
+    const before = h.toml('assistant')
+    // No bot named: the default one.
+    const view = h.schedule.set(undefined, 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true })
+    expect(h.toml('assistant')).toBe(before.replace('id = "morning-brief"\n', 'id = "morning-brief"\ntz = "Europe/London"\n').replace('enabled = false', 'enabled = true'))
+    expect(view.brief).toEqual({ state: 'on', canRead: true })
+    expect(h.reloads).toEqual(['assistant'])
+  })
+
+  it('pauses and resumes the brief with its zone kept, and moves its time or its days alone', () => {
+    const h = harness()
+    h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "Europe/London"\n')}`)
+    const set = (body: object) => {
+      const { brief, routines } = h.schedule.set('scout', 'morning-brief', body)
+      return [brief.state, routines[0].cron, routines[0].tz, routines[0].next]
+    }
+    expect(set({ enabled: false })).toEqual(['paused', '0 8 * * 1-5', 'Europe/London', null])
+    expect(set({ enabled: true })).toEqual(['on', '0 8 * * 1-5', 'Europe/London', '2026-12-14T08:00:00.000Z'])
+    expect(set({ time: '06:45' })).toEqual(['on', '45 6 * * 1-5', 'Europe/London', '2026-12-14T06:45:00.000Z'])
+    expect(set({ days: [6, 0] })).toEqual(['on', '45 6 * * 0,6', 'Europe/London', '2026-12-19T06:45:00.000Z'])
+    expect(set({ days: [0, 1, 2, 3, 4, 5, 6], tz: 'America/New_York' })).toEqual(['on', '45 6 * * *', 'America/New_York', '2026-12-14T11:45:00.000Z'])
+    expect(h.reloads).toEqual(['scout', 'scout', 'scout', 'scout', 'scout'])
+  })
+
+  // The scheduler never runs a cron or a zone it can't read, so no run of one
+  // falls in quiet hours. The page shows the cron as it was written.
+  it('turns on a brief whose cron or zone was written by hand past reading, on a bot with quiet hours', () => {
+    const h = harness()
+    h.bot('garbled', `packs = ["github"]\nquiet_hours = { start = 23, end = 7 }\n${brief('cron = "every morning"\ntz = "UTC"\nenabled = false\n')}`)
+    h.bot('nowhere', `packs = ["github"]\nquiet_hours = { start = 23, end = 7 }\n${brief('cron = "0 8 * * *"\ntz = "Mars/Base"\nenabled = false\n')}`)
+    for (const bot of ['garbled', 'nowhere']) {
+      expect(h.schedule.set(bot, 'morning-brief', { enabled: true }).routines.map((r) => [r.enabled, r.next])).toEqual([[true, null]])
+    }
+  })
+
+  it('removes the brief, offers it again, and says it has gone when asked again', () => {
+    const h = harness()
+    h.install(shipped)
+    h.schedule.set('assistant', 'morning-brief', { tz: 'Europe/London', enabled: true })
+    const view = h.schedule.remove('assistant', 'morning-brief')
+    expect([view.brief.state, view.routines]).toEqual(['offer', []])
+    expect(loadPersona(join(h.botsDir, 'assistant')).routines).toEqual([])
+    expect(h.reloads).toEqual(['assistant', 'assistant'])
+    expect(refusal(() => h.schedule.remove('assistant', 'morning-brief'))).toEqual({ error: "There's no morning brief for Assistant any more: reload the page." })
+  })
+
+  it('runs the brief now, paused or on, one run at a time', () => {
+    const h = harness()
+    h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)
+    expect(h.schedule.run('scout', 'morning-brief')).toEqual({ ok: true })
+    expect([...h.running]).toEqual(['scout/morning-brief'])
+    expect(h.schedule.list('scout').routines[0].running).toBe(true)
+    expect(refusal(() => h.schedule.run('scout', 'morning-brief'))).toEqual({ error: "It's running now.", kind: 'running' })
+    expect(h.reloads).toEqual([])
+  })
+})
+
+describe('what the Scheduled view refuses', () => {
+  it('refuses a bot that has gone, any routine but the brief, and anything but its time, days, zone and whether it is on, and writes nothing', () => {
+    const h = harness()
+    h.install(shipped)
+    h.install(chief)
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    h.bot('coder', 'name = "Coder"\nprovider = "codex"\npacks = ["github"]\n')
+    h.bot('shipped-coder', `name = "Shipped Coder"\nprovider = "codex"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\nenabled = false\n')}`)
+    h.bot('plain', 'name = "Plain"\n')
+    // A key in quotes, which a line edit can't find; and routines written
+    // inline, which a table can't follow.
+    h.bot('quoted', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\n"enabled" = false\n')}`)
+    h.bot('inline', 'packs = ["github"]\nroutines = []\n')
+    const bots = ['assistant', 'chief', 'scout', 'coder', 'shipped-coder', 'plain', 'quoted', 'inline']
+    const before = bots.map(h.toml)
+    const ok = { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true }
+    const set = (bot: string, body: unknown, id = 'morning-brief') => refusal(() => h.schedule.set(bot, id, body))
+
+    const ghost = { error: 'there is no bot called ghost any more: reload the page' }
+    expect(refusal(() => h.schedule.list('ghost'))).toEqual(ghost)
+    expect(set('ghost', ok)).toEqual(ghost)
+    expect(refusal(() => h.schedule.remove('ghost', 'morning-brief'))).toEqual(ghost)
+    expect(refusal(() => h.schedule.run('ghost', 'morning-brief'))).toEqual(ghost)
+
+    const own = (name: string) => ({ error: `Only the morning brief is set here. ${name}'s other routines are set in its bot.toml.`, kind: 'custom' })
+    expect(set('chief', ok)).toEqual(own('Chief of Staff'))
+    expect(refusal(() => h.schedule.remove('chief', 'morning-brief'))).toEqual(own('Chief of Staff'))
+    expect(refusal(() => h.schedule.run('chief', 'morning-brief'))).toEqual(own('Chief of Staff'))
+    expect(set('assistant', ok, 'digest')).toEqual(own('Assistant'))
+    expect(refusal(() => h.schedule.run('assistant', 'digest'))).toEqual(own('Assistant'))
+
+    expect(set('assistant', { ...ok, prompt: 'Write my evening brief.' })).toEqual({
+      error: "prompt can't be set here: the page sets the brief's time, days, zone and whether it's on",
+      kind: 'invalid',
+    })
+    expect(set('assistant', { enabled: 'yes' })).toEqual({ error: 'enabled must be true or false', kind: 'invalid' })
+    for (const time of ['8:00', '24:00', '08:60', '0800', 800, null]) {
+      expect(set('assistant', { ...ok, time }), String(time)).toEqual({ error: 'Give a time like 08:00.', field: 'time' })
+    }
+    for (const days of [[], [7], [-1], [1, 1], [1.5], '1-5', null]) {
+      expect(set('assistant', { ...ok, days }), String(days)).toEqual({ error: 'Pick at least one day.', field: 'days' })
+    }
+    for (const tz of ['UTC+5', 'Mars/Base', '', null, ['UTC']]) {
+      expect(set('assistant', { ...ok, tz })).toEqual({ error: `That time zone isn't one this computer knows: ${tz}.` })
+    }
+
+    expect(set('coder', ok)).toEqual({ error: "The morning brief needs GitHub's tools, and Coder doesn't have them." })
+    expect(set('plain', { ...ok, enabled: false })).toEqual({ error: "The morning brief needs GitHub's tools, and Plain doesn't have them." })
+    // As shipped, never set up, it isn't one the bot has, even to pause.
+    expect(set('shipped-coder', { ...ok, enabled: false })).toEqual({ error: "The morning brief needs GitHub's tools, and Shipped Coder doesn't have them." })
+
+    // Missing, or as shipped, never set up.
+    for (const [bot, name] of [
+      ['scout', 'Scout'],
+      ['assistant', 'Assistant'],
+    ]) {
+      const gone = { error: `There's no morning brief for ${name} any more: reload the page.` }
+      expect(refusal(() => h.schedule.remove(bot, 'morning-brief'))).toEqual(gone)
+      expect(refusal(() => h.schedule.run(bot, 'morning-brief'))).toEqual(gone)
+    }
+
+    for (const bot of ['quoted', 'inline']) {
+      expect(set(bot, ok)).toEqual({
+        error: `${join(h.botsDir, bot, 'bot.toml')} would change more than this routine, so nothing was written: make the change in that file by hand`,
+      })
+    }
+
+    expect(bots.map(h.toml)).toEqual(before)
+    expect(h.reloads).toEqual([])
+    expect(h.running.size).toBe(0)
+  })
+
+  it('lets a bot that has lost GitHub’s tools pause and remove its brief, and nothing that leaves it on', () => {
+    const h = harness()
+    h.bot('lost', `name = "Lost"\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\n')}`)
+    const refused = { error: "The morning brief needs GitHub's tools, and Lost doesn't have them." }
+    expect(refusal(() => h.schedule.set('lost', 'morning-brief', { time: '09:00' }))).toEqual(refused)
+    expect(h.schedule.set('lost', 'morning-brief', { enabled: false }).brief.state).toBe('paused')
+    expect(h.schedule.set('lost', 'morning-brief', { time: '09:00' }).routines[0].cron).toBe('0 9 * * 1-5')
+    expect(refusal(() => h.schedule.set('lost', 'morning-brief', { enabled: true }))).toEqual(refused)
+    expect(h.schedule.remove('lost', 'morning-brief').routines).toEqual([])
+  })
+
+  it('says so when the assistant it copies the brief from has lost it, and writes nothing', () => {
+    const from = mkdtempSync(join(root, 'shipped-'))
+    writeFileSync(join(from, 'bot.toml'), 'id = "assistant"\n')
+    const h = harness(from)
+    h.bot('scout', 'packs = ["github"]\n')
+    const before = h.toml('scout')
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { tz: 'UTC' }))).toEqual({ error: `${join(from, 'bot.toml')} no longer has a morning-brief routine to copy` })
+    expect([h.toml('scout'), h.reloads]).toEqual([before, []])
+  })
+
+  it('is about the assistant when the page names no bot, or else the first, and refuses when there is none', () => {
+    const h = harness()
+    expect(refusal(() => h.schedule.list())).toEqual({ error: 'there is no bot to schedule anything for: the bots folder is empty' })
+    h.bot('aide', 'quiet_hours = { start = 22, end = 6 }\n')
+    expect(h.schedule.list().quietHours).toEqual({ start: 22, end: 6 })
+    h.install(shipped)
+    expect(h.schedule.list().quietHours).toBeNull()
+  })
+
+  // The runner skips a scheduled run in quiet hours by this computer's hour,
+  // whatever zone the brief's time is in. 08:00 in Tokyo is 23:00 UTC, and in
+  // New York 13:00 UTC: on this computer one of them isn't 8 o'clock.
+  it('refuses a time that a run in the next week would make at an hour quiet on this computer, whatever the brief’s zone says', () => {
+    const [tz, at] = (
+      [
+        ['Asia/Tokyo', '2026-12-14T23:00:00Z'],
+        ['America/New_York', '2026-12-14T13:00:00Z'],
+      ] as const
+    ).find(([, iso]) => new Date(iso).getHours() !== 8)!
+    const hour = new Date(at).getHours()
+    const h = harness()
+    h.bot('night', `name = "Night"\npacks = ["github"]\nquiet_hours = { start = ${hour}, end = ${(hour + 1) % 24} }\n`)
+    h.bot('eight', 'packs = ["github"]\nquiet_hours = { start = 8, end = 9 }\n')
+    const daily = { time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz, enabled: true }
+    const refused = {
+      error: `08:00 falls inside quiet hours on this computer (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
+      field: 'time',
+    }
+    expect(refusal(() => h.schedule.set('night', 'morning-brief', daily))).toEqual(refused)
+    expect(h.schedule.set('eight', 'morning-brief', daily).brief.state).toBe('on')
+    // Off, it runs at no hour at all; turned back on as it is, it would.
+    expect(h.schedule.set('night', 'morning-brief', { ...daily, enabled: false }).brief.state).toBe('paused')
+    expect(refusal(() => h.schedule.set('night', 'morning-brief', { enabled: true }))).toEqual(refused)
+    // An hour on, it is out of them.
+    expect(h.schedule.set('night', 'morning-brief', { time: '09:00', enabled: true }).routines.map((r) => [r.cron, r.enabled])).toEqual([['0 9 * * *', true]])
   })
 })

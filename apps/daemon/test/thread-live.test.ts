@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LATE, loadPersona, openDb, OUTSIDE, READS_ONLY, SessionStore, SKIPPED } from '@agentda/core'
+import { LATE, loadPersona, openDb, OUTSIDE, READS_ONLY, RUN_NOW, SessionStore, SKIPPED } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PAGE_BOTS } from './assistant-requests'
 
@@ -720,6 +720,65 @@ describe.runIf(live)('a scheduled brief', () => {
     }
     expect([(await ledger('briefer')).length, (await thread('briefer')).length]).toEqual(before)
   }, 60_000)
+
+  // Off, so only the page's Run now starts it.
+  it('runs now from the page’s route, as asked for and not as scheduled, and turns a second Run now away while it runs', async () => {
+    const before = await ledger('briefer')
+    searcher(`${brief('wait for it')}enabled = false\n`)
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    const runNow = () => d().api('POST', '/api/setup/schedule/morning-brief/run?bot=briefer')
+    let again: any
+    let during: any
+    try {
+      expect(await runNow()).toEqual({ status: 200, body: { ok: true } })
+      await until(() => (held.length ? true : undefined), 30_000, 'the held brief')
+      again = await runNow()
+      during = await d().api('GET', '/api/setup/schedule?bot=briefer')
+    } finally {
+      held.shift()?.()
+    }
+    let row: any
+    let moved: any
+    const from = d().seen.length
+    try {
+      row = await ended('briefer', before)
+      // Moved while paused: the daemon reads it back, for the scheduler and
+      // for the page.
+      moved = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { time: '09:00', days: [1] })
+      await until(() => d().seen.slice(from).find((e) => e.event === 'bots' && e.data.changed === 'briefer'), 5_000, 'the bots event')
+    } finally {
+      searcher()
+      await d().api('POST', '/api/reload')
+    }
+    await idle('briefer')
+    expect(again).toEqual({ status: 400, body: { error: "It's running now.", kind: 'running' } })
+    expect(during.body.routines.map((r: any) => [r.id, r.running])).toEqual([['morning-brief', true]])
+    expect(row).toMatchObject({ status: 'done', detail: RUN_NOW, occurrence: expect.stringMatching(/^run-now:/) })
+    expect(moved.status).toBe(200)
+    expect(moved.body.routines[0]).toMatchObject({ cron: '0 9 * * 1', tz: 'UTC', enabled: false, last: { occurrence: row.occurrence, status: 'done', manual: true } })
+    const reply = (await thread('briefer')).at(-1)
+    expect([reply.role, reply.text, reply.meta.routine]).toEqual([
+      'bot',
+      'Waiting',
+      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', manual: true, heard: 'Morning brief (run now)' },
+    ])
+  }, 90_000)
+
+  // Paused, so it never runs here.
+  it('gives a bot with GitHub’s tools and no brief the one the assistant ships with, from the page’s route', async () => {
+    searcher('packs = ["github"]\n')
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    let added: any
+    try {
+      added = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { tz: 'UTC', enabled: false })
+    } finally {
+      searcher()
+      await d().api('POST', '/api/reload')
+    }
+    const shipped = loadPersona(join(repoRoot, 'bots', 'assistant')).routines.find((r) => r.id === 'morning-brief')!
+    expect(added.status).toBe(200)
+    expect(added.body.routines.map((r: any) => [r.id, r.cron, r.enabled, r.prompt])).toEqual([['morning-brief', shipped.cron, false, shipped.prompt]])
+  }, 30_000)
 })
 
 describe.runIf(live)('two cards open in one thread', () => {

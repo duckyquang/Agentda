@@ -60,7 +60,7 @@ import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
 import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from './routing'
-import { canRead, NOTHING_TO_READ } from './schedule'
+import { canRead, NOTHING_TO_READ, Schedule } from './schedule'
 import { ownServers } from './servers'
 import { Setup } from './setup'
 import { createBridge } from './telegram'
@@ -322,6 +322,21 @@ function makeBot(spec: { id: string; name?: string } & PersonaPatch): Persona {
   return p
 }
 
+const schedule = new Schedule({
+  personas: () => personas,
+  reload: (bot) => {
+    personas = readPersonas()
+    api.emit('bots', { changed: bot })
+  },
+  shipped: join(repoRoot, 'bots/assistant'),
+  db,
+  // Made further down: the API answers nothing before it is.
+  scheduler: {
+    runNow: (p, id) => scheduler.runNow(p, id),
+    isRunning: (bot, id) => scheduler.isRunning(bot, id),
+  },
+})
+
 // Declared before anything below can start a turn.
 const turns = new Serial()
 // A recording holds the bot's browser profile, so it takes the bot's turn slot
@@ -474,6 +489,7 @@ const api = new ControlApi({
   personas: () => personas,
   pending: () => [...openApprovals.values()],
   setup,
+  schedule,
   chat: {
     read: (botId) => {
       const chat = `desktop:${botId}`

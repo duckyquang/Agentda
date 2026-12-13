@@ -10,7 +10,8 @@
     "discord.js": "^14.18.0",
     "@agentda/provider-codex": "workspace:*",
     "@agentda/provider-api": "workspace:*",
-    "@agentda/mcp-connectors": "workspace:*"
+    "@agentda/mcp-connectors": "workspace:*",
+    "cron-parser": "^5.8.1"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",

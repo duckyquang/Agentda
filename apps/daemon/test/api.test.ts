@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { ApprovalQueue, type ApprovalRequest, defaultPolicy, openDb, type Persona } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ControlApi } from '../src/api'
+import type { Schedule } from '../src/schedule'
 import type { Setup } from '../src/setup'
 
 // SYNTHETIC: the requests, bots and cards are made up. The API runs for real
@@ -993,6 +994,78 @@ describe('the chat routes', () => {
         { id: 'scout', name: 'Scout', provider: 'ollama', default: true, waiting: 1, busy: true, last: 7 },
       ],
     })
+    await s.api.close()
+  })
+})
+
+// What each route hands the schedule and what it answers. The schedule is a
+// stand-in here: schedule.test.ts has the real one.
+describe('the Scheduled view’s routes', () => {
+  const call = async (s: Awaited<ReturnType<typeof serve>>, method: string, path: string, body?: unknown) => {
+    const res = await fetch(s.url(path), { method, headers: s.auth, body: body === undefined ? undefined : JSON.stringify(body) })
+    return [res.status, await res.json()]
+  }
+
+  it('hands the schedule the bot the page has in view, the routine and what was sent, on four routes and no others', async () => {
+    const calls: unknown[][] = []
+    const schedule = {
+      list: (...args: unknown[]) => (calls.push(['list', ...args]), { routines: [] }),
+      set: (...args: unknown[]) => (calls.push(['set', ...args]), { routines: ['set'] }),
+      remove: (...args: unknown[]) => (calls.push(['remove', ...args]), { routines: ['removed'] }),
+      run: (...args: unknown[]) => (calls.push(['run', ...args]), { ok: true }),
+    } as unknown as Schedule
+    const s = await serve({ setup: {} as Setup, schedule })
+    expect(await call(s, 'GET', '/api/setup/schedule?bot=scout')).toEqual([200, { routines: [] }])
+    expect(await call(s, 'GET', '/api/setup/schedule')).toEqual([200, { routines: [] }])
+    expect(await call(s, 'POST', '/api/setup/schedule/morning-brief?bot=scout', { time: '07:30', enabled: true })).toEqual([200, { routines: ['set'] }])
+    expect(await call(s, 'DELETE', '/api/setup/schedule/morning-brief?bot=scout')).toEqual([200, { routines: ['removed'] }])
+    expect(await call(s, 'POST', '/api/setup/schedule/morning-brief/run?bot=scout')).toEqual([200, { ok: true }])
+    expect(calls).toEqual([
+      ['list', 'scout'],
+      ['list', undefined],
+      ['set', 'scout', 'morning-brief', { time: '07:30', enabled: true }],
+      ['remove', 'scout', 'morning-brief'],
+      ['run', 'scout', 'morning-brief'],
+    ])
+    for (const [method, path] of [
+      ['PUT', '/api/setup/schedule/morning-brief'],
+      ['GET', '/api/setup/schedule/morning-brief'],
+      ['DELETE', '/api/setup/schedule'],
+      ['POST', '/api/setup/schedule'],
+      ['DELETE', '/api/setup/schedule/morning-brief/run'],
+      ['POST', '/api/setup/schedule/morning-brief/stop'],
+    ]) {
+      expect(await call(s, method, path), `${method} ${path}`).toEqual([404, { error: 'not found' }])
+    }
+    expect(calls).toHaveLength(5)
+    expect((await fetch(s.url('/api/setup/schedule'))).status).toBe(401)
+    await s.api.close()
+  })
+
+  it('answers a refusal with a 400, in its words, with the field or the kind it names', async () => {
+    const refuse = (message: string, extra: object) => {
+      throw Object.assign(new Error(message), extra)
+    }
+    const schedule = {
+      set: () => refuse('Give a time like 08:00.', { field: 'time' }),
+      run: () => refuse("It's running now.", { kind: 'running' }),
+    } as unknown as Schedule
+    const s = await serve({ setup: {} as Setup, schedule })
+    expect(await call(s, 'POST', '/api/setup/schedule/morning-brief?bot=scout', { time: '8' })).toEqual([400, { error: 'Give a time like 08:00.', field: 'time' }])
+    expect(await call(s, 'POST', '/api/setup/schedule/morning-brief/run?bot=scout')).toEqual([400, { error: "It's running now.", kind: 'running' }])
+    await s.api.close()
+  })
+
+  it('answers 404 on each of them with no schedule to hand them to', async () => {
+    const s = await serve({ setup: {} as Setup })
+    for (const [method, path] of [
+      ['GET', '/api/setup/schedule'],
+      ['POST', '/api/setup/schedule/morning-brief'],
+      ['DELETE', '/api/setup/schedule/morning-brief'],
+      ['POST', '/api/setup/schedule/morning-brief/run'],
+    ]) {
+      expect(await call(s, method, path), `${method} ${path}`).toEqual([404, { error: 'not found' }])
+    }
     await s.api.close()
   })
 })

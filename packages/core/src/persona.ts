@@ -458,7 +458,15 @@ export function appendRoutine(
     `enabled = ${routine.enabled === true}`,
     '',
   ].join('\n')
-  writeFileSync(cfgPath, before.endsWith('\n') ? before + block.slice(1) : before + block)
+  const next = before.endsWith('\n') ? before + block.slice(1) : before + block
+  // Routines written inline, as routines = [...], can't take a table after
+  // them: the file would no longer load.
+  try {
+    parseToml(next)
+  } catch {
+    throw new Error(`${cfgPath} would change more than this routine, so nothing was written: make the change in that file by hand`)
+  }
+  writeFileSync(cfgPath, next)
   return loadPersona(p.dir)
 }
 

@@ -493,7 +493,7 @@ describe('writing a routine’s schedule to bot.toml', () => {
     expect(readFileSync(cfg, 'utf8')).toBe(`${head}\n${inbox}`)
   })
 
-  it('refuses a routine it cannot find as one table, or a result that reads back as more than the change, and writes nothing', () => {
+  it('refuses a routine it cannot find as one table, or a result that reads back as more than the change or not at all, and writes nothing', () => {
     const refused = (src: string, change: (p: Persona) => Persona, message: string) => {
       const { p, cfg } = chief(src)
       expect(() => change(p), src).toThrow(message.replace('<cfg>', cfg))
@@ -512,6 +512,11 @@ describe('writing a routine’s schedule to bot.toml', () => {
     // the routine before it.
     refused(`id = "chief"\n\n${am}"enabled" = false\n`, on, '<cfg> would change more than this routine, so nothing was written: make the change in that file by hand')
     refused(`id = "chief"\n\n${am.replace('"am"', '"inbox"')}\n${am}[routines.env]\nquiet = true\n`, off, '<cfg> would change more than this routine')
+    // A table can't follow routines written inline.
+    const add = (p: Persona) => appendRoutine(p, { id: 'pm', cron: '0 17 * * *', prompt: 'wrap up' })
+    for (const inline of ['routines = []', 'routines = [{ id = "am", cron = "0 8 * * 1-5", prompt = "brief me" }]']) {
+      refused(`id = "chief"\n${inline}\n`, add, '<cfg> would change more than this routine, so nothing was written: make the change in that file by hand')
+    }
   })
 })
 

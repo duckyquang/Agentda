@@ -141,6 +141,14 @@ describe('invites', () => {
     expect(o.isOwner('telegram', 333)).toBe(false)
   })
 
+  // Say the owners were cleared by hand to pair again: an invite nobody used,
+  // run out by now, would otherwise keep the daemon from printing a code.
+  it('is not the code the daemon prints, so one left unused does not stop that code being printed', () => {
+    const o = fresh()
+    o.invite('telegram', 'member')
+    expect(o.hasUnusedCode('telegram')).toBe(false)
+  })
+
   it('keeps the codes of a database from before invites ran out as they were: good only while nobody is paired', () => {
     const path = join(dir, `before-expiry${n++}.db`)
     const old = openDb(path)

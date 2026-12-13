@@ -92,10 +92,11 @@ export class Owners {
 
   // Whether a code is already waiting to be used on this platform. A bridge
   // that starts later — a bot given its own token from the app — needs a code
-  // too, but it does not need a fresh one printed per bridge.
+  // too, but it does not need a fresh one printed per bridge. Invites are not
+  // that code, so they do not count.
   hasUnusedCode(platform: string): boolean {
     return !!this.db
-      .prepare('SELECT 1 FROM pairing_codes WHERE platform = ? AND used_at IS NULL')
+      .prepare('SELECT 1 FROM pairing_codes WHERE platform = ? AND used_at IS NULL AND expires_at IS NULL')
       .get(platform)
   }
 

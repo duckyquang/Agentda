@@ -323,8 +323,10 @@ function makeBot(spec: { id: string; name?: string } & PersonaPatch): Persona {
 
 const schedule = new Schedule({
   personas: () => personas,
+  // As /reload does: a bot.toml changed by hand may have more in it than the
+  // routine the page found changed.
   reload: (bot) => {
-    personas = readPersonas()
+    reloadBots()
     api.emit('bots', { changed: bot })
   },
   shipped: join(repoRoot, 'bots/assistant'),

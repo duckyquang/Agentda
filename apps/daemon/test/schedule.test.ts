@@ -434,6 +434,22 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(h.schedule.list('scout')).toMatchObject({ brief: { state: 'offer' }, routines: [] })
   })
 
+  it('shows the brief as last read while a bot.toml is half edited, and as the file has it once it reads', () => {
+    const h = harness()
+    const paused = `name = "Scout"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`
+    h.bot('scout', paused)
+    h.bot('other', 'name = "Other"\n')
+    const cfg = (bot: string) => join(h.botsDir, bot, 'bot.toml')
+    writeFileSync(cfg('scout'), `id = "scout"\nname = "Scout\n`)
+    expect(h.schedule.list('scout').brief.state).toBe('paused')
+    // Its own reads, and another bot's doesn't.
+    writeFileSync(cfg('scout'), 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
+    writeFileSync(cfg('other'), 'id = "other"\nname = \n')
+    expect(h.schedule.list('scout').brief.state).toBe('paused')
+    writeFileSync(cfg('other'), 'id = "other"\nname = "Other"\n')
+    expect(h.schedule.list('scout').brief.state).toBe('offer')
+  })
+
   it('runs the brief now, paused or on, one run at a time', () => {
     const h = harness()
     h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)

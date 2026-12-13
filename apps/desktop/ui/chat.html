@@ -233,23 +233,26 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 /* Scheduled: the brief laid out as an alarm in Apple's Clock is, and the
    bot's other routines under it. Ink throughout but for Turn on. */
 .stack > :not([hidden]) ~ * { margin-top: 12px; }
+.scheduled { overflow-wrap: anywhere; }
 .routines { display: grid; gap: 12px; margin-top: 28px; }
 .scheduled > .fine { margin-top: 16px; }
-.routine { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); overflow-wrap: anywhere; }
+.routine { display: flex; flex-direction: column; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--raised); overflow-wrap: anywhere; }
 .routine h2 { display: flex; align-items: center; gap: 8px; font-size: var(--t-body); font-weight: 600; letter-spacing: -0.015em; }
 .routine h2:focus { outline: none; }
 .routine .about, .routine .lines { font-size: var(--t-sub); color: var(--ink-2); }
 .routine-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .routine-time { font-size: var(--t-large); font-weight: 300; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .routine-state { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: var(--t-sub); color: var(--ink-2); }
-/* Its name sits right under the time, as an alarm's label does. */
-.routine .routine-top + h2 { margin-top: 2px; }
+/* Its name comes first, for a screen reader moving by heading, and is drawn
+   right under the time, as an alarm's label is. */
+.routine > .routine-top { order: -1; margin: 0 0 2px; }
 .routine .inline > .about { flex: 1 1 16rem; }
 .routine .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .routine .actions.end { justify-content: flex-end; }
 .routine .more > summary { padding-left: 0; }
 .routine .more .block { margin-top: 6px; max-height: none; font-size: var(--t-sub); }
 .when .input { width: 11rem; max-width: 100%; }
+.when .fine { margin-top: 6px; }
 .days { min-width: 0; margin: 0; padding: 0; border: 0; }
 .days legend { padding: 0; margin: 0 0 6px; font-size: var(--t-sub); font-weight: 500; }
 .day-list { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -272,6 +275,8 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
   background: var(--on-strong); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); transition: transform 200ms var(--ease-out);
 }
 .toggle[aria-checked="true"] .knob { transform: translateX(20px); }
+/* While a change is out: marked, not disabled, so focus stays on it. */
+.toggle[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 @media (prefers-color-scheme: dark) {
   /* Translucent ink is all but the quiet fill here: a ring says what is on. */
   .day:has(input:checked), .toggle[aria-checked="true"] .track { box-shadow: inset 0 0 0 1.5px var(--ink-2); }
@@ -1634,7 +1639,8 @@ const saidAloud = (m, b) => {
 const connections = () => h('button', { class: 'btn', type: 'button', onclick: (e) => openDrawer(e.currentTarget) }, 'Open Connections')
 
 // The brief run now, from a note of its own: disabled while it is asked, and
-// what the daemon says to it, under the note.
+// what the daemon says to it, under the note. The note stays as it is, so
+// that the run is under way is read out.
 function runNow() {
   const refused = h('p', { class: 'error', role: 'alert', hidden: true })
   const go = h('button', { class: 'btn', type: 'button' }, 'Run now')
@@ -1643,6 +1649,7 @@ function runNow() {
     refused.hidden = true
     try {
       await call('POST', setupPath(`/schedule/${BRIEF}/run`))
+      announce('Running now')
     } catch (err) {
       if (err.status !== 401) problem(refused, err, nameOf(named))
     } finally {
@@ -3498,11 +3505,12 @@ const scheduleView = (() => {
     const words = new Date(when).toLocaleDateString('en-GB', { ...(near ? { weekday: 'long' } : { day: 'numeric', month: 'short' }), timeZone: tz })
     return ahead ? words : `on ${words}`
   }
+  const going = (r) => r.running || r.last?.status === 'running'
   // From the ledger's newest row. A slot that ran on time is said at its own
   // time, and one that ran late at when it ran.
   function lastWords(r, tz) {
     const l = r.last
-    if (r.running || l?.status === 'running') return 'Running now'
+    if (going(r)) return 'Running now'
     if (!l) return "Hasn't run yet"
     const asked = l.manual ? l.occurrence.slice('run-now:'.length) : l.occurrence
     const slot = `${dayWords(asked, tz)} at ${at(asked, tz)}`
@@ -3532,29 +3540,42 @@ const scheduleView = (() => {
 
   // Time and Days, as Turn on and Edit ask for them. A refusal that names one
   // is said under it, and it is marked and focused, as on the New bot form.
+  // Enter chooses a day, as on the button a chip looks like, and sends
+  // nothing: Turn on or Save does. In the Time box, which has focus as the
+  // view opens, it would send the form.
   function whenFields() {
     const time = h('input', { class: 'input', type: 'time', step: '60', id: uid() })
+    const zone = h('p', { class: 'fine', id: uid(), hidden: true })
     const timeError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
     const daysError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
     const boxes = WEEK.map((d) => h('input', { class: 'vh', type: 'checkbox', value: d, 'aria-label': dayName(d, 'long') }))
     const el = h('div', { class: 'stack' },
-      h('div', { class: 'when' }, h('label', { for: time.id }, 'Time'), time, timeError),
+      h('div', { class: 'when' }, h('label', { for: time.id }, 'Time'), time, zone, timeError),
       h('fieldset', { class: 'days' },
         h('legend', {}, 'Days'),
         h('div', { class: 'day-list' }, boxes.map((b) => h('label', { class: 'day' }, b, h('span', { 'aria-hidden': 'true' }, dayName(+b.value, 'short'))))),
         daysError))
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return
+      e.preventDefault()
+      if (e.target.type === 'checkbox') e.target.click()
+    })
     const clear = () => {
       timeError.hidden = daysError.hidden = true
       invalid(time)
+      if (!zone.hidden) time.setAttribute('aria-describedby', zone.id)
       for (const b of boxes) invalid(b)
     }
     return {
       el,
       time,
       clear,
-      set(hhmm, days) {
+      // where: the zone the time is in, said when the routine runs in another.
+      set(hhmm, days, where = '') {
         time.value = hhmm
         for (const b of boxes) b.checked = days.includes(+b.value)
+        zone.textContent = where
+        zone.hidden = !where
         clear()
       },
       value: () => ({ time: time.value, days: boxes.filter((b) => b.checked).map((b) => +b.value) }),
@@ -3609,15 +3630,25 @@ const scheduleView = (() => {
     const remove = h('button', { class: 'btn', type: 'button' }, 'Remove')
     const editError = h('p', { class: 'error', role: 'alert', hidden: true })
     const form = h('form', { class: 'stack', hidden: true }, when.el, editError, h('div', { class: 'actions' }, cancel, save), h('div', { class: 'actions' }, remove))
-    const el = h('article', { class: 'routine stack', 'aria-labelledby': title.id, hidden: true }, top, title, shown, form)
+    const el = h('article', { class: 'routine stack', 'aria-labelledby': title.id, hidden: true }, title, top, shown, form)
     let r = null
     let d = null
     let editing = false
+    // The kind of the refusal under the row: Run now's is over with the run.
+    let refused = null
 
     // Heard as "Morning brief, switch, on": the word beside it is for the eye.
     const flip = (on) => {
       toggle.setAttribute('aria-checked', String(on))
       state.textContent = on ? 'On' : 'Paused'
+    }
+    const say = (err) => {
+      refused = err.kind ?? null
+      problem(error, err, nameOf(named))
+    }
+    const unsay = () => {
+      refused = null
+      error.hidden = true
     }
     function draw() {
       const zone = r.tz ?? d.zone
@@ -3631,6 +3662,7 @@ const scheduleView = (() => {
       about.replaceChildren(...lines(r, zone))
       githubLine.hidden = d.brief.canRead
       asks.textContent = r.prompt
+      if (refused === 'running' && !going(r)) unsay()
     }
 
     // Moved at once, and back if the daemon refuses.
@@ -3639,35 +3671,40 @@ const scheduleView = (() => {
       if (!current(o) || o.busy) return
       const on = toggle.getAttribute('aria-checked') !== 'true'
       flip(on)
-      error.hidden = true
+      unsay()
       const n = ++o.n
       try {
         drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { enabled: on }))
       } catch (err) {
         if (err.status === 401 || !current(o)) return
         flip(!on)
-        problem(error, err, nameOf(named))
+        say(err)
       }
     })
     run.addEventListener('click', async () => {
       const o = opening
       if (!current(o) || o.busy) return
-      run.disabled = true
-      error.hidden = true
+      unsay()
       try {
         await act(o, 'POST', `/schedule/${BRIEF}/run`)
+        if (!current(o)) return
+        // Heard now: the row says it once read again, and nothing reads it out.
+        announce('Running now')
         read(o)
       } catch (err) {
-        if (err.status !== 401 && current(o)) problem(error, err, nameOf(named))
+        if (err.status !== 401 && current(o)) say(err)
       } finally {
-        run.disabled = false
         if (document.activeElement === document.body) run.focus()
       }
     })
     edit.addEventListener('click', () => {
       editing = true
-      when.set(r.time ?? '08:00', r.days ?? [1, 2, 3, 4, 5])
+      // Saved here, the time is this browser's: said when the brief runs on
+      // another clock, as changing the days alone would move it there too.
+      const tz = zoned(r.tz ?? d.zone)
+      when.set(r.time ?? '08:00', r.days ?? [1, 2, 3, 4, 5], tz === here() ? '' : `In ${zoneName(here())} time. It runs in ${zoneName(tz)} time now.`)
       editError.hidden = true
+      unsay()
       draw()
       if (fine.matches) when.time.focus()
       else title.focus()
@@ -3685,19 +3722,19 @@ const scheduleView = (() => {
       if (!current(o) || o.busy) return
       when.clear()
       editError.hidden = true
-      // Remove as well: one change at a time.
-      save.disabled = remove.disabled = true
       const n = ++o.n
       try {
         const data = await act(o, 'POST', `/schedule/${BRIEF}`, { ...when.value(), tz: here() })
+        // Left meanwhile, the next opening's Edit is its own.
+        if (!current(o)) return
         editing = false
+        unsay()
         if (drew(o, n, data)) edit.focus()
       } catch (err) {
         if (err.status === 401 || !current(o)) return
         if (err.field === 'time' || err.field === 'days') when.refuse(err)
         else problem(editError, err, nameOf(named))
       } finally {
-        save.disabled = remove.disabled = false
         if (document.activeElement === document.body && !form.hidden) save.focus()
       }
     })
@@ -3707,11 +3744,14 @@ const scheduleView = (() => {
         title: 'Remove the morning brief?',
         text: 'It stops running, and Scheduled offers it again. Its past runs stay in the control panel.',
         action: 'Remove',
+        // Asked about the bot in view, it goes with that bot.
+        bot,
         // Nothing is sent once the view has been left, for this bot or another.
         run: async () => {
           if (!current(o)) return
           const n = ++o.n
           const data = await act(o, 'DELETE', `/schedule/${BRIEF}`)
+          if (!current(o)) return
           editing = false
           drew(o, n, data)
         },
@@ -3728,8 +3768,15 @@ const scheduleView = (() => {
       },
       reset() {
         editing = false
-        error.hidden = editError.hidden = true
+        unsay()
+        editError.hidden = true
         form.hidden = true
+      },
+      // One change at a time. The switch keeps focus, so it is marked rather
+      // than disabled.
+      hold(on) {
+        save.disabled = remove.disabled = cancel.disabled = run.disabled = on
+        toggle.setAttribute('aria-disabled', String(on))
       },
       focus: () => toggle.focus(),
     }
@@ -3741,7 +3788,7 @@ const scheduleView = (() => {
   const tryAgain = h('button', { class: 'btn', type: 'button', onclick: () => read(opening) }, 'Try again')
   const failure = h('div', { class: 'stack', hidden: true }, failText, h('div', {}, tryAgain))
   const nothingText = h('p')
-  const nothingFine = h('p', { class: 'fine' }, "The morning brief needs a bot that can use GitHub's tools, such as your assistant.")
+  const nothingFine = h('p', { class: 'fine' })
   const nothing = h('div', { class: 'stack', hidden: true }, nothingText, nothingFine)
   const routines = h('div', { class: 'routines' }, failure, offer, brief.el, nothing)
   const after = h('p', { class: 'fine', hidden: true }, "If this computer is asleep or Agentda isn't running at the brief's time, it runs once both are back, up to 3 hours late. Missed for longer, it's skipped, with a note in the chat.")
@@ -3753,17 +3800,26 @@ const scheduleView = (() => {
   // only while it is still the one shown: an answer that comes after a switch
   // draws nothing, and acts for nobody.
   let opening = null
-  const current = (o) => !!o && opening === o && view === 'setup' && el.isConnected
+  const current = (o) => !!o && opening === o && o.bot === bot && view === 'setup' && el.isConnected
 
   // An answer, unless one to a later request is drawn already: a read that
-  // set out before a change would draw the brief as it was.
+  // set out before a change would draw the brief as it was. Focus in what it
+  // hides, such as Try again or the row of a brief removed elsewhere, goes to
+  // the heading.
   function drew(o, n, data) {
     if (!current(o) || n < o.shown) return false
     o.shown = n
-    const lost = failure.contains(document.activeElement)
+    const at = document.activeElement
     render(data)
-    if (lost) heading.focus()
+    if (routines.contains(at) && !visible(at)) heading.focus()
     return true
+  }
+
+  // What sends a change is held while one is out, in this opening.
+  const held = () => {
+    const on = !!opening?.busy
+    turnOn.disabled = on
+    brief.hold(on)
   }
 
   // A change, or Run now. While it is out no read is sent, and none that
@@ -3771,10 +3827,12 @@ const scheduleView = (() => {
   // and it would put the switch back. It is read once more after instead.
   async function act(o, method, path, body) {
     o.busy = true
+    held()
     try {
       return await call(method, setupPath(path), body)
     } finally {
       o.busy = false
+      held()
       if (o.stale) {
         o.stale = false
         read(o)
@@ -3810,7 +3868,7 @@ const scheduleView = (() => {
       problem(failText, new Error(`Couldn't read what's scheduled: ${failed.message}`), nameOf(named))
       for (const x of [offer, brief.el, nothing, after]) x.hidden = true
       failure.hidden = false
-      routines.replaceChildren(failure, offer, brief.el, nothing)
+      for (const row of rows.values()) row.el.remove()
       if (lost) tryAgain.focus()
     }
   }
@@ -3818,7 +3876,9 @@ const scheduleView = (() => {
   const refresh = () => read(opening)
 
   // The other routines have nothing to type in, and are made again only when
-  // what they say changes, so focus on a link in one stays where it is.
+  // what they say changes, each in its own place. Nothing else here moves:
+  // moved, an element loses focus, and focus in the brief's row or on a link
+  // in another stays where it is.
   let rows = new Map()
   function render(d) {
     failure.hidden = true
@@ -3826,19 +3886,25 @@ const scheduleView = (() => {
     offer.hidden = d.brief.state !== 'offer'
     offerGithub.hidden = d.brief.canRead
     brief.el.hidden = !b
+    // Gone, its Edit goes with it: a brief turned on again starts as a row.
     if (b) brief.show(b, d)
+    else brief.reset()
     after.hidden = !b
     nothing.hidden = d.brief.state !== 'none' || d.routines.length > 0
     const was = rows
     rows = new Map()
-    const others = d.routines.filter((r) => !r.editable).map((r) => {
+    let at = nothing
+    for (const r of d.routines.filter((r) => !r.editable)) {
       const key = JSON.stringify([r, d.zone, here(), new Date().toDateString()])
       const kept = was.get(r.id)
-      rows.set(r.id, kept?.key === key ? kept : { key, el: routineRow(r, d) })
-      return rows.get(r.id).el
-    })
-    const kids = [failure, offer, brief.el, nothing, ...others]
-    if (kids.length !== routines.children.length || kids.some((k, i) => routines.children[i] !== k)) routines.replaceChildren(...kids)
+      const row = kept?.key === key ? kept : { key, el: routineRow(r, d) }
+      if (kept && kept !== row) kept.el.replaceWith(row.el)
+      if (at.nextElementSibling !== row.el) at.after(row.el)
+      rows.set(r.id, row)
+      at = row.el
+    }
+    for (const [id, row] of was) if (!rows.has(id)) row.el.remove()
+    names()
   }
 
   // Another of the bot's routines: read here, set in its bot.toml.
@@ -3847,18 +3913,20 @@ const scheduleView = (() => {
     const sayable = said(r, zone)
     const title = h('h2', { id: uid() }, sayable ? `${r.name} · ${daysWords(r.days)}` : r.name)
     return h('article', { class: 'routine stack', 'aria-labelledby': title.id },
-      h('div', { class: 'routine-top' }, sayable ? h('p', { class: 'routine-time' }, timeWords(r.time)) : null, h('span', { class: 'routine-state' }, r.enabled ? 'On' : 'Off')),
       title,
+      h('div', { class: 'routine-top' }, sayable ? h('p', { class: 'routine-time' }, timeWords(r.time)) : null, h('span', { class: 'routine-state' }, r.enabled ? 'On' : 'Off')),
       h('div', { class: 'lines' }, lines(r, zone)),
-      h('p', { class: 'about' }, r.recorded ? ['Recorded steps. Review them in the control panel. ', h('a', { href: '/advanced' }, 'Open the control panel')] : 'Set in bot.toml.'))
+      h('p', { class: 'about' }, r.recorded ? ['Recorded steps. Review them in the control panel. ', h('a', { href: '/advanced' }, 'Open the full control panel')] : 'Set in bot.toml.'))
   }
 
   // Said of the bot in view as the header names it, before its status is in.
+  // Where what they find shows up is said while the brief is all there is:
+  // the bot's other routines post to its home chat, which can be on a bridge.
   function names() {
-    lede.textContent = `${botName(true, named)} does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.`
+    lede.textContent = `${botName(true, named)} does these on its own while this computer is awake and Agentda is running.${rows.size ? '' : ' What they find shows up in this chat.'}`
     nothingText.textContent = `Nothing is scheduled for ${botName(false, named)}.`
     // Of the assistant itself, "such as your assistant" would be no help.
-    nothingFine.hidden = !!named?.default
+    nothingFine.textContent = `The morning brief needs a bot that can use GitHub's tools${named?.default ? '' : ', such as your assistant'}.`
   }
 
   offer.addEventListener('submit', async (e) => {
@@ -3867,7 +3935,6 @@ const scheduleView = (() => {
     if (!current(o) || o.busy) return
     offerWhen.clear()
     offerError.hidden = true
-    turnOn.disabled = true
     const n = ++o.n
     try {
       // Heard as the brief's switch, on.
@@ -3877,22 +3944,24 @@ const scheduleView = (() => {
       if (err.field === 'time' || err.field === 'days') offerWhen.refuse(err)
       else problem(offerError, err, nameOf(named))
     } finally {
-      turnOn.disabled = false
       if (document.activeElement === document.body && !offer.hidden) turnOn.focus()
     }
   })
 
   return {
     // As newBotView opens: from the top, with focus on the heading until
-    // what is scheduled is in.
-    open() {
+    // what is scheduled is in. After a send under way, as a switch waits for
+    // it: a switch begun before it is made first, and this opens on its bot.
+    async open() {
+      await inflight
       switching = null
       show('setup')
       $('setup-count').textContent = ''
       $('setup-body').replaceChildren(el)
-      const o = { n: 0, shown: 0 }
+      const o = { n: 0, shown: 0, bot }
       opening = o
       rows = new Map()
+      held()
       offerWhen.set('08:00', [1, 2, 3, 4, 5])
       offerError.hidden = true
       brief.reset()
@@ -4035,6 +4104,7 @@ async function reload() {
       // Only chosen, never drawn: picked from a row the picker still had, or
       // gone before its thread came in, whatever view was opened meanwhile.
       const chosen = drawn !== bot
+      const gone = bot
       typed.delete(bot)
       bot = status.assistant.id
       keepBot(bot)
@@ -4047,9 +4117,11 @@ async function reload() {
         // was waiting with is not this one's, and Connections and a step
         // would act on this one. New chat's question names the bot it was
         // asked about, and the New bot form describes this one once its status
-        // is in, so they stay, with what was typed.
+        // is in, so they stay, with what was typed. A question that doesn't
+        // name its bot goes with it.
         if (switching) switching.toCard = false
         drawerEl.close()
+        if (asking?.bot === gone) sheet.close()
         if (view === 'setup' && !$('setup-body').querySelector('.new-bot')) openChat()
         announce(`${chosen ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
       }

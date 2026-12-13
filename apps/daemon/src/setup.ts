@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
-import { delimiter, join } from 'node:path'
-import { loadPersona, type Persona, type PersonaPatch, type ProviderAdapter, type SecretStore, updatePersona } from '@agentda/core'
+import { basename, delimiter, join } from 'node:path'
+import { loadPersona, type Persona, type PersonaPatch, type ProviderAdapter, type SecretStore, updatePersona, VALID_ID } from '@agentda/core'
 import { checkGithub, checkGoogle, type Consent, PROVIDERS as OAUTH, parseGoogleClient, startConsent } from '@agentda/mcp-connectors'
 import { apiAdapter, ollamaModels, ollamaToolModels, PROVIDERS, type ProviderSpec, providerSpec } from '@agentda/provider-api'
 
@@ -442,7 +442,8 @@ export class Setup {
   // keeping its name, in other capitals say, is no duplicate of itself.
   checkName(raw: unknown, self?: string): string {
     const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'name' })
-    const name = (typeof raw === 'string' ? raw : '').trim().replace(/\s+/g, ' ')
+    if (raw !== undefined && typeof raw !== 'string') throw bad('send the name as text')
+    const name = (raw ?? '').trim().replace(/\s+/g, ' ')
     if (!name) throw bad('name the bot first')
     if ([...name].length > 40) throw bad('keep the name to 40 characters')
     // A lone surrogate is a \uD8xx escape that TOML cannot read, and a
@@ -515,6 +516,20 @@ export class Setup {
       if (!loaded.has(id) && !this.deps.used(id)) return id
     }
     throw refuse(`there are too many bots called ${name} already: pick another name`, { kind: 'invalid', field: 'name' })
+  }
+
+  // The id typed in the panel's form, held to what freeId passes over: a
+  // loaded bot's, or the name of its folder, which a hand-written bot.toml
+  // can make another, and one used finds a folder or an archived bot's rows
+  // under.
+  checkId(raw: unknown): string {
+    const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'id' })
+    if (raw !== undefined && typeof raw !== 'string') throw bad('send the id as text')
+    if (!raw) throw bad('give the bot an id first')
+    if (!VALID_ID.test(raw)) throw bad('bot id must be lowercase letters, digits or dashes (max 32)')
+    if (this.deps.personas().some((p) => p.id === raw || basename(p.dir) === raw)) throw bad(`a bot called ${raw} already exists`)
+    if (this.deps.used(raw)) throw bad(`an archived bot's history is still kept under ${raw}: pick another id`)
+    return raw
   }
 
   removeKey(provider: string): { ok: true } {

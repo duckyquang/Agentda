@@ -357,7 +357,7 @@ export function updatePersona(p: Persona, patch: PersonaPatch): Persona {
   return loadPersona(p.dir)
 }
 
-const VALID_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
+export const VALID_ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 
 export function createPersona(botsDir: string, spec: { id: string; name?: string } & PersonaPatch): Persona {
   // The id becomes a directory name and is matched against message text, so it

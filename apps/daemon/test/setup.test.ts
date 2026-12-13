@@ -1021,6 +1021,7 @@ describe('POST /api/setup/bot', () => {
     const cases: [unknown, string, ('name' | 'instructions')?][] = [
       [{ name: ' \n ' }, 'name the bot first', 'name'],
       [{ instructions: 'help' }, 'name the bot first', 'name'],
+      ...[5, null, ['Dev']].map((name): [unknown, string, 'name'] => [{ name }, 'send the name as text', 'name']),
       [{ name: 'x'.repeat(41) }, 'keep the name to 40 characters', 'name'],
       [{ name: 'Dev\u202Eved' }, unkept, 'name'],
       [{ name: 'Dev\u0000' }, unkept, 'name'],
@@ -1140,6 +1141,36 @@ describe('a name from the panel', () => {
     const h = await harness({ bots: 'scout' })
     expect(h.setup.checkName(' SCOUT ', 'scout')).toBe('SCOUT')
     for (const self of [undefined, 'chief']) expect(() => h.setup.checkName('SCOUT', self), self).toThrow('you already have a bot called Scout: pick another name')
+    await h.close()
+  })
+})
+
+// The panel's form takes an id as typed. index.ts checks it before the name,
+// which goes by it when none is given, and thread-live drives that.
+describe('an id from the panel', () => {
+  it('is refused when missing, not text, not shaped like an id, a loaded bot’s id or folder name, or one anything is still kept under, and is otherwise taken as typed', async () => {
+    const h = await harness({ bots: 'scout' })
+    // A bot whose hand-written bot.toml gives its folder another id, a folder
+    // left with notes in it, and an id the database holds rows under.
+    mkdirSync(join(h.botsDir, 'finder'))
+    writeFileSync(join(h.botsDir, 'finder', 'bot.toml'), 'id = "seeker"\nname = "Finder"\n')
+    mkdirSync(join(h.botsDir, 'old', 'memory'), { recursive: true })
+    h.taken.add('gone')
+    const kept = (id: string) => `an archived bot's history is still kept under ${id}: pick another id`
+    const cases: [unknown, string][] = [
+      [undefined, 'give the bot an id first'],
+      ['', 'give the bot an id first'],
+      ...[5, null, ['ops']].map((id): [unknown, string] => [id, 'send the id as text']),
+      ...['Ops', ' ops', 'o'.repeat(33), '-ops'].map((id): [unknown, string] => [id, 'bot id must be lowercase letters, digits or dashes (max 32)']),
+      ...['scout', 'seeker', 'finder'].map((id): [unknown, string] => [id, `a bot called ${id} already exists`]),
+      ['old', kept('old')],
+      ['gone', kept('gone')],
+    ]
+    for (const [i, [id, error]] of cases.entries()) {
+      expect(() => h.setup.checkId(id), `case ${i}`).toThrow(expect.objectContaining({ message: error, kind: 'invalid', field: 'id' }))
+    }
+    expect(h.setup.checkId('ops')).toBe('ops')
+    expect(h.setup.checkId('o'.repeat(32))).toBe('o'.repeat(32))
     await h.close()
   })
 })

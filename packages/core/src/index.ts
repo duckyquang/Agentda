@@ -47,6 +47,7 @@ export {
   setRoutine,
   updatePersona,
   setPersonaMode,
+  VALID_ID,
   writeMemory,
 } from './persona'
 export { TurnRunner, type TurnResult } from './runner'

@@ -531,8 +531,12 @@ const api = new ControlApi({
   },
   isPaused: () => paused,
   // The panel names a bot by the chat page's rules, which every page that
-  // shows a name counts on. One given no name goes by its id.
-  createBot: (spec) => makeBot({ ...spec, name: setup.checkName(spec.name ?? spec.id) }),
+  // shows a name counts on, and takes no id the chat page would pass over.
+  // The id is checked first: a bot given no name goes by it.
+  createBot: (spec) => {
+    const id = setup.checkId(spec.id)
+    return makeBot({ ...spec, id, name: setup.checkName(spec.name === undefined ? id : spec.name) })
+  },
   updateBot: (botId, patch) => {
     const p = personas.find((x) => x.id === botId)
     if (!p) throw new Error(`no bot named ${botId}`)

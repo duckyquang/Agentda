@@ -1488,31 +1488,66 @@ describe.runIf(live)('a bot made or renamed in the panel', () => {
   const unkept = 'the name has a character it cannot keep, such as a direction mark: type it again'
   const settings = async () => (await d().api('GET', '/api/bots/ops')).body
 
+  // An archived bot leaves its thread, and more, under its id (index.ts,
+  // used), for a bot made with that id to take on. A bot given no name goes
+  // by its id, so the id is read first.
+  it('is refused, before its name is read, an id it cannot have: none, one not sent as text, one no id is shaped like, a bot’s, and one an archived bot’s history is kept under', async () => {
+    try {
+      expect(await d().api('POST', '/api/bots', { id: 'night', name: 'Night', providers: ['ollama'], model: MODEL })).toEqual({ status: 200, body: { bot: 'night' } })
+      expect((await d().api('POST', '/api/send', { bot: 'night', text: 'hello' })).status).toBe(202)
+      await idle('night')
+      expect((await d().api('DELETE', '/api/bots/night')).status).toBe(200)
+      const before = readdirSync(join(root, 'bots')).sort()
+      const archived = "an archived bot's history is still kept under night: pick another id"
+      const cases: [unknown, string][] = [
+        [{}, 'give the bot an id first'],
+        [{ id: '' }, 'give the bot an id first'],
+        [{ id: 7 }, 'send the id as text'],
+        [{ id: ['ops'], name: 'Ops' }, 'send the id as text'],
+        [{ id: 'ASSISTANT' }, 'bot id must be lowercase letters, digits or dashes (max 32)'],
+        [{ id: 'assistant' }, 'a bot called assistant already exists'],
+        [{ id: 'night' }, archived],
+        [{ id: 'night', name: 'Day' }, archived],
+      ]
+      for (const [body, error] of cases) expect(await d().api('POST', '/api/bots', body), JSON.stringify(body)).toEqual(refused(error))
+      expect(readdirSync(join(root, 'bots')).sort()).toEqual(before)
+    } finally {
+      await d().api('DELETE', '/api/bots/night')
+    }
+  }, 30_000)
+
   it('is refused a name the chat page refuses, and writes nothing for it', async () => {
     const before = readdirSync(join(root, 'bots')).sort()
     const cases: [unknown, string][] = [
       ['', 'name the bot first'],
       ['  ', 'name the bot first'],
+      [42, 'send the name as text'],
+      [null, 'send the name as text'],
       ['Ops\u{202E}', unkept],
       ['x'.repeat(41), 'keep the name to 40 characters'],
       ['\u{3164}', 'give the name at least one letter or digit'],
       ['ASSISTANT', 'you already have a bot called Assistant: pick another name'],
       [`sk-${'a'.repeat(24)}`, 'that looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out'],
     ]
-    for (const [name, error] of cases) expect(await d().api('POST', '/api/bots', { id: 'ops', name }), String(name)).toEqual(refused(error))
-    expect(readdirSync(join(root, 'bots')).sort()).toEqual(before)
+    try {
+      for (const [name, error] of cases) expect(await d().api('POST', '/api/bots', { id: 'ops', name }), String(name)).toEqual(refused(error))
+      expect(readdirSync(join(root, 'bots')).sort()).toEqual(before)
+    } finally {
+      await d().api('DELETE', '/api/bots/ops')
+    }
   }, 30_000)
 
   it('squeezes the white space in a name, refuses a rename the chat page refuses, takes a bot’s own name in other capitals, and saves a bot named before these rules', async () => {
     try {
       expect(await d().api('POST', '/api/bots', { id: 'ops', name: ' Front  Desk ' })).toEqual({ status: 200, body: { bot: 'ops' } })
       expect((await settings()).name).toBe('Front Desk')
-      const cases: [string, string][] = [
+      const cases: [unknown, string][] = [
         ['', 'name the bot first'],
+        [null, 'send the name as text'],
         ['Desk\u{2066}', unkept],
         ['Assistant', 'you already have a bot called Assistant: pick another name'],
       ]
-      for (const [name, error] of cases) expect(await d().api('POST', '/api/bots/ops', { name, browser: true }), name).toEqual(refused(error))
+      for (const [name, error] of cases) expect(await d().api('POST', '/api/bots/ops', { name, browser: true }), String(name)).toEqual(refused(error))
       expect(await settings()).toMatchObject({ name: 'Front Desk', browser: false })
       expect(await d().api('POST', '/api/bots/ops', { name: 'FRONT DESK' })).toEqual({ status: 200, body: { ok: true } })
       expect(await d().api('POST', '/api/bots/ops', { name: 'Desk' })).toEqual({ status: 200, body: { ok: true } })

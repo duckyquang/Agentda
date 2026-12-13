@@ -46,7 +46,8 @@ const KEY_SHAPED = /(^|[^\w-])(sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,
 // before the rules. With no words it is the shipped prompt renamed.
 export function pagePrompt(shipped: string, name: string, words: string): string {
   const lead = 'You are Assistant. '
-  const [first, ...rest] = shipped.split('\n\n')
+  // A checkout made with CRLF line ends would leave no blank line to split on.
+  const [first, ...rest] = shipped.replace(/\r\n/g, '\n').split('\n\n')
   if (!first.startsWith(lead)) throw new Error(`bots/assistant/prompt.md no longer starts with "${lead.trim()}"`)
   return [`You are ${name}. ${first.slice(lead.length)}`, ...(words ? [`When they made you, they asked for this: ${words}`] : []), ...rest].join('\n\n')
 }

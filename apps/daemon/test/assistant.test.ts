@@ -312,6 +312,8 @@ describe('the prompt of a bot made on the chat page', () => {
     expect(made[0].slice('You are Dev. '.length)).toBe(paragraphs[0].slice('You are Assistant. '.length))
     expect(made[1]).toBe('When they made you, they asked for this: Keep me on top of my GitHub work.')
     expect(made.slice(2)).toEqual(paragraphs.slice(1))
+    // The same from a checkout that turned the line ends into CRLF.
+    expect(pagePrompt(shipped.replace(/\n/g, '\r\n'), 'Dev', 'Keep me on top of my GitHub work.')).toBe(made.join('\n\n'))
   })
 
   // So an edit to the prompt that changes how it opens fails here, not on the page.

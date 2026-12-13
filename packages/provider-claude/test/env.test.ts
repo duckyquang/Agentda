@@ -104,8 +104,8 @@ describe('which cloud’s credentials claude keeps', () => {
     })
   }
 
-  // Claude reads a switch as on for 1, true, yes or on, in any case, and as off
-  // for anything else (code.claude.com/docs/en/env-vars, and 2.1.337's parse).
+  // Claude reads a switch as on for 1, true, yes or on, in any case
+  // (code.claude.com/docs/en/env-vars), and as off for anything else.
   for (const value of ['true', ' Yes ', 'ON']) {
     it(`a switch set to ${JSON.stringify(value)} is on`, () => {
       expect(kept('CLAUDE_CODE_USE_BEDROCK', value)).toEqual(only('CLAUDE_CODE_USE_BEDROCK', clouds.aws))

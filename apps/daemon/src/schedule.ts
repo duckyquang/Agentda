@@ -252,6 +252,9 @@ export class Schedule {
     if (!brief || fresh(brief)) throw gone(p)
     removeRoutine(p, BRIEF)
     this.deps.reload(p.id)
+    // Forgotten now: put back before the scheduler's next look, it would keep
+    // its old arming, and a slot while it was gone would read as missed.
+    this.deps.scheduler.arm(this.now)
     return this.list(p.id)
   }
 

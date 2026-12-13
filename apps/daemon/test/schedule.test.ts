@@ -322,7 +322,7 @@ describe('turning the brief on, moving it and pausing it', () => {
   })
 
   // The scheduler's next look may come after the lid has closed.
-  it('arms the brief as it turns it on or moves it, and forgets it as it pauses it, without waiting for the scheduler to look', () => {
+  it('arms the brief as it turns it on or moves it, and forgets it as it pauses or removes it, without waiting for the scheduler to look', () => {
     const h = harness()
     h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)
     const armed = () => h.db.prepare('SELECT bot, routine, schedule, since FROM routine_armed').all()
@@ -332,6 +332,11 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.schedule.set('scout', 'morning-brief', { time: '07:00' })
     expect(armed()).toEqual([{ ...row, schedule: '0 7 * * 1-5|UTC' }])
     h.schedule.set('scout', 'morning-brief', { enabled: false })
+    expect(armed()).toEqual([])
+    // Turned on again and taken out before the next look: on again with the
+    // same time after that, a slot in between would read as missed.
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    h.schedule.remove('scout', 'morning-brief')
     expect(armed()).toEqual([])
   })
 

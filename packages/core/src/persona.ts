@@ -37,7 +37,17 @@ export interface Persona {
   packNotices?: string[]
   // `steps` points at a recorded routine file in the bot directory. A routine
   // with one replays that script; a routine without one is a prompt, as before.
-  routines: { id: string; cron: string; prompt: string; enabled: boolean; steps?: string }[]
+  // `tz` is the IANA zone its cron is read in, the machine's when unset.
+  routines: {
+    id: string
+    cron: string
+    prompt: string
+    enabled: boolean
+    steps?: string
+    tz?: string
+    catchUpMinutes?: number
+    readsOnly?: boolean
+  }[]
   // Event triggers (webhooks, directory watches): routines started by
   // something happening rather than by the clock.
   triggers: Trigger[]
@@ -139,6 +149,11 @@ export function loadPersona(dir: string): Persona {
           prompt: String(r.prompt),
           enabled: r.enabled !== false,
           steps: typeof r.steps === 'string' ? join(dir, r.steps) : undefined,
+          tz: typeof r.tz === 'string' && r.tz ? r.tz : undefined,
+          // A day at most: a run days late is the backlog FR-34 rules out.
+          catchUpMinutes: typeof r.catch_up_minutes === 'number' && r.catch_up_minutes > 0 ? Math.min(r.catch_up_minutes, 1440) : undefined,
+          // A recorded routine replays its steps: no model runs to hold to reads.
+          readsOnly: r.reads_only === true && typeof r.steps !== 'string' ? true : undefined,
         }))
       : [],
     quietHours:

@@ -36,7 +36,7 @@ export {
   writeMemory,
 } from './persona'
 export { TurnRunner, type TurnResult } from './runner'
-export { type RoutineOutcome, Scheduler } from './scheduler'
+export { LATE, routineName, type RoutineOutcome, type RoutineRun, RUN_NOW, Scheduler, SKIPPED } from './scheduler'
 export { type CompileResult, compileRoutine, type RawAction, renderRoutineToml } from './recorder'
 export {
   EXPECT_KINDS,

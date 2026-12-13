@@ -1,14 +1,52 @@
-import { CronExpressionParser } from 'cron-parser'
+import { CronDate, CronExpressionParser } from 'cron-parser'
 import type { Db } from './db'
 import type { Persona } from './persona'
 
 // Cron routines with at-most-once semantics across sleep and crash (NFR-4 /
 // FR-34). We claim an occurrence in SQLite BEFORE running it, so a restart
-// cannot re-fire the same slot, and on wake we skip anything missed rather than
-// replaying a backlog — the default the plan committed to.
+// cannot re-fire the same slot, and a backlog is never replayed. A slot missed
+// while the computer slept or Agentda was stopped is recorded skipped, saying
+// which, unless the routine sets catch_up_minutes: then its newest missed slot
+// runs once, late, if it is no more than that many minutes old. routine_armed
+// keeps when each routine was turned on with its current schedule, across
+// restarts, so a slot from before that is never called missed.
 export interface RoutineOutcome {
   status: 'done' | 'error' | 'skipped'
   detail?: string
+}
+
+// The slot a run is for, and whether it is late or a person asked for it.
+export interface RoutineRun {
+  occurrence: string
+  late?: 'asleep' | 'stopped'
+  manual?: boolean
+}
+
+// The ledger's details for a slot that didn't run at its time, or that a
+// person asked for.
+export const SKIPPED = {
+  asleep: 'missed while this computer was asleep',
+  stopped: "Agentda wasn't running",
+  busy: 'the run before it was still going',
+}
+export const LATE = {
+  asleep: 'ran late: this computer was asleep at its time',
+  stopped: "ran late: Agentda wasn't running at its time",
+}
+export const RUN_NOW = 'run now'
+
+// A routine's id as a label says it: "morning-brief" is "Morning brief".
+export const routineName = (id: string) => {
+  const s = id.replace(/[-_]+/g, ' ').trim()
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+type Routine = Persona['routines'][number]
+interface Armed {
+  bot: string
+  routine: string
+  schedule: string
+  since: number
 }
 
 export class Scheduler {
@@ -18,15 +56,30 @@ export class Scheduler {
   // routine that runs longer than its own cron interval starts a fresh copy
   // every interval and spends the user's plan window several times over.
   private inflight = new Map<string, Promise<unknown>>()
+  // bot/routine → routine_armed's row, read once and then written only when
+  // something changes.
+  private armed?: Map<string, Armed>
+  // In ms: the first tick, which stands for when Agentda started, the last
+  // one, and the first after a sleep.
+  private startedAt?: number
+  private lastTick?: number
+  private wokeAt?: number
 
   constructor(
     private db: Db,
     private personas: () => Persona[],
-    private runRoutine: (p: Persona, routineId: string, prompt: string) => Promise<RoutineOutcome | void>,
-    private intervalMs = 30_000,
+    private runRoutine: (p: Persona, routineId: string, prompt: string, run: RoutineRun) => Promise<RoutineOutcome | void>,
+    private opts: { intervalMs?: number; missed?: (p: Persona, routineId: string, occurrence: string, reason: string) => void } = {},
   ) {}
 
+  private get intervalMs(): number {
+    return this.opts.intervalMs ?? 30_000
+  }
+
   start(): void {
+    // A run cut off by a quit or a crash would otherwise read as running for
+    // ever. It is not run again: each slot still runs at most once.
+    this.db.prepare(`UPDATE routine_runs SET status = 'error', detail = 'Agentda stopped during the run' WHERE status = 'running'`).run()
     this.timer = setInterval(() => void this.tick(), this.intervalMs)
     this.timer.unref?.()
   }
@@ -49,6 +102,10 @@ export class Scheduler {
     return this.inflight.size
   }
 
+  isRunning(bot: string, id: string): boolean {
+    return this.inflight.has(`${bot}/${id}`)
+  }
+
   // Waits for runs already in flight, bounded. Shutdown uses it: the database
   // is closed at the end of it, and a routine still writing its ledger row when
   // that happens throws on a closed database. Bounded, because a run parked on
@@ -63,38 +120,109 @@ export class Scheduler {
   }
 
   async tick(now = new Date()): Promise<void> {
+    const t = now.getTime()
+    const grace = this.intervalMs * 4
+    const started = (this.startedAt ??= t)
+    // Timers don't fire while the computer sleeps, so a long gap since the
+    // last tick is a wake.
+    if (this.lastTick !== undefined && t - this.lastTick > grace) this.wokeAt = t
+    this.lastTick = t
+    const armed = (this.armed ??= new Map(
+      (this.db.prepare('SELECT bot, routine, schedule, since FROM routine_armed').all() as Armed[]).map((a) => [`${a.bot}/${a.routine}`, a]),
+    ))
+    const seen = new Set<string>()
     for (const p of this.personas()) {
       for (const r of p.routines) {
         if (!r.enabled) continue
+        const key = `${p.id}/${r.id}`
+        const schedule = `${r.cron}|${r.tz ?? ''}`
+        seen.add(key)
+        let a = armed.get(key)
+        if (a?.schedule !== schedule) {
+          a = { bot: p.id, routine: r.id, schedule, since: t }
+          this.db.prepare('INSERT OR REPLACE INTO routine_armed (bot, routine, schedule, since) VALUES (@bot, @routine, @schedule, @since)').run(a)
+          armed.set(key, a)
+        }
         let due: Date
         try {
-          // The most recent scheduled slot at or before now.
-          due = CronExpressionParser.parse(r.cron, { currentDate: now }).prev().toDate()
+          // The most recent scheduled slot at or before now, in the routine's zone.
+          due = CronExpressionParser.parse(r.cron, { currentDate: now, tz: r.tz }).prev().toDate()
         } catch {
-          continue // a malformed cron is the user's to fix; never guess
+          continue // a malformed cron or zone is the user's to fix; never guess
         }
-        // Only fire a slot that just came due. An older slot means we were
-        // asleep or down: skip it (skip-on-wake default) rather than replay.
-        const ageMs = now.getTime() - due.getTime()
-        const occurrence = due.toISOString()
-        if (ageMs > this.intervalMs * 4) {
-          this.claim(p.id, r.id, occurrence, 'skipped', 'missed while the machine was asleep or the daemon was down')
+        const age = t - due.getTime()
+        let late: RoutineRun['late']
+        if (age > grace) {
+          // From before it was on with this schedule: nothing was missed.
+          if (due.getTime() < a.since) continue
+          const why = due.getTime() >= started ? 'asleep' : 'stopped'
+          if (!r.catchUpMinutes || age > r.catchUpMinutes * 60_000) {
+            this.skip(p, r, due, now, SKIPPED[why])
+            continue
+          }
+          // A Mac fires its timers on waking before the network is back, so a
+          // late run waits until Agentda has been up and awake for two ticks.
+          if (t - Math.max(started, this.wokeAt ?? 0) < this.intervalMs * 2) continue
+          late = why
+        }
+        if (this.inflight.has(key)) {
+          this.skip(p, r, due, now, SKIPPED.busy)
           continue
         }
-        const key = `${p.id}/${r.id}`
-        if (this.inflight.has(key)) continue // still running from an earlier tick
-        if (!this.claim(p.id, r.id, occurrence, 'running')) continue // already claimed
-
-        // Claimed synchronously above, so at-most-once holds; the run itself is
-        // not awaited, because a routine parked on an approval must not hold up
-        // every routine after it in this tick.
-        const run = this.runRoutine(p, r.id, r.prompt)
-          .then((outcome) => this.finish(p.id, r.id, occurrence, outcome?.status ?? 'done', outcome?.detail))
-          .catch((err: Error) => this.finish(p.id, r.id, occurrence, 'error', err.message))
-          .finally(() => this.inflight.delete(key))
-        this.inflight.set(key, run)
+        this.launch(p, r, { occurrence: due.toISOString(), ...(late && { late }) })
       }
     }
+    // Paused, removed or moved: armed afresh when next seen, so a slot it had
+    // while off is never caught up.
+    for (const [key, a] of armed) {
+      if (seen.has(key)) continue
+      armed.delete(key)
+      this.db.prepare('DELETE FROM routine_armed WHERE bot = ? AND routine = ?').run(a.bot, a.routine)
+    }
+  }
+
+  // A person asked for it: it runs whether the routine is on or not, under a
+  // claim of its own, so it never takes a slot's.
+  runNow(p: Persona, id: string, now = new Date()): boolean {
+    const r = p.routines.find((x) => x.id === id)
+    if (!r || this.inflight.has(`${p.id}/${id}`)) return false
+    return this.launch(p, r, { occurrence: `run-now:${now.toISOString()}`, manual: true })
+  }
+
+  // Said only by the call whose claim wrote the row, so once per slot, even
+  // across restarts; and only for today's slot, since yesterday's isn't news.
+  private skip(p: Persona, r: Routine, due: Date, now: Date, reason: string): void {
+    const occurrence = due.toISOString()
+    if (!this.claim(p.id, r.id, occurrence, 'skipped', reason) || !this.opts.missed) return
+    // The day in the routine's zone as its cron reads it. Intl would throw on
+    // spellings cron-parser takes, such as UTC+5, and end the tick.
+    const day = (d: Date) => {
+      const c = new CronDate(d, r.tz)
+      return `${c.getFullYear()}-${c.getMonth()}-${c.getDate()}`
+    }
+    if (day(due) !== day(now)) return
+    try {
+      this.opts.missed(p, r.id, occurrence, reason)
+    } catch {
+      // A listener's bug must not end the tick for the routines after this one.
+    }
+  }
+
+  private launch(p: Persona, r: Routine, run: RoutineRun): boolean {
+    // The ledger says a run was late or asked for, unless its outcome says
+    // something of its own.
+    const detail = run.manual ? RUN_NOW : run.late && LATE[run.late]
+    if (!this.claim(p.id, r.id, run.occurrence, 'running', detail)) return false // already claimed
+    // Claimed synchronously above, so at-most-once holds; the run itself is
+    // not awaited, because a routine parked on an approval must not hold up
+    // every routine after it in this tick.
+    const key = `${p.id}/${r.id}`
+    const done = this.runRoutine(p, r.id, r.prompt, run)
+      .then((outcome) => this.finish(p.id, r.id, run.occurrence, outcome?.status ?? 'done', outcome?.detail ?? detail))
+      .catch((err: Error) => this.finish(p.id, r.id, run.occurrence, 'error', err.message))
+      .finally(() => this.inflight.delete(key))
+    this.inflight.set(key, done)
+    return true
   }
 
   private finish(bot: string, routine: string, occurrence: string, status: string, detail?: string): void {

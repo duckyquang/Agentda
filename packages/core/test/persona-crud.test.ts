@@ -364,6 +364,47 @@ describe('creating and editing a bot from the app', () => {
   })
 })
 
+describe('reading a routine’s schedule from bot.toml', () => {
+  // A routine written by hand, with the lines given at the end of its block.
+  const routine = (lines: string) => {
+    const dir = join(botsDir(), 'chief')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'bot.toml'), `id = "chief"\n\n[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\n${lines}`)
+    return loadPersona(dir).routines[0]
+  }
+
+  it('reads its zone, how late it may still run, and that it only reads', () => {
+    expect(routine('tz = "America/New_York"\ncatch_up_minutes = 180\nreads_only = true\n')).toMatchObject({
+      tz: 'America/New_York',
+      catchUpMinutes: 180,
+      readsOnly: true,
+    })
+  })
+
+  it('leaves each out when it is missing, or is not what it should be', () => {
+    for (const lines of [
+      '',
+      'tz = ""\ncatch_up_minutes = 0\nreads_only = false\n',
+      'tz = 5\ncatch_up_minutes = -30\nreads_only = "true"\n',
+      'catch_up_minutes = "180"\nreads_only = 1\n',
+    ]) {
+      const r = routine(lines)
+      expect([r.tz, r.catchUpMinutes, r.readsOnly], lines).toEqual([undefined, undefined, undefined])
+    }
+  })
+
+  it('runs it no more than a day late', () => {
+    expect(routine('catch_up_minutes = 5000\n').catchUpMinutes).toBe(1440)
+    expect(routine('catch_up_minutes = inf\n').catchUpMinutes).toBe(1440)
+  })
+
+  it('never makes a recorded routine reads-only', () => {
+    const r = routine('steps = "pay.toml"\nreads_only = true\n')
+    expect(r.steps).toContain('pay.toml')
+    expect(r.readsOnly).toBeUndefined()
+  })
+})
+
 // A template as it looks after somebody has run a bot straight out of it: the
 // four parts of a bot, plus state that belongs to that run.
 function template(botToml = 'id = "assistant"\nname = "Assistant"\npacks = ["github", "gmail"]\n') {

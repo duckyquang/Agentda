@@ -59,6 +59,17 @@ export function openDb(path: string): Database.Database {
       PRIMARY KEY (bot, routine, occurrence)
     );
 
+    -- When each routine was last turned on with the schedule it has now, so a
+    -- slot from before that is never called missed, and one after it can be
+    -- caught up after a restart.
+    CREATE TABLE IF NOT EXISTS routine_armed (
+      bot TEXT NOT NULL,
+      routine TEXT NOT NULL,
+      schedule TEXT NOT NULL,          -- cron|tz
+      since INTEGER NOT NULL,          -- epoch milliseconds
+      PRIMARY KEY (bot, routine)
+    );
+
     -- Multi-bot handoffs: visible work transfer with a hard turn cap so two
     -- models cannot ping-pong through the user's quota (FR-35..37).
     CREATE TABLE IF NOT EXISTS handoffs (

@@ -1264,24 +1264,28 @@ const VERBS = {
   set: 'Set', edit: 'Edit', run: 'Run', publish: 'Publish', cancel: 'Cancel',
 }
 
-function describe(tool, reason) {
+function describe(tool, reason = '') {
   const [server, name] = parts(tool)
   const known = own(ACTIONS, `${server}:${name}`)
   const service = serviceName(server, name)
   // Whatever the tool: in Auto a card like this comes up only because of what
-  // came into the conversation first, and the person needs to know that. When
-  // the conversation keeps the mark, New chat is what ends it.
-  let outside = /outside content/.test(reason ?? '')
-    ? ' It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode.'
-    : ''
-  if (outside && /until a new conversation starts/.test(reason)) outside += ' Start a new chat to stop that.'
+  // came into the conversation first, and the person needs to know that. A
+  // conversation from before Agentda kept track may have read anything, and
+  // is not said to have. When the conversation keeps the mark, New chat is
+  // what ends it.
+  let outside = /before Agentda kept track of outside content/.test(reason)
+    ? ' It asks because this conversation started before Agentda kept track of outside content, so nobody knows what came into it, and every change asks, even in Auto mode.'
+    : /outside content/.test(reason)
+      ? ' It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode.'
+      : ''
+  if (/until a new conversation starts/.test(reason)) outside += ' Start a new chat to stop that.'
   if (known) return { title: known[0], service, why: known[1] + outside }
   const w = words(name).split(' ')
   const verb = own(VERBS, w.at(-1))
   return {
     title: verb && w.length > 1 ? `${verb} ${w.slice(0, -1).join(' ')}` : cap(w.join(' ')),
     service,
-    why: (/always-ask/.test(reason ?? '') ? 'This kind of action always asks first, even in Auto mode.' : 'It can change something outside this chat.') + outside,
+    why: (/always-ask/.test(reason) ? 'This kind of action always asks first, even in Auto mode.' : 'It can change something outside this chat.') + outside,
   }
 }
 const cardTitle = (tool) => {

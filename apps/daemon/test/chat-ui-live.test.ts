@@ -810,8 +810,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
 
   // A bot in Auto that asks needs to say why, and when the mark is the
   // conversation's, what ends it. The second card is for a tool the page has
-  // no words for.
-  it('says a card came up because outside content came into the conversation, even in Auto, and when the conversation keeps it, how to stop that', async () => {
+  // no words for. The third is in a conversation from before Agentda kept
+  // track, which may have read anything and is not said to have.
+  it('says a card came up because outside content came into the conversation, or may have before Agentda kept track, even in Auto, and when the conversation keeps it, how to stop that', async () => {
     const cards: [string, string, unknown, string][] = [
       [
         OUTSIDE.read,
@@ -824,6 +825,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         'mcp__acme__thing_update',
         { thing: 't1', state: 'done' },
         'It can change something outside this chat. It asks because outside content, such as an email or a web page, came into this conversation, and after that every change asks, even in Auto mode. Start a new chat to stop that. Nothing happens until you approve.',
+      ],
+      [
+        OUTSIDE.untracked,
+        'mcp__gdrive__folder_create',
+        { name: 'Invoices', parentId: 'f1' },
+        'It creates a folder in your Drive. It asks because this conversation started before Agentda kept track of outside content, so nobody knows what came into it, and every change asks, even in Auto mode. Start a new chat to stop that. Nothing happens until you approve.',
       ],
     ]
     for (const [cause, tool, input, why] of cards) {

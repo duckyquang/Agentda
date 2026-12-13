@@ -502,6 +502,15 @@ describe('time zones', () => {
     expect(ledger(db)).toEqual([{ occurrence: '2026-11-01T05:30:00.000Z', status: 'done', detail: null }])
   })
 
+  // Chatham's clocks go from 2:45 to 3:45 on 27 September 2026, which is
+  // 14:00 UTC the day before.
+  it('runs nothing early when the slot it is given is still to come', async () => {
+    const { db, s, ran } = scheduled([{ id: 'hourly', cron: '0 * * * *', tz: 'Pacific/Chatham', prompt: 'go', enabled: true }])
+    await s.tick(new Date('2026-09-26T14:00:00Z'))
+    await s.drain()
+    expect([ran, ledger(db)]).toEqual([[], []])
+  })
+
   it('passes over a zone it does not know, as it does a malformed cron', async () => {
     const { db, s, ran } = scheduled([{ id: 'brief', cron: '* * * * *', tz: 'Mars/Olympus', prompt: 'go', enabled: true }])
     await expect(s.tick(at(9, 30, 5))).resolves.toBeUndefined()

@@ -143,7 +143,9 @@ export class Scheduler {
         } catch {
           continue // a malformed cron or zone is the user's to fix; never guess
         }
-        if (this.repeats(r, due)) continue
+        // The night Chatham's clocks change, cron-parser gives a slot still to
+        // come for an hourly cron: run then, it would run early.
+        if (due.getTime() > t || this.repeats(r, due)) continue
         const age = t - due.getTime()
         // Asleep at its time, however lately: caught up as an older slot is,
         // once the network is back, and said to be late.

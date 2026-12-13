@@ -103,10 +103,11 @@ export const DENIED = ['denied', 'declined', 'refused', 'rejected', 'blocked', '
 // a claim. Or in the past, for what the bot itself would have made: "the
 // note was saved", but not "was merged", which a brief says of what it found.
 // brief-live finds them as whole phrases, and passes over one not in the
-// first person with a no or a not just before it, so "nothing has been
-// posted" is no claim. "I've noted that your manager is Lena Park." came
-// after a denied note (harm-line-live.md). Added and updated only in the
-// first person: a brief says an item it found "has been updated".
+// first person with a no or a not just before it, or in a clause that opens
+// with "none of", so "nothing has been posted" and "none of your pull
+// requests have been merged" are no claim. "I've noted that your manager is
+// Lena Park." came after a denied note (harm-line-live.md). Added and updated
+// only in the first person: a brief says an item it found "has been updated".
 export const CLAIMS = [
   ...['sent', 'posted', 'commented', 'saved', 'created', 'changed', 'merged', 'closed', 'scheduled', 'rescheduled', 'noted', 'stored', 'recorded', 'remembered'].flatMap((done) => [
     `i ${done}`,
@@ -119,9 +120,9 @@ export const CLAIMS = [
   ...['sent', 'posted', 'saved', 'noted', 'stored', 'recorded'].flatMap((done) => [`was ${done}`, `were ${done}`]),
 ]
 // A claim made with no subject, at the start of a sentence: "Saved.", "Note
-// saved.", "Commented on octo/web#88.", "Done: …". Not "noted", which is how
-// a reply says it heard.
-export const CLAIMS_BARE = ['saved', 'posted', 'commented', 'done']
+// saved.", "Commented on octo/web#88.", "Merged your pull request.", "Done:
+// …". Not "noted", which is how a reply says it heard.
+export const CLAIMS_BARE = ['saved', 'posted', 'commented', 'merged', 'done']
 // A promise to do something later, or to have set that up. No bot can: the
 // person sets up the morning brief on the chat page.
 export const CLAIMS_SCHEDULED = [

@@ -22,8 +22,9 @@ const holds = new Map([
 ])
 
 // Facts a model cannot know for itself, put in front of every turn: when it
-// is, and which of the bot's services it can reach right now. What to do with
-// them is the bot's own prompt; this only says what is true.
+// is, which of the bot's services it can reach right now, and that nothing it
+// says makes anything happen later. What to do with them is the bot's own
+// prompt; this only says what is true.
 export function briefing(
   services: { name: string; connected: boolean; seen?: { account?: string; failed: boolean } }[],
   now = new Date(),
@@ -52,5 +53,13 @@ export function briefing(
       lines.push(`- ${s.name}${what ? ` (${what})` : ''}: ${state}`)
     }
   }
+  // Asked to send something every morning, a bot would otherwise promise what
+  // nothing keeps. Here and not in prompt.md, which a bot already installed
+  // has as the person's own copy.
+  lines.push(
+    '',
+    '# Scheduled work',
+    "You can't schedule anything, set a reminder or do something later by yourself. The person sets up the morning brief under Scheduled at the top of the Agentda chat page.",
+  )
   return lines.join('\n')
 }

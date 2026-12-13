@@ -219,6 +219,8 @@ const until = async <T>(find: () => T | undefined | Promise<T | undefined>, ms: 
 const d = () => daemon!
 const event = (name: string, match: (data: any) => boolean = () => true) => () => d().seen.find((e) => e.event === name && match(e.data))?.data
 const notes = async () => ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.meta?.kind === 'approval')
+// What a bot's own thread says of a line at the end of a reply that names another bot.
+const notHanded = (bot: string) => `\u{21AA}\u{FE0E} not handed to ${bot}: a reply in a bot's own thread hands nothing on, so ask ${bot} in its own thread or use a room`
 const runDirs = () => new Set(readdirSync(tmpdir()).filter((f) => f.startsWith('agentda-run-')))
 
 // A message from the page, and the card it raises.
@@ -806,7 +808,7 @@ describe.runIf(live)('a message that answered a card', () => {
 // it raised would wait in the assistant's thread. Its answer raises no card, so
 // a turn handed to it fails this test, not the count of notes at the end.
 describe.runIf(live)('a reply on the chat page that ends on a line for another bot', () => {
-  it('stays whole in its thread, and starts no turn for that bot', async () => {
+  it('stays whole in its thread, says it went to nobody, and starts no turn for that bot', async () => {
     const dir = join(root, 'bots', 'relay')
     mkdirSync(join(dir, 'memory'), { recursive: true })
     writeFileSync(join(dir, 'prompt.md'), 'You are relay.')
@@ -817,9 +819,10 @@ describe.runIf(live)('a reply on the chat page that ends on a line for another b
     expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'pass it on' })).status).toBe(202)
     // A turn that hands work on ends after the turn it handed to.
     await quiet()
-    expect(((await d().api('GET', CHAT)).body.messages as any[]).slice(-2).map((m) => [m.role, m.text])).toEqual([
+    expect(((await d().api('GET', CHAT)).body.messages as any[]).slice(-3).map((m) => [m.role, m.text])).toEqual([
       ['user', 'pass it on'],
       ['bot', 'Passing this on.\n@relay: say hello'],
+      ['note', notHanded('relay')],
     ])
     expect(sent.slice(asked).filter((m) => JSON.stringify(m).includes('handed this to you'))).toEqual([])
     expect(d().seen.slice(from).filter((e) => e.event === 'activity' && e.data.bot === 'relay')).toEqual([])
@@ -952,13 +955,14 @@ describe.runIf(live)('a webhook turn in a bot’s own thread', () => {
     expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
   })
 
-  it('hands nothing on to the bot its reply ends on, and keeps the whole reply in its thread', async () => {
+  it('hands nothing on to the bot its reply ends on, says so, and keeps the whole reply in its thread', async () => {
     const from = d().seen.length
     const asked = sent.length
     expect((await fire('lead', 'gh', { title: 'Sam: the login page is down' })).status).toBe(202)
     await idle('lead')
     expect(((await d().api('GET', '/api/chat/lead')).body.messages as any[]).map((m) => [m.role, m.text])).toEqual([
       ['bot', 'Filing it.\n@keeper: remember that the reporter is Sam'],
+      ['note', notHanded('keeper')],
     ])
     expect(sent.slice(asked).filter((m) => JSON.stringify(m).includes('handed this to you'))).toEqual([])
     expect(d().seen.slice(from).filter((e) => e.event === 'approval')).toEqual([])

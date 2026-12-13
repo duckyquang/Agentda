@@ -1020,9 +1020,10 @@ const scheduler = new Scheduler(
     if (refusal) return { status: 'error' as const, detail: refusal }
 
     // Same path as a chat message, so a routine gets the live checklist, the
-    // activity stream, and handoffs, and so chatFor is set for the approval
-    // card this run may raise. Awaited here — unlike a chat message — because
-    // the ledger row is the outcome of this run.
+    // activity stream and, outside a bot's own thread in the app, handoffs,
+    // and so chatFor is set for the approval card this run may raise. Awaited
+    // here — unlike a chat message — because the ledger row is the outcome of
+    // this run.
     await enqueueTurn(persona, chat, prompt, `${routineId}:${randomUUID()}`, {
       scheduled: true,
       // The thread as it is now. A message sent from here on waits behind
@@ -1203,9 +1204,8 @@ async function runTurn(
   }
   if (res.skipped || res.error) return ''
   // The synthesis turn has already had its say; letting it dispatch again is
-  // how a coordinator becomes a loop. And a bot's own thread on the chat page
-  // hands nothing on: see handsOffFrom.
-  if (opts.silent || !handsOffFrom(chat)) return res.text
+  // how a coordinator becomes a loop.
+  if (opts.silent) return res.text
 
   await dispatchHandoffs(persona, chat, res.text, task, turn)
   return res.text
@@ -1220,6 +1220,15 @@ async function runTurn(
 async function dispatchHandoffs(persona: Persona, chat: string, text: string, task: string, turn: string): Promise<void> {
   const plan = planDispatch(text, persona, personas)
   const notice = (t: string) => post(persona, chat, 'note', t, { kind: 'notice', turn })
+  // A bot's own thread on the chat page hands nothing on (see handsOffFrom),
+  // and says so: the line left at the end of the reply reads as work under way.
+  if (!handsOffFrom(chat)) {
+    const to = plan.targets.map((t) => t.persona.id)
+    if (to.length) {
+      await notice(`↪︎ not handed to ${to.join(' or ')}: a reply in a bot's own thread hands nothing on, so ask ${to.length > 1 ? 'each' : to[0]} in its own thread or use a room`)
+    }
+    return
+  }
   if (plan.ignored) await notice(`↪︎ ignored ${plan.ignored} handoff line(s) that weren't at the end of the message`)
   if (!plan.targets.length) return
 

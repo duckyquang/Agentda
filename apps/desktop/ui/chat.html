@@ -1955,6 +1955,7 @@ async function sendNow() {
   const text = input.value
   if (!text.trim() || !token) return
   const clientId = newId()
+  const to = bot
   // The card in view: a yes or a no typed now is meant for it, and the
   // daemon answers that card or says why it can't. With none in view the
   // words are for the model, a yes too: the daemon would give it to its
@@ -1972,6 +1973,12 @@ async function sendNow() {
     failed = err
   }
   sending = false
+  // Sent to a bot removed meanwhile: nothing of it lands on the default bot,
+  // whose words the box has now.
+  if (bot !== to) {
+    drafts.delete(clientId)
+    return grow()
+  }
   // Unless its logged copy came back and was drawn meanwhile, and only the
   // answer was lost. A thread cleared meanwhile took the bubble, not the words.
   if (failed && !el.dataset.id) {

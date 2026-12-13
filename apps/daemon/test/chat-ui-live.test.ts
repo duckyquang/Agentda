@@ -3092,6 +3092,36 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(state).toMatchObject({ provider: 'openai-api', model: MODELS[1] })
     })
 
+    it('lands nothing of a send to a bot removed before it was answered on the default bot, sent or refused', async () => {
+      await add(persona('dev', 'Dev'), persona('ops', 'Ops'))
+      const input = page.locator('#input')
+      await input.fill('For the assistant.')
+      // Held till the bot is removed, then answered as given. Returned: whether
+      // the words show in the default bot's thread, and the line under the box.
+      async function sendRemoved(id: string, status: number, body: unknown) {
+        let release!: () => void
+        const released = new Promise<void>((r) => (release = r))
+        await page.route('**/api/send', async (route) => {
+          await released
+          await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+        })
+        await choose(id)
+        await input.fill(`For ${id} alone.`)
+        const sent = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/send')
+        await input.press('Enter')
+        await sent
+        remove(id)
+        await expect.poll(() => input.inputValue()).toBe('For the assistant.')
+        release()
+        // Answered once the box can send again.
+        await page.locator('#send:enabled').waitFor()
+        await page.unroute('**/api/send')
+        return [await page.locator('#list .me', { hasText: `For ${id} alone.` }).count(), await page.locator('#unsent').isVisible()]
+      }
+      expect(await sendRemoved('dev', 200, {})).toEqual([0, false])
+      expect(await sendRemoved('ops', 404, { error: 'there is no bot called ops any more: reload the page' })).toEqual([0, false])
+    })
+
     it('keeps the New bot form open, with what was typed, when the bot in view is removed, and makes the bot from the default one it then describes', async () => {
       await add(persona('dev', 'Dev'))
       await choose('dev')

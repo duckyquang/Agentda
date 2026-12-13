@@ -192,6 +192,7 @@ let roomBoard = ''
 let current = null
 let view = 'chat'
 let detail = null          // the bot being edited, loaded on demand
+let shown = null           // the settings the editor on screen was drawn from
 let editingNew = false
 const threads = new Map()  // botId -> [{who, text} | {checklist:[...]}]
 const lists = new Map()    // botId -> the checklist of its turn under way
@@ -570,6 +571,10 @@ async function loadDetail() {
 
 function renderSettings() {
   if (editingNew) return renderNewBot()
+  // The panel draws everything again every 15 s and on every event it hears.
+  // Drawn again from the settings it shows, the editor would put them back
+  // over what the person has typed and not saved yet, a new name included.
+  if (el('e-save') && shown === detail) return
   if (!detail || detail.error) {
     el('view').innerHTML = `<div class="empty">${esc(detail?.error || (current ? 'Reading its settings…' : 'Pick a bot.'))}</div>`
     return
@@ -645,6 +650,7 @@ function renderSettings() {
       <span class="hint">Files live in ${esc(d.dir)}</span>
     </div>
   </div>`
+  shown = d
 
   const csv = (id) => el(id).value.split(',').map((s) => s.trim()).filter(Boolean)
   const num = (id) => (el(id).value === '' ? null : Number(el(id).value))
@@ -702,6 +708,8 @@ function renderSettings() {
 }
 
 function renderNewBot() {
+  // Drawn again, it would empty what has been typed in it.
+  if (el('n-create')) return
   el('view').innerHTML = `<div class="editor">
     <label>Id — lowercase, no spaces; this is the folder name and how you address it in chat
       <input type="text" id="n-id" placeholder="scout" /></label>

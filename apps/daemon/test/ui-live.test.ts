@@ -1312,6 +1312,45 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(await page.locator('#r-src').count()).toBe(0)
   })
 
+  // Every 15 s the panel reads the state and the rooms again and draws them,
+  // and the editor was drawn again with them from the settings as read: what
+  // was typed and not saved by then, a new name too, was gone. The New bot
+  // form was emptied the same way. On a page of its own, whose clock the test
+  // moves on.
+  it('keeps what is typed in the settings or the New bot form, and not saved yet, when the panel reads everything again', async () => {
+    const p = await browser.newPage()
+    onTestFinished(() => p.close())
+    const errors: string[] = []
+    p.on('pageerror', (e) => errors.push(e.message))
+    p.on('console', (m) => {
+      if (/Content Security Policy/i.test(m.text())) refused.push(m.text())
+    })
+    await p.clock.install()
+    await p.goto(advanced())
+    await p.locator('.bot', { hasText: 'Chief' }).click()
+    await p.click('[data-view="settings"]')
+    await expect.poll(() => p.inputValue('#e-prompt')).toBe('You are chief.')
+    // Whatever draws the panel again draws the roster again.
+    const later = async () => {
+      await p.locator('.bot[data-id="chief"]').evaluate((el) => el.setAttribute('data-was', ''))
+      await p.clock.runFor(15_000)
+      await p.locator('.bot[data-was]').waitFor({ state: 'detached' })
+    }
+    await p.fill('#e-name', 'Night Desk')
+    await p.fill('#e-prompt', 'typed but not saved')
+    await later()
+    expect([await p.inputValue('#e-name'), await p.inputValue('#e-prompt')]).toEqual(['Night Desk', 'typed but not saved'])
+    await p.click('#new-bot')
+    await p.fill('#n-id', 'desk')
+    await p.fill('#n-prompt', 'typed but not made')
+    await later()
+    expect([await p.inputValue('#n-id'), await p.inputValue('#n-prompt')]).toEqual(['desk', 'typed but not made'])
+    // Put away, the form gives the editor back, drawn from the settings.
+    await p.click('#n-cancel')
+    expect(await p.inputValue('#e-name', { timeout: 5_000 })).toBe('Chief')
+    expect(errors).toEqual([])
+  })
+
   it('records a routine and refuses to let it run until it has been read', async () => {
     await page.locator('.bot', { hasText: 'Chief' }).click()
     await page.click('[data-view="record"]')

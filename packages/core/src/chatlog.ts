@@ -44,6 +44,18 @@ export class ChatLog {
       .map(fromRow)
   }
 
+  // The newest message in a thread that the person did not write and that is
+  // not how a card ended: what the chat page counts as a reply nobody has read.
+  newest(bot: string, chat: string): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM chat_messages WHERE bot = ? AND chat = ?
+         AND (role = 'bot' OR (role = 'note' AND json_extract(meta_json, '$.kind') IS NOT 'approval')) ORDER BY id DESC LIMIT 1`,
+      )
+      .get(bot, chat) as { id: number } | undefined
+    return row?.id ?? null
+  }
+
   clear(bot: string, chat: string): number {
     return this.db.prepare('DELETE FROM chat_messages WHERE bot = ? AND chat = ?').run(bot, chat).changes
   }

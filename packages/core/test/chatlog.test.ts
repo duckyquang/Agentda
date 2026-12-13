@@ -75,6 +75,27 @@ describe('the chat log', () => {
   })
 })
 
+describe('the newest message the chat page counts as unread', () => {
+  it('is a reply or a note, never what the person said or how a card ended, and only in the thread asked about', () => {
+    const log = fresh()
+    expect(log.newest('chief', 'desktop:chief')).toBeNull()
+    const reply = log.add('chief', 'desktop:chief', 'bot', 'Two meetings.')
+    log.add('chief', 'desktop:chief', 'user', 'thanks')
+    log.add('chief', 'desktop:chief', 'note', 'Denied — mcp__gmail__send_message.', { kind: 'approval', approval: 'a1' })
+    expect(log.newest('chief', 'desktop:chief')).toBe(reply.id)
+
+    const bare = log.add('chief', 'desktop:chief', 'note', 'continuing on gemini-api')
+    expect(log.newest('chief', 'desktop:chief')).toBe(bare.id)
+    const warning = log.add('chief', 'desktop:chief', 'note', '(no reply)', { kind: 'warning' })
+    expect(log.newest('chief', 'desktop:chief')).toBe(warning.id)
+
+    log.add('chief', 'tg:42', 'bot', 'elsewhere')
+    log.add('scout', 'desktop:chief', 'bot', 'not chief')
+    expect(log.newest('chief', 'desktop:chief')).toBe(warning.id)
+    expect(log.newest('scout', 'desktop:scout')).toBeNull()
+  })
+})
+
 describe('the history a provider replays', () => {
   it('is what the person and the bot said, without the notes written for the person', () => {
     const log = fresh()

@@ -37,7 +37,9 @@ export interface ApiDeps {
   // runs or waits, in any chat. running: the turn under way in this thread,
   // if any, with its tool steps, the text streamed so far, and the seq of the
   // newest of its activity events these hold. clear() starts a new
-  // conversation and throws while a turn is running.
+  // conversation and throws while a turn is running. peek() is what the chat
+  // page's picker shows of the thread: busy there means a turn runs in it, and
+  // last is the id of its newest message that counts as unread (ChatLog.newest).
   chat?: {
     read: (botId: string) => {
       messages: ChatMessage[]
@@ -45,6 +47,7 @@ export interface ApiDeps {
       running?: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number }
     }
     clear: (botId: string) => number
+    peek: (botId: string) => { busy: boolean; last: number | null }
   }
   // What a voice note from the desktop mic says. It only transcribes: the
   // route sends what was heard the way /api/send sends typed words, except
@@ -318,6 +321,25 @@ export class ControlApi {
           }
         }
         return void json(405, { error: 'GET or DELETE' })
+      }
+
+      // What the chat page's picker shows: counts, never a card's contents.
+      if (req.method === 'GET' && url.pathname === '/api/chats' && this.deps.chat) {
+        const chat = this.deps.chat
+        const open = this.deps.pending()
+        const first = this.deps.setup?.defaultId()
+        return void json(200, {
+          bots: this.deps.personas().map((p) => ({
+            id: p.id,
+            name: p.name,
+            provider: p.provider,
+            default: p.id === first,
+            // Counted as the chat route counts them: the cards a reply typed in
+            // this bot's thread answers.
+            waiting: open.filter((r) => r.chat === `desktop:${p.id}`).length,
+            ...chat.peek(p.id),
+          })),
+        })
       }
 
       const botRoute = /^\/api\/bots\/([\w-]+)(\/token)?$/.exec(url.pathname)

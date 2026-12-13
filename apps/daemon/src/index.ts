@@ -468,6 +468,11 @@ const api = new ControlApi({
       api.emit('chat-cleared', { bot: botId, cleared })
       return cleared
     },
+    peek: (botId) => {
+      const chat = `desktop:${botId}`
+      // Working… means a turn in this thread, not the bot busy somewhere else.
+      return { busy: replying(chat), last: chatLog.newest(botId, chat) }
+    },
   },
   setMode: (botId, mode) => {
     const p = personas.find((x) => x.id === botId)

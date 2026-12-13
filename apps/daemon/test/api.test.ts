@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { ApprovalQueue, type ApprovalRequest, defaultPolicy, openDb, type Persona } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ControlApi } from '../src/api'
+import type { Setup } from '../src/setup'
 
 // SYNTHETIC: the requests, bots and cards are made up. The API runs for real
 // on loopback, and nothing here reaches a model or a service.
@@ -938,7 +939,7 @@ describe('the chat routes', () => {
     // Its own card here, another bot's in this same thread, and its own from a
     // Telegram chat, which belongs over there.
     const cards = [card('a1', 'chief', 'desktop:chief'), card('a2', 'scout', 'desktop:chief'), card('a3', 'chief', '42')]
-    const s = await serve({ pending: () => cards, chat: { read: () => ({ messages: [message], busy: true }), clear: () => 0 } })
+    const s = await serve({ pending: () => cards, chat: { read: () => ({ messages: [message], busy: true }), clear: () => 0, peek: () => ({ busy: true, last: 1 }) } })
     const res = await fetch(s.url('/api/chat/chief'), { headers: s.auth })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ messages: [message], busy: true, pending: cards.slice(0, 2) })
@@ -956,6 +957,7 @@ describe('the chat routes', () => {
           if (busy) throw new Error('a reply is still in progress: start a new conversation when it has finished')
           return 3
         },
+        peek: () => ({ busy, last: null }),
       },
     })
     const del = () => fetch(s.url('/api/chat/chief'), { method: 'DELETE', headers: s.auth })
@@ -964,6 +966,33 @@ describe('the chat routes', () => {
     const refused = await del()
     expect(refused.status).toBe(409)
     expect((await refused.json()).error).toBe('a reply is still in progress: start a new conversation when it has finished')
+    await s.api.close()
+  })
+
+  // The picker shows a dot, so it gets a number: a card's input can be an
+  // email's body.
+  it('lists every bot for the chat page’s picker, with counts and nothing of a card’s contents', async () => {
+    const card = (id: string, bot: string, chat: string) => ({ id, bot, chat, tool: 'mcp__gmail__send_message', input: { body: 'private' }, reason: 'outbound', expiresAt: 5 })
+    const cards = [card('a1', 'chief', 'desktop:chief'), card('a2', 'chief', 'desktop:chief'), card('a3', 'chief', '42'), card('a4', 'scout', 'desktop:scout')]
+    const s = await serve({
+      personas: () => [persona('chief'), { ...persona('scout'), name: 'Scout', provider: 'ollama' }],
+      pending: () => cards,
+      setup: { defaultId: () => 'scout' } as unknown as Setup,
+      chat: {
+        read: () => ({ messages: [], busy: false }),
+        clear: () => 0,
+        peek: (bot) => (bot === 'scout' ? { busy: true, last: 7 } : { busy: false, last: null }),
+      },
+    })
+    expect((await fetch(s.url('/api/chats'))).status).toBe(401)
+    const res = await fetch(s.url('/api/chats'), { headers: s.auth })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      bots: [
+        { id: 'chief', name: 'chief', provider: 'claude', default: false, waiting: 2, busy: false, last: null },
+        { id: 'scout', name: 'Scout', provider: 'ollama', default: true, waiting: 1, busy: true, last: 7 },
+      ],
+    })
     await s.api.close()
   })
 })
@@ -991,7 +1020,7 @@ describe('what a memory card says it replaces', () => {
   it('carries what the file holds now on the event and in both reads, read when the card is built so a reload sees the file as it is then', async () => {
     note('people.md', 'Manager: Lena Park')
     const open = card({ file: 'people.md', content: 'Dentist: Dr. Okafor' })
-    const s = await serve({ pending: () => [open], chat: { read: () => ({ messages: [], busy: true }), clear: () => 0 } })
+    const s = await serve({ pending: () => [open], chat: { read: () => ({ messages: [], busy: true }), clear: () => 0, peek: () => ({ busy: true, last: null }) } })
     const thread = async () => (await (await fetch(s.url('/api/chat/chief'), { headers: s.auth })).json()).pending
     const state = async () => (await (await fetch(s.url('/api/state'), { headers: s.auth })).json()).pending
     // The approval event is this same card: the daemon emits api.card(req).

@@ -67,6 +67,7 @@ const state = {
   tools: undefined as string[] | undefined,
 }
 const setup = {
+  defaultId: () => BOT,
   async status() {
     return {
       assistant: { id: BOT, name: state.name, provider: state.provider, model: state.model, ready: state.provider === 'ollama' || state.keys.has(state.provider) },
@@ -385,6 +386,7 @@ beforeAll(async () => {
         api.emit('chat-cleared', { bot, cleared })
         return cleared
       },
+      peek: (bot) => ({ busy, last: chatLog.newest(bot, `desktop:${bot}`) }),
     },
     // What sendToBot does: offer the words to the card they were typed at (the
     // newest when none is named), log them, with that card's id if they

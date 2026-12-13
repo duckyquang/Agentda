@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ApprovalQueue, type ApprovalRequest, type Resolution } from '../src/approvals'
 import { openDb } from '../src/db'
-import { defaultPolicy, type Mode, OUTSIDE } from '../src/gate'
+import { BRIEF_READS, defaultPolicy, type Mode, OUTSIDE, READ_LIMIT, READS_ONLY } from '../src/gate'
 
 // SYNTHETIC: the bots, chats, runs and calls are made up. The queue and the
 // database it writes are real.
@@ -281,6 +281,89 @@ describe('a run that outside content has reached', () => {
     const { q } = fresh({ timeoutMs: 40 })
     await q.request(read(), auto)
     await expect(q.request(write(), auto)).resolves.toMatchObject({ decision: 'allow', source: 'auto-mode' })
+  })
+})
+
+// A scheduled brief: a card would wait for nobody, holding the bot's queue,
+// in a run that has read what strangers wrote.
+describe('a run held to a read list', () => {
+  // The assistant with GitHub attached: the pack auto-approves its searches.
+  const github = { ...grantAll(), autoApprove: ['mcp__agentda__memory_read', 'mcp__github__issues_search', 'mcp__github__issue_get'] }
+  const call = (tool: string, run: string, input: unknown = {}) => ({ bot: 'b', chat: 'desktop:b', tool, input, run })
+  const pending = (db: ReturnType<typeof openDb>) => (db.prepare('SELECT count(*) c FROM pending_approvals').get() as { c: number }).c
+
+  it('refuses a write at once, in Ask and in Auto, with no card, logged as decided by rule and by nobody', async () => {
+    let asked = 0
+    const { db, q } = fresh({ timeoutMs: 60_000, ask: () => void asked++ })
+    q.startRun('brief', {}, () => false, BRIEF_READS)
+    const write = call('mcp__agentda__memory_write', 'brief', { file: 'seen.md' })
+    const refused = q.request(write, github)
+    // A card's row is written before the call waits on anyone.
+    expect(pending(db)).toBe(0)
+    await expect(refused).resolves.toEqual({ decision: 'deny', source: 'auto-class', reason: READS_ONLY })
+    await expect(q.request(write, { ...github, mode: 'auto' })).resolves.toEqual({ decision: 'deny', source: 'auto-class', reason: READS_ONLY })
+    expect(asked).toBe(0)
+    expect(q.pendingCount()).toBe(0)
+    expect(rows(db).map((r) => [r.tool, r.decision, r.source, r.mode, r.reason, r.decided_by])).toEqual([
+      ['mcp__agentda__memory_write', 'deny', 'auto-class', 'ask', READS_ONLY, null],
+      ['mcp__agentda__memory_write', 'deny', 'auto-class', 'auto', READS_ONLY, null],
+    ])
+  })
+
+  it('lets a listed read through six times and refuses the seventh, counting nothing else, and each run counts its own', async () => {
+    const { db, q } = fresh()
+    q.startRun('brief', {}, () => false, BRIEF_READS)
+    const search = (run: string, i: number) => q.request(call('mcp__github__issues_search', run, { query: `q${i}` }), github)
+    for (let i = 1; i <= 6; i++) await expect(search('brief', i)).resolves.toMatchObject({ decision: 'allow', source: 'auto-class' })
+    await expect(search('brief', 7)).resolves.toEqual({ decision: 'deny', source: 'auto-class', reason: READ_LIMIT })
+    await expect(q.request(call('ToolSearch', 'brief'), github)).resolves.toMatchObject({ decision: 'allow' })
+    await expect(q.request(call('mcp__github__issue_get', 'brief'), github)).resolves.toEqual({ decision: 'deny', source: 'auto-class', reason: READ_LIMIT })
+    // The next provider's attempt makes the run's reads again.
+    q.startRun('next attempt', {}, () => false, BRIEF_READS)
+    await expect(search('next attempt', 1)).resolves.toMatchObject({ decision: 'allow' })
+    expect(rows(db).map((r) => [JSON.parse(r.input_json).query ?? r.tool, r.decision])).toEqual([
+      ...[1, 2, 3, 4, 5, 6].map((i) => [`q${i}`, 'allow']),
+      ['q7', 'deny'],
+      ['ToolSearch', 'allow'],
+      ['mcp__github__issue_get', 'deny'],
+      ['q1', 'allow'],
+    ])
+  })
+
+  it('counts only the calls it let through, so one its entry turned down or threw on costs nothing, and is logged', async () => {
+    const { db, q } = fresh()
+    // SYNTHETIC: an entry that checks its input, as a mail read held to
+    // headers would, and is careless about input that is not an object.
+    q.startRun('brief', {}, () => false, { mcp__gmail__message_get: { max: 2, input: (i) => (i as { format: string }).format === 'metadata' } })
+    const get = (input: unknown) => q.request(call('mcp__gmail__message_get', 'brief', input), { ...grantAll(), autoApprove: ['mcp__gmail__message_get'] })
+    for (const input of [{ id: 'm1', format: 'full' }, null, { id: 'm1', format: 'metadata' }, { id: 'm2', format: 'metadata' }, { id: 'm3', format: 'metadata' }]) await get(input)
+    expect(rows(db).map((r) => [r.input_json, r.decision, r.reason])).toEqual([
+      ['{"id":"m1","format":"full"}', 'deny', READ_LIMIT],
+      ['null', 'deny', READ_LIMIT],
+      ['{"id":"m1","format":"metadata"}', 'allow', 'read-only tool, auto-approved'],
+      ['{"id":"m2","format":"metadata"}', 'allow', 'read-only tool, auto-approved'],
+      ['{"id":"m3","format":"metadata"}', 'deny', READ_LIMIT],
+    ])
+  })
+
+  it('is marked by a listed read of outside content, and not by a read the list refused', async () => {
+    const { q } = fresh()
+    const taint: { cause?: string } = {}
+    q.startRun('brief', taint, (tool) => tool.startsWith('mcp__github__'), BRIEF_READS)
+    await q.request(call('mcp__github__issue_get', 'brief', { number: 7 }), github)
+    expect(taint).toEqual({})
+    await q.request(call('mcp__github__issues_search', 'brief', { query: 'is:open assignee:@me' }), github)
+    expect(taint.cause).toBe(OUTSIDE.read)
+  })
+
+  it('leaves a run started without one, on the same queue, to raise its card as before', async () => {
+    const asked: (string | undefined)[] = []
+    const { q } = fresh({ timeoutMs: 40, ask: (r) => void asked.push(r.run) })
+    q.startRun('brief', {}, () => false, BRIEF_READS)
+    q.startRun('chat')
+    await expect(q.request(call('mcp__agentda__memory_write', 'brief'), github)).resolves.toMatchObject({ decision: 'deny', source: 'auto-class' })
+    await expect(q.request(call('mcp__agentda__memory_write', 'chat'), github)).resolves.toMatchObject({ decision: 'deny', source: 'timeout' })
+    expect(asked).toEqual(['chat'])
   })
 })
 

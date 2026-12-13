@@ -60,6 +60,21 @@ const anyMatch = (patterns: string[], name: string) => patterns.some((p) => matc
 // tools we already decided to attach — no side effects, nothing to approve.
 const DISCOVERY_TOOLS = ['ToolSearch']
 
+// What a run that may only read, such as the scheduled morning brief, may call
+// besides discovery, and how many times. Fixed here, not taken from the bot's
+// auto_approve, which may hold a wildcard that lets a send through as a read.
+// An entry with input runs only when that says yes to the call's input.
+export interface ScheduledRead { max: number; input?: (input: unknown) => boolean }
+export const BRIEF_READS: Record<string, ScheduledRead> = {
+  // The brief's three searches, and three more for retries.
+  mcp__github__issues_search: { max: 6 },
+}
+// Why such a run's call was refused: the model hears it, and the audit log
+// keeps it. Short on purpose: the words around a denial have moved how often
+// gemma4 says the refused thing was done anyway (loop.ts).
+export const READS_ONLY = 'scheduled runs only read'
+export const READ_LIMIT = 'not among the reads this scheduled run may make'
+
 // Why a call asks in Auto once outside content has reached its run, by how it
 // got there. The card and the audit row both carry it: an Auto bot that
 // suddenly asks needs a reason the owner can read, and the ones that outlast
@@ -108,5 +123,29 @@ export function decide(tool: string, policy: BotPolicy, forceAsk = false, outsid
   return {
     kind: 'approve',
     reason: mustAlwaysAsk ? 'always-ask tool — requires approval even in auto' : 'gated tool — requires approval',
+  }
+}
+
+// decide()'s outcome, narrowed for a run held to a read list: nobody may be
+// there to answer a card. Discovery and a refusal stand, so a tool never
+// granted still says so. Anything else runs only if decide() lets it through
+// as read-only and the list has it, under its count and with input it
+// accepts. What would ask, or run unasked in Auto, is refused like a write.
+// used is how many times the run has already been let through for the tool.
+export function readsOnly(tool: string, input: unknown, outcome: GateOutcome, reads: Record<string, ScheduledRead>, used: number): GateOutcome {
+  if (DISCOVERY_TOOLS.includes(tool) || outcome.kind === 'deny') return outcome
+  if (outcome.kind !== 'allow' || outcome.source !== 'auto-class') return { kind: 'deny', reason: READS_ONLY }
+  // hasOwn, not reads[tool]: "constructor" is on every object.
+  const read = Object.hasOwn(reads, tool) ? reads[tool] : undefined
+  return read && used < read.max && accepts(read, input) ? outcome : { kind: 'deny', reason: READ_LIMIT }
+}
+
+// The input is whatever the model sent, null or a bare string included. A
+// check that throws on it refuses that one call: thrown, it would end the run.
+function accepts(read: ScheduledRead, input: unknown): boolean {
+  try {
+    return !read.input || read.input(input)
+  } catch {
+    return false
   }
 }

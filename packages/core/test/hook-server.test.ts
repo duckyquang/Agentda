@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { ApprovalQueue, type BotPolicy, defaultPolicy, HookServer, openDb } from '../src/index'
+import { ApprovalQueue, type BotPolicy, BRIEF_READS, defaultPolicy, HookServer, openDb, READS_ONLY } from '../src/index'
 
 // SYNTHETIC: the bots, sessions and calls are made up. The gate server and the
 // shim it writes run for real on loopback.
@@ -214,6 +214,18 @@ describe('the gate knows which bot is asking', () => {
     expect(g.asked).toEqual(['chief/chief-chat'])
     expect(await decision('claude/chief/read-nothing', 'Write')).toBe('allow')
     expect(await (await g.call('codex/chief/read-nothing', 'Write')).text()).toBe('AGENTDA_ALLOW')
+  })
+
+  // A scheduled brief on a CLI: nobody may be there to answer a card.
+  it('refuses a write from a run held to a read list without raising a card, in both dialects, even for a bot in Auto', async () => {
+    const g = await gate()
+    g.queue.startRun('brief', {}, () => false, BRIEF_READS)
+    for (const provider of ['claude', 'codex']) {
+      const verdict = await (await g.call(`${provider}/chief/brief`)).json()
+      expect(verdict.hookSpecificOutput, provider).toMatchObject({ permissionDecision: 'deny', permissionDecisionReason: READS_ONLY })
+    }
+    expect(g.asked).toEqual([])
+    expect(g.audit()).toMatchObject({ bot: 'chief', decision: 'deny', source: 'auto-class', mode: 'auto' })
   })
 
   it('refuses a call whose run has already ended without raising a card, even for a bot in Auto', async () => {

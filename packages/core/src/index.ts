@@ -1,7 +1,19 @@
 export { SessionStore } from './store'
 export { openDb, type Db } from './db'
 export { ChatLog, type ChatMessage } from './chatlog'
-export { type BotPolicy, type DecisionSource, decide, defaultPolicy, type GateOutcome, matches, type Mode, OUTSIDE } from './gate'
+export {
+  type BotPolicy,
+  BRIEF_READS,
+  type DecisionSource,
+  decide,
+  defaultPolicy,
+  type GateOutcome,
+  matches,
+  type Mode,
+  OUTSIDE,
+  READ_LIMIT,
+  READS_ONLY,
+} from './gate'
 export { type ApprovalRequest, ApprovalQueue, type Resolution } from './approvals'
 export { HookServer } from './hook-server'
 export {

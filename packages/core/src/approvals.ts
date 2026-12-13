@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Db } from './db'
-import { type BotPolicy, type DecisionSource, decide, type Mode, OUTSIDE } from './gate'
+import { type BotPolicy, type DecisionSource, decide, type Mode, OUTSIDE, readsOnly, type ScheduledRead } from './gate'
 import { amendmentReason, parseApprovalReply } from './reply'
 
 export interface ApprovalRequest {
@@ -46,8 +46,9 @@ export class ApprovalQueue {
   // in. Kept here because the queue is the one thing both gate paths reach.
   // A CLI killed while its hook waits on a card leaves the hook behind, and
   // the card stayed open for the whole timeout: a yes given to it was logged
-  // as allowed for a call nothing would ever run.
-  private runs = new Map<string, { taint: Taint; untrusted: (tool: string) => boolean }>()
+  // as allowed for a call nothing would ever run. A run held to a read list
+  // also counts what it has been let through, tool by tool.
+  private runs = new Map<string, { taint: Taint; untrusted: (tool: string) => boolean; reads?: Record<string, ScheduledRead>; used: Map<string, number> }>()
 
   constructor(
     private db: Db,
@@ -77,9 +78,12 @@ export class ApprovalQueue {
 
   // taint is the caller's own object, shared by every attempt of one run, so a
   // failover to the next provider does not wash it. untrusted names the tools
-  // whose output a stranger wrote (FR-26).
-  startRun(run: string, taint: Taint = {}, untrusted: (tool: string) => boolean = () => false): void {
-    this.runs.set(run, { taint, untrusted })
+  // whose output a stranger wrote (FR-26). reads, for a run nobody may be
+  // there to answer a card for, is all it may call besides discovery
+  // (BRIEF_READS): anything else is refused at once. Counted per run, since a
+  // failover's next attempt starts its own and makes the reads again.
+  startRun(run: string, taint: Taint = {}, untrusted: (tool: string) => boolean = () => false, reads?: Record<string, ScheduledRead>): void {
+    this.runs.set(run, { taint, untrusted, reads, used: new Map() })
   }
 
   // The turn is over, so its cards are withdrawn. Forgotten before they are
@@ -110,7 +114,11 @@ export class ApprovalQueue {
       return res
     }
 
-    const outcome = decide(args.tool, policy, forceAsk, run?.taint.cause)
+    let outcome = decide(args.tool, policy, forceAsk, run?.taint.cause)
+    // Before it can become a card: one raised at 8:00 waits out the timeout
+    // for nobody, with the bot's other work queued behind it, and the run
+    // asking has just read what strangers wrote.
+    if (run?.reads) outcome = readsOnly(args.tool, args.input, outcome, run.reads, run.used.get(args.tool) ?? 0)
     // Marked as the gate lets a read of outside content through, before its
     // output exists, so whatever the model does after it is judged by it. A
     // read that was refused brought nothing in, and marks nothing.
@@ -121,11 +129,13 @@ export class ApprovalQueue {
       const res: Resolution = { decision: 'allow', source: outcome.source, reason: outcome.reason }
       this.log({ ...args, chat }, mode, res)
       letIn()
+      if (run?.reads) run.used.set(args.tool, (run.used.get(args.tool) ?? 0) + 1)
       return res
     }
 
     if (outcome.kind === 'deny') {
-      // Ungranted tool: refused outright and logged, never put to the human.
+      // Ungranted, or beyond what a read list allows: refused outright and
+      // logged, never put to the human.
       const res: Resolution = { decision: 'deny', source: 'auto-class', reason: outcome.reason }
       this.log({ ...args, chat }, mode, res)
       return res

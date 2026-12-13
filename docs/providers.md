@@ -165,13 +165,15 @@ How the loop behaves, the same for all five:
   environment and can't remove it. `AGENTDA_API_MODEL` sets the model for it. A bot on the
   `claude` or `codex` CLI gets none of these, except `ANTHROPIC_API_KEY` on `claude`, which
   Claude logs in with. Nor does anything the CLI runs, its Bash and shell commands
-  included, and the same goes for `GITHUB_TOKEN`, `GH_TOKEN` and every other name that
-  looks like a secret, so `gh` or `npm` there uses its own login under `HOME`. `codex`
-  runs with `--ignore-user-config`, which leaves out only `$CODEX_HOME/config.toml`, so a
-  model provider picked in `/etc/codex/config.toml` or a managed configuration still
-  applies. Its key in the environment, an `env_key` such as `AZURE_OPENAI_API_KEY`, or the
-  `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` that Codex's Bedrock provider reads,
-  comes off like any other secret, so that provider can't sign in.
+  included, and the same goes for `GITHUB_TOKEN`, `GH_TOKEN`, every other name that looks
+  like a secret and a password in a URL, but for a proxy's and git's config ([which
+  names](packs.md#what-a-packs-server-is-handed)), so `gh` or `npm` there uses its own
+  login under `HOME`. `codex` runs with `--ignore-user-config`, which leaves out only
+  `$CODEX_HOME/config.toml`, so a model provider picked in `/etc/codex/config.toml` or a
+  managed configuration still applies. Its key in the environment, an `env_key` such as
+  `AZURE_OPENAI_API_KEY`, or the `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` that
+  Codex's Bedrock provider reads, comes off like any other secret, so that provider can't
+  sign in.
 
 A provider is registered as soon as it has a key from either place, without a restart. If
 both have one, the page's wins. A bot that names a provider with no key fails with

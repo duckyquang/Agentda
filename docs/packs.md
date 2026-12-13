@@ -110,10 +110,14 @@ Two things this doesn't cover yet:
   `CLAUDE_CODE_USE_FOUNDRY` keeps `AZURE_*` and `MSI_SECRET`. A switch is on when Claude
   reads it so: `1`, `true`, `yes` or `on`, in any case. One set to `0`, `false` or
   nothing keeps no cloud's. A name looks like a secret when it ends in a word such as
-  `KEY`, `TOKEN`, `SECRET` or `PASSWORD`, or starts `AWS_BEARER_TOKEN_`, `TF_TOKEN_` or
-  `npm_config__auth`. It goes by name only, so a secret under a name that doesn't look
-  like one still reaches every server, and so does every variable a pack declares whose
-  name doesn't look like a secret. Anything else a server needs still goes in
+  `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `PAT`, ends `_PWD` as `MYSQL_PWD` does, is
+  `SSHPASS`, or starts `AWS_BEARER_TOKEN_`, `TF_TOKEN_` or `npm_config__auth`. A value
+  with a password in a URL, such as `postgres://app:pw@db/app`, comes off too, under
+  whatever name, except in `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY`, which the CLI
+  reaches its API through, and in git's `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`,
+  since git stops at one of a pair without the other. Past that, a secret under a name
+  that doesn't look like one still reaches every server, and so does every variable a
+  pack declares that neither rule takes off. Anything else a server needs still goes in
   `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only
   against a stand-in. Codex bots get no packs (below).
 

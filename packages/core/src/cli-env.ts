@@ -4,18 +4,32 @@
 // default). And the daemon's environment is .env.local and the shell, with
 // provider keys, bridge tokens and connector credentials in it.
 //
-// So names that look like secrets come off, and every name Agentda reads for
-// a service, except the prefixes the CLI logs in with (keep). Stripped rather
-// than allowed as on the API loop (machineEnv): a machine setting nobody
-// listed, a proxy or a CA bundle or a socket, still gets through, so what
-// this misses is a leak to fix, not every Claude or Codex bot broken at once.
-// What a server needs beyond that is in its own entry in mcp.json.
+// So names that look like secrets come off, and so do values with a password
+// in a URL and every name Agentda reads for a service, except the prefixes the
+// CLI logs in with (keep). Stripped rather than allowed as on the API loop
+// (machineEnv): a machine setting nobody listed, a proxy or a CA bundle or a
+// socket, still gets through, so what this misses is a leak to fix, not every
+// Claude or Codex bot broken at once. What a server needs beyond that is in
+// its own entry in mcp.json.
 //
 // A secret word ends the name, or the name begins as one of the few known to
 // go on past one: Bedrock's API key, Terraform's per-host tokens and npm's
 // _auth settings. Not a secret word followed by anything, which would take
 // OPENAI_IDENTITY_TOKEN_FILE and GIT_CONFIG_KEY_0, a path and a git setting.
-const SECRET = /(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|PASSPHRASE|CREDENTIALS?)$|^AWS_BEARER_TOKEN_|^TF_TOKEN_|^NPM_CONFIG__AUTH/i
+// PASSWORD needs no _ before it, for Postgres's PGPASSWORD, and PWD does, for
+// MySQL's MYSQL_PWD, since PWD and OLDPWD are the working directory. A PAT is
+// a personal access token (GITHUB_PAT), and SSHPASS is sshpass's password.
+const SECRET = /(?:^|_)(?:API)?(?:KEY|TOKEN|SECRET|PASS|PASSPHRASE|CREDENTIALS?|PAT)$|PASSW(?:OR)?D$|_PWD$|^SSHPASS$|^AWS_BEARER_TOKEN_|^TF_TOKEN_|^NPM_CONFIG__AUTH/i
+
+// A password in a URL, under whatever name, as in
+// DATABASE_URL=postgres://app:pw@db/app: a : before the last @ of what follows
+// ://, up to the path. A scheme is tried only where one can begin, so a long
+// value is read once rather than once a letter.
+const URL_PASSWORD = /(?<![a-z\d+.-])[a-z][a-z\d+.-]*:\/\/[^\s/?#:]*:[^\s/?#]*@/i
+// The names that keep theirs. The CLI reaches its API through the proxy, and
+// the API loop hands the proxy variables to every server too. Git stops at a
+// GIT_CONFIG_KEY_<n> without its GIT_CONFIG_VALUE_<n>, or the other way round.
+const URL_KEPT = /^(?:(?:HTTPS?|ALL)_PROXY|GIT_CONFIG_(?:KEY|VALUE)_\d+)$/i
 
 // Names Agentda reads for a service that don't look like secrets: connector
 // settings and the local model's. AGENTDA_* goes whole. The daemon's tests
@@ -30,7 +44,7 @@ const SERVICE = new Set([
 export function cliEnv(keep: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {}
   for (const [k, v] of Object.entries(env)) {
-    const strip = SECRET.test(k) || k.startsWith('AGENTDA_') || SERVICE.has(k)
+    const strip = SECRET.test(k) || k.startsWith('AGENTDA_') || SERVICE.has(k) || (URL_PASSWORD.test(v ?? '') && !URL_KEPT.test(k))
     if (!strip || keep.some((p) => k.startsWith(p))) out[k] = v
   }
   return out

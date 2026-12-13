@@ -273,6 +273,19 @@ describe('a slot missed while asleep or stopped', () => {
     expect(next.missed).toEqual([])
   })
 
+  it('catches a slot that came due just before the computer woke up late too, once the network is back', async () => {
+    const { db, s, ran, missed } = scheduled(daily({ catchUpMinutes: 180 }))
+    await s.tick(at(7, 50))
+    await s.tick(at(8, 1)) // woke a minute after its time
+    await s.tick(at(8, 1, 30))
+    expect(ran).toEqual([])
+    await s.tick(at(8, 2))
+    await s.drain()
+    expect(ran).toEqual([['brief', { occurrence: at(8).toISOString(), late: 'asleep' }]])
+    expect(ledger(db)).toEqual([{ occurrence: at(8).toISOString(), status: 'done', detail: LATE.asleep }])
+    expect(missed).toEqual([])
+  })
+
   // Turned on at 7:50:10, between two looks: the daemon arms it then, and the
   // lid closes, or Agentda quits, before the next look.
   it('catches a slot up after a sleep or a stop that began right after the routine was turned on', async () => {

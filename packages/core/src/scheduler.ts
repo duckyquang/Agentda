@@ -60,9 +60,10 @@ export class Scheduler {
   // something changes.
   private armed?: Map<string, Armed>
   // In ms: the first tick, which stands for when Agentda started, the last
-  // one, and the first after a sleep.
+  // one, and the last before a sleep and the first after it.
   private startedAt?: number
   private lastTick?: number
+  private sleptAt?: number
   private wokeAt?: number
 
   constructor(
@@ -125,7 +126,10 @@ export class Scheduler {
     const started = (this.startedAt ??= t)
     // Timers don't fire while the computer sleeps, so a long gap since the
     // last tick is a wake.
-    if (this.lastTick !== undefined && t - this.lastTick > grace) this.wokeAt = t
+    if (this.lastTick !== undefined && t - this.lastTick > grace) {
+      this.sleptAt = this.lastTick
+      this.wokeAt = t
+    }
     this.lastTick = t
     this.arm(now)
     for (const p of this.personas()) {
@@ -140,8 +144,11 @@ export class Scheduler {
           continue // a malformed cron or zone is the user's to fix; never guess
         }
         const age = t - due.getTime()
+        // Asleep at its time, however lately: caught up as an older slot is,
+        // once the network is back, and said to be late.
+        const slept = !!r.catchUpMinutes && due.getTime() > (this.sleptAt ?? t) && due.getTime() < (this.wokeAt ?? 0)
         let late: RoutineRun['late']
-        if (age > grace) {
+        if (age > grace || slept) {
           // From before it was on with this schedule: nothing was missed.
           if (due.getTime() < (this.armed?.get(key)?.since ?? t)) continue
           const why = due.getTime() >= started ? 'asleep' : 'stopped'

@@ -343,6 +343,19 @@ describe('who may run which command, the same on every platform', () => {
     expect(h.calls.at(-1)).toEqual({ cmd: 'invite', args: 'approver', from: { platform: 'testchat', id: 'U1', role: 'owner' } })
   })
 
+  it('answers /invite and /members only in a private chat, since everyone in a group would read the code or the list', async () => {
+    const { h } = await team()
+    for (const text of ['/invite owner', '/members']) await h.bridge.inbound(text, 'G1', false, h.reply, 'U1')
+    expect(h.calls).toEqual([])
+    expect(h.replies).toEqual([
+      'Ask for an invite in a private chat with the bot: anyone who can read this chat could use the code.',
+      'Ask for /members in a private chat with the bot: it names everyone paired and what they may do.',
+    ])
+    // The rest of an owner's commands still run in a group.
+    await h.bridge.inbound('/bots', 'G1', false, h.reply, 'U1')
+    expect(h.commands).toEqual(['bots'])
+  })
+
   it('runs nothing for someone who is not paired on this platform', async () => {
     const { h, run } = await team()
     expect(await run('U999', '/bots')).toEqual({ ran: false, said: [] })

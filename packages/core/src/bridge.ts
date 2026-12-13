@@ -115,6 +115,14 @@ const COMMANDS = new Map<string, 'anyone' | 'approver' | 'owner'>([
   ['stop-recording', 'owner'],
 ])
 
+// Commands whose answer is for the asker alone, with what a group is told
+// instead: an invite's code pairs whoever sends it first, and the members list
+// names everyone paired.
+const PRIVATE = new Map([
+  ['invite', 'Ask for an invite in a private chat with the bot: anyone who can read this chat could use the code.'],
+  ['members', 'Ask for /members in a private chat with the bot: it names everyone paired and what they may do.'],
+])
+
 // What someone who pairs with an invite is told they may now do.
 const JOINED: Record<Role, string> = {
   owner: 'Paired as an owner: you can talk to these bots, answer their approvals, and run every command.',
@@ -202,6 +210,11 @@ export class Bridge {
         await reply(
           needs === 'owner' ? `Only an owner can ${auto ? 'put a bot in Auto' : `use /${cmd}`}.` : `Only an owner or an approver can use /${cmd}.`,
         )
+        return
+      }
+      const alone = PRIVATE.get(cmd)
+      if (alone && !isPrivate) {
+        await reply(alone)
         return
       }
       await this.host.onCommand(cmd, rest.join(' '), chat, reply, sender)

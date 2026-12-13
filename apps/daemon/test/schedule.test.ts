@@ -83,7 +83,8 @@ const MONDAY = new Date('2026-12-14T06:00:00Z')
 // A bots folder and a database of their own, read as the daemon reads them,
 // with GitHub connected, and a scheduler that only keeps what it was asked to
 // run: one run of a routine at a time, as the real one does. It arms routines
-// as the real one does too, and never looks for one that is due.
+// as the real one does too, and looks for one that is due only when a test
+// ticks it.
 function harness(from = shipped) {
   const home = mkdtempSync(join(root, 'home-'))
   const botsDir = join(home, 'bots')
@@ -99,6 +100,9 @@ function harness(from = shipped) {
     reload: (bot) => {
       reloads.push(bot)
       personas = read()
+    },
+    patch: (bot, routines) => {
+      personas = personas.map((p) => (p.id === bot ? { ...p, routines } : p))
     },
     shipped: from,
     db,
@@ -123,7 +127,7 @@ function harness(from = shipped) {
     personas = read()
   }
   const toml = (id: string) => readFileSync(join(botsDir, id, 'bot.toml'), 'utf8')
-  return { schedule, db, bot, install, toml, reloads, running, botsDir }
+  return { schedule, db, bot, install, toml, reloads, running, botsDir, scheduler }
 }
 
 // The brief as the page leaves it in a bot.toml.
@@ -448,6 +452,28 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(h.running.size).toBe(0)
     writeFileSync(cfg('other'), 'id = "other"\nname = "Other"\n')
     expect(h.schedule.list('scout').brief.state).toBe('offer')
+  })
+
+  // No bot can be read again then. Kept as last read, the brief would still
+  // run at its time while the page offers it as one the bot doesn't have.
+  it('takes a brief out of bot.toml by hand out of the scheduler while another bot’s is half edited, and keeps it while its own is', async () => {
+    const h = harness()
+    h.bot('scout', `name = "Scout"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = true\n')}`)
+    h.bot('other', 'name = "Other"\n')
+    const cfg = (bot: string) => join(h.botsDir, bot, 'bot.toml')
+    const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
+    h.schedule.list('scout')
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
+    writeFileSync(cfg('scout'), `id = "scout"\nname = "Scout\n`)
+    expect(h.schedule.list('scout').brief.state).toBe('on')
+    expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
+    writeFileSync(cfg('other'), 'id = "other"\nname = \n')
+    writeFileSync(cfg('scout'), 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
+    expect(h.schedule.list('scout').brief.state).toBe('offer')
+    expect(armed()).toEqual([])
+    await h.scheduler.tick(new Date('2026-12-14T08:00:30Z'))
+    expect(h.db.prepare('SELECT bot, routine FROM routine_runs').all()).toEqual([])
   })
 
   it('runs the brief now, paused or on, one run at a time', () => {

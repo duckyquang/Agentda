@@ -186,6 +186,9 @@ export class Schedule {
       // what the file has: after the page's own change, or one by hand, which
       // may have more in it than the routine.
       reload: (bot: string, byHand?: boolean) => void
+      // Gives a bot the routines its bot.toml has, in the bots the scheduler
+      // runs, while another bot's doesn't read and none can be read again.
+      patch: (bot: string, routines: Routine[]) => void
       // The repo's bots/assistant, whose brief is the one a bot without one gets.
       shipped: string
       db: Db
@@ -213,7 +216,7 @@ export class Schedule {
   // that too, armed as the page's changes are. While its bot.toml is half
   // edited and doesn't read, the bot is as last read, as the scheduler still
   // runs it; while another bot's doesn't, no bot can be read again, and this
-  // one's routines are its file's.
+  // one takes only its routines from its file.
   private current(bot: string | undefined): Persona {
     const p = this.bot(bot)
     let routines: Routine[]
@@ -226,7 +229,7 @@ export class Schedule {
     try {
       this.deps.reload(p.id, true)
     } catch {
-      return { ...p, routines }
+      this.deps.patch(p.id, routines)
     }
     this.deps.scheduler.arm(this.now)
     return this.bot(p.id)

@@ -331,6 +331,10 @@ const schedule = new Schedule({
     else personas = readPersonas()
     api.emit('bots', { changed: bot })
   },
+  patch: (bot, routines) => {
+    personas = personas.map((p) => (p.id === bot ? { ...p, routines } : p))
+    api.emit('bots', { changed: bot })
+  },
   shipped: join(repoRoot, 'bots/assistant'),
   db,
   // Made further down: the API answers nothing before it is.

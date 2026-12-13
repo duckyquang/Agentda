@@ -1541,12 +1541,14 @@ function bubble(text) {
   return h('div', { class: 'me' }, h('span', { class: 'vh' }, 'You said: '), text)
 }
 
+// A step its card stopped says how, as it did while the turn ran, and did not
+// fail: it never ran.
 function stepsSummary(tools) {
-  const failed = tools.filter((x) => x.ok === false).length
+  const failed = tools.filter((x) => x.ok === false && !x.card).length
   const ul = h('ul', { class: 'step-list' })
   for (const x of tools) {
     const li = h('li', { class: 'step' }, h('span', { class: 'mark' }), h('span', { class: 'what' }, plainly(stepWords(x.name))), h('span', { class: 'tag' }))
-    setStep(li, x.ok === false ? 'fail' : 'ok')
+    setStep(li, x.card ?? (x.ok === false ? 'fail' : 'ok'))
     ul.append(li)
   }
   const text = `${tools.length === 1 ? '1 step' : `${tools.length} steps`}${failed ? ` · ${failed} failed` : ''}`
@@ -1767,7 +1769,8 @@ function renderThread(data) {
   if (now) {
     for (const [i, s] of (r.steps ?? []).entries()) {
       const li = addStep(now, s.name, i)
-      if (s.ok !== undefined) setStep(li, s.ok === false ? 'fail' : 'ok')
+      if (s.card) setStep(li, s.card)
+      else if (s.ok !== undefined) setStep(li, s.ok === false ? 'fail' : 'ok')
     }
     now.text = r.text ?? ''
     now.seq = r.seq

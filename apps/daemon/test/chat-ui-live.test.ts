@@ -46,7 +46,7 @@ let chatLog: ChatLog
 let busy = false
 // The turn under way in the desktop thread, kept as the daemon keeps it for a
 // page that opens during one.
-let running: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number } | undefined
+let running: { turn: string; steps: { name: string; input?: unknown; ok?: boolean; card?: string }[]; text: string; seq: number } | undefined
 const token = randomBytes(24).toString('hex')
 const sent: { text: string; clientId?: string; card?: string; literal?: boolean }[] = []
 const said: string[] = []
@@ -178,7 +178,7 @@ function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, 
 // one given, or the newest of that tool still under way, as the daemon has it.
 function startTurn() {
   const id = randomUUID()
-  const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean }[], text: '', seq: 0 }
+  const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean; card?: string }[], text: '', seq: 0 }
   const act = (kind: string, extra: Record<string, unknown> = {}) => {
     let step: number | undefined
     if (kind === 'tool') step = now.steps.push({ name: String(extra.name), input: extra.input }) - 1
@@ -1564,6 +1564,55 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       ['Listing pull requests', 'run'],
     ])
     t.end()
+    await fresh.close()
+  })
+
+  // While a turn runs, a step its card stopped says how, and only a call that
+  // failed counts as failed. A reply read back draws its steps from what the
+  // daemon kept with it, so it says the same.
+  it('draws the steps of a reply read back as its turn drew them: one a card stopped says how, and does not count as failed', async () => {
+    const write = 'mcp__agentda__memory_write'
+    const m = log('bot', 'I saved the first one.', {
+      turn: randomUUID(),
+      tools: [
+        { name: write, ok: true },
+        // On the API loop the denied call ends as failed too; a CLI says nothing.
+        { name: write, ok: false, card: 'denied' },
+        { name: write, card: 'denied' },
+        { name: write, card: 'withdrawn' },
+        { name: 'mcp__github__issues_search', ok: false },
+      ],
+    })
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    const turn = fresh.locator('.turn', { has: fresh.locator(`.reply[data-id="${m.id}"]`) })
+    await turn.waitFor()
+    expect(await turn.locator('.steps summary').textContent()).toBe('5 steps · 1 failed')
+    expect(await steps(turn)).toEqual([
+      ['Saving a note', 'ok'],
+      ['Saving a note', 'denied'],
+      ['Saving a note', 'denied'],
+      ['Saving a note', 'withdrawn'],
+      ['Searching GitHub issues', 'fail'],
+    ])
+    await fresh.close()
+  })
+
+  it('draws a step its card stopped as stopped, not failed, when the read catches its turn running', async () => {
+    const t = startTurn()
+    t.act('tool', { name: 'mcp__agentda__memory_write', input: { file: 'team.md', content: 'Mai runs the team.' } })
+    // Denied, as the daemon keeps it on the step, and then the call's end,
+    // as failed on the API loop.
+    running!.steps[0].card = 'denied'
+    t.act('tool-done', { name: 'mcp__agentda__memory_write', ok: false })
+    t.act('text', { text: 'All right, I won’t save it.' })
+    const fresh = watch(await browser.newPage())
+    await fresh.goto(api.url())
+    const turn = fresh.locator('.turn').last()
+    await turn.locator('.step').waitFor()
+    expect(await steps(turn)).toEqual([['Saving a note', 'denied']])
+    t.end()
+    await expect.poll(() => turn.locator('.steps summary').textContent()).toBe('1 step')
     await fresh.close()
   })
 

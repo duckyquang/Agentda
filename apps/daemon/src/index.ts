@@ -192,11 +192,17 @@ const liveLists = new Map<string, LiveChecklist>()
 interface Running {
   chat: string
   turn: string
-  steps: { name: string; input?: unknown; ok?: boolean }[]
+  // card: how the card the step waited on ended, when it let nothing run.
+  steps: { name: string; input?: unknown; ok?: boolean; card?: 'denied' | 'withdrawn' }[]
   text: string
   seq: number
 }
 const running = new Map<string, Running>()
+// The step each open card waits on, as the page draws it: the newest call of
+// its tool, in the turn under way in its chat, that no open card waits on and
+// no card has stopped. A CLI that runs tools in parallel asks about them all
+// at once.
+const cardSteps = new Map<string, Running['steps'][number]>()
 // The chat of each handoff on its way, once per hop, from when it is queued on
 // the next bot until that bot has answered.
 const hops: string[] = []
@@ -208,6 +214,10 @@ const queue = new ApprovalQueue(db, {
   timeoutMs: Number(process.env.AGENTDA_APPROVAL_TIMEOUT_MS ?? 30 * 60_000),
   ask: (req) => {
     openApprovals.set(req.id, req)
+    const taken = new Set(cardSteps.values())
+    const steps = [...running.values()].reverse().find((t) => t.chat === req.chat)?.steps ?? []
+    const step = [...steps].reverse().find((s) => s.name === req.tool && !s.card && !taken.has(s))
+    if (step) cardSteps.set(req.id, step)
     api?.emit('approval', api.card(req))
     liveLists.get(req.bot)?.mark(req.tool, 'wait')
     // Only real Telegram chat ids go to Telegram. A desktop turn carries
@@ -221,6 +231,11 @@ const queue = new ApprovalQueue(db, {
   },
   onResolved: (req, r) => {
     openApprovals.delete(req.id)
+    // On its step before the call goes on, so the reply and a read of the
+    // turn say what the page said: a step its card stopped did not run.
+    const step = cardSteps.get(req.id)
+    cardSteps.delete(req.id)
+    if (step && r.decision === 'deny') step.card = r.source === 'withdrawn' ? 'withdrawn' : 'denied'
     noteApproval(req, r)
     api?.emit('resolved', { id: req.id, decision: r.decision, source: r.source, ...(r.by && { by: r.by }), ...(r.amendment && { amendment: r.amendment }) })
     liveLists.get(req.bot)?.mark(req.tool, r.decision === 'allow' ? 'ok' : 'deny')
@@ -1109,9 +1124,9 @@ async function runTurn(
       })
     } else {
       // ok is left out for a provider that runs tools inside its own binary
-      // and never says how they went.
+      // and never says how they went, and card unless a card stopped the step.
       if (res.text.trim()) {
-        await post(persona, chat, 'bot', res.text, { turn, tools: now.steps.map(({ name, ok }) => ({ name, ok })) })
+        await post(persona, chat, 'bot', res.text, { turn, tools: now.steps.map(({ name, ok, card }) => ({ name, ok, card })) })
         for (const w of warnings) log(persona.id, chat, 'note', w, { kind: 'warning', turn })
       } else if (warnings.length) {
         // Why there is nothing, which "(no reply)" would leave unsaid.

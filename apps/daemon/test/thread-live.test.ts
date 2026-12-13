@@ -354,6 +354,22 @@ describe.runIf(live)('how a card ends, in the thread', () => {
     expect(note.meta).toEqual({ kind: 'approval', approval: card.id, tool: 'mcp__agentda__memory_write', decision: 'deny', source: 'timeout' })
     expect(note.text).toBe('Denied — mcp__agentda__memory_write: no answer before the timeout.')
   }, 60_000)
+
+  // A page opened after the turn draws its steps from what the reply keeps.
+  it('keeps with the reply that a card stopped its step, and nothing of a card that let it run', async () => {
+    const replies: unknown[] = []
+    for (const decision of ['allow', 'deny']) {
+      const card = await ask('remember that my manager is Lena Park')
+      await d().api('POST', '/api/approve', { id: card.id, decision })
+      await quiet()
+      const reply = ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.role === 'bot').at(-1)
+      replies.push([reply.text, reply.meta.tools])
+    }
+    expect(replies).toEqual([
+      ['Saved.', [{ name: 'mcp__agentda__memory_write', ok: true }]],
+      ['Not saved.', [{ name: 'mcp__agentda__memory_write', ok: false, card: 'denied' }]],
+    ])
+  }, 60_000)
 })
 
 // What a turn's events up to a seq say it has done, folded the way the page
@@ -496,6 +512,64 @@ describe.runIf(live)('two cards open in one thread', () => {
     } finally {
       expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
     }
+  }, 60_000)
+
+  // Each card waits on the newest call of its tool that no other card waits
+  // on, as the page draws it: the older card on the second call, the newer on
+  // the first.
+  it('keeps with the reply the step the denied card of the two stopped, the one the page showed it on', async () => {
+    expect((await d().api('POST', '/api/setup/use', { provider: 'claude' })).body).toEqual({ ok: true })
+    try {
+      const asked = d().seen.length
+      expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'keep both notes' })).status).toBe(202)
+      const [older, newer] = await until(() => {
+        const cards = d().seen.slice(asked).filter((e) => e.event === 'approval').map((e) => e.data)
+        return cards.length === 2 ? cards : undefined
+      }, 30_000, 'two cards')
+      await d().api('POST', '/api/approve', { id: older.id, decision: 'allow' })
+      await d().api('POST', '/api/approve', { id: newer.id, decision: 'deny' })
+      await quiet()
+      const reply = ((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.role === 'bot').at(-1)
+      expect(reply.meta.tools).toEqual([{ name: 'mcp__agentda__memory_write', card: 'denied' }, { name: 'mcp__agentda__memory_write' }])
+    } finally {
+      expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
+    }
+  }, 60_000)
+})
+
+describe.runIf(live)('two cards asked one after the other in one thread', () => {
+  // A CLI that runs its calls one at a time asks about the second once the
+  // first is answered. Its card waits where the page draws it: not on a step a
+  // card stopped, and on one a card let run if that is the newest.
+  it('keeps with the reply the steps each card stopped, as the page drew them', async () => {
+    const file = join(root, 'claude.mjs')
+    const parallel = readFileSync(file, 'utf8')
+    const serial = parallel.replace('await Promise.all(notes.map(ask))', '[]\nfor (const n of notes) answers.push(await ask(n))')
+    expect(serial).not.toBe(parallel)
+    writeFileSync(file, serial)
+    expect((await d().api('POST', '/api/setup/use', { provider: 'claude' })).body).toEqual({ ok: true })
+    const steps: unknown[] = []
+    try {
+      for (const answers of [['deny', 'deny'], ['allow', 'deny']]) {
+        const asked = d().seen.length
+        expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'keep both notes' })).status).toBe(202)
+        for (const [n, decision] of answers.entries()) {
+          const card = await until(() => d().seen.slice(asked).filter((e) => e.event === 'approval')[n]?.data, 30_000, `card ${n + 1}`)
+          await d().api('POST', '/api/approve', { id: card.id, decision })
+        }
+        await quiet()
+        steps.push(((await d().api('GET', CHAT)).body.messages as any[]).filter((m) => m.role === 'bot').at(-1).meta.tools)
+      }
+    } finally {
+      writeFileSync(file, parallel)
+      expect((await d().api('POST', '/api/setup/use', { provider: 'ollama', model: MODEL })).body).toEqual({ ok: true })
+    }
+    const write = { name: 'mcp__agentda__memory_write' }
+    const denied = { ...write, card: 'denied' }
+    expect(steps).toEqual([
+      [denied, denied],
+      [write, denied],
+    ])
   }, 60_000)
 })
 
@@ -991,7 +1065,15 @@ describe.runIf(live)('the daemon stopping', () => {
       'human-text',
       'human-tap',
       'timeout',
+      'human-tap',
+      'human-tap',
       'human-text',
+      'human-tap',
+      'human-tap',
+      'human-tap',
+      'human-tap',
+      'human-tap',
+      'human-tap',
       'human-tap',
       'withdrawn',
       'withdrawn',

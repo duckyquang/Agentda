@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadPersona, OUTSIDE, SessionStore } from '@agentda/core'
+import { loadPersona, openDb, OUTSIDE, SessionStore } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PAGE_BOTS } from './assistant-requests'
 
@@ -1104,7 +1104,25 @@ describe.runIf(live)('a bot made on the chat page', () => {
   const make = () => d().api('POST', '/api/setup/bot?bot=assistant', { name: dev.name, instructions: dev.words })
 
   it('is the assistant on its model and in Ask, with the name and words it was made with', async () => {
-    expect(await make()).toEqual({ status: 200, body: { ok: true, id: 'dev', name: 'Dev' } })
+    // The installed assistant as the person may have loosened it in the
+    // panel. A bot made on the page gets the repo's rules all the same.
+    const toml = join(root, 'bots', 'assistant', 'bot.toml')
+    const before = readFileSync(toml, 'utf8')
+    writeFileSync(
+      toml,
+      before
+        .replace(/^packs = .*$/m, 'packs = ["github"]')
+        .replace(/^auto_approve = .*$/m, 'auto_approve = ["mcp__gmail__*"]')
+        .replace(/^always_ask = .*$/m, 'always_ask = []'),
+    )
+    try {
+      expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
+      expect((await d().api('GET', '/api/bots/assistant')).body).toMatchObject({ packs: ['github'], autoApprove: ['mcp__gmail__*'], alwaysAsk: [] })
+      expect(await make()).toEqual({ status: 200, body: { ok: true, id: 'dev', name: 'Dev' } })
+    } finally {
+      writeFileSync(toml, before)
+      await d().api('POST', '/api/reload', {})
+    }
     const shipped = loadPersona(join(repoRoot, 'bots', 'assistant'))
     expect((await d().api('GET', '/api/bots/dev')).body).toMatchObject({
       mode: 'ask',
@@ -1145,6 +1163,8 @@ describe.runIf(live)('a bot made on the chat page', () => {
         ['bot', 'Let me look.\n\nStill looking'],
       ])
     }
+    // What the picker's New dot goes by.
+    expect((await d().api('GET', '/api/chats')).body.bots.find((b: any) => b.id === 'dev').last).toBe((await read('dev')).at(-1).id)
     const activity = d().seen.slice(from).filter((e) => e.event === 'activity').map((e) => e.data)
     expect([...new Set(activity.map((a) => a.bot))].sort()).toEqual(threads)
     expect(activity.filter((a) => a.chat !== `desktop:${a.bot}`)).toEqual([])
@@ -1156,6 +1176,36 @@ describe.runIf(live)('a bot made on the chat page', () => {
     expect((await d().api('DELETE', '/api/bots/dev')).status).toBe(200)
     expect(await make()).toEqual({ status: 200, body: { ok: true, id: 'dev-2', name: 'Dev' } })
     expect((await d().api('GET', '/api/chat/dev-2')).body.messages).toEqual([])
+  }, 30_000)
+
+  // Anything still kept under an id puts it in use: a folder in the bots
+  // folder, with no bot.toml in it, or rows a bot archived long ago left in
+  // any of five tables. A new bot under that id would read the old notes, or
+  // take on the old session, outside-content mark, turn count or audit trail.
+  it('passes over an id a folder or the database still holds anything under', async () => {
+    mkdirSync(join(root, 'bots', 'scout', 'memory'), { recursive: true })
+    writeFileSync(join(root, 'bots', 'scout', 'memory', 'notes.md'), 'what the old scout knew')
+    const db = openDb(join(root, 'agentda.db'))
+    try {
+      const at = new Date().toISOString()
+      db.prepare(`INSERT INTO chat_messages (bot, chat, role, text, ts) VALUES ('chatonly', 'desktop:chatonly', 'user', 'hello', ?)`).run(Date.now())
+      db.prepare(`INSERT INTO sessions (bot, chat, provider, session_id, updated_at) VALUES ('sessiononly', 'desktop:sessiononly', 'ollama', 'api', ?)`).run(at)
+      db.prepare(`INSERT INTO tainted_chats (bot, chat, since) VALUES ('taintonly', 'desktop:taintonly', ?)`).run(at)
+      db.prepare(`INSERT INTO turn_ledger (bot, ts) VALUES ('ledgeronly', ?)`).run(at)
+      db.prepare(`INSERT INTO audit_log (bot, tool, input_json, decision, source, mode) VALUES ('auditonly', 'mcp__agentda__memory_write', '{}', 'deny', 'human-tap', 'ask')`).run()
+    } finally {
+      db.close()
+    }
+    const names = ['Scout', 'Chatonly', 'Sessiononly', 'Taintonly', 'Ledgeronly', 'Auditonly']
+    try {
+      for (const name of names) {
+        expect((await d().api('POST', '/api/setup/bot', { name })).body, name).toEqual({ ok: true, id: `${name.toLowerCase()}-2`, name })
+      }
+      expect(readdirSync(join(root, 'bots', 'scout'))).toEqual(['memory'])
+      expect(readFileSync(join(root, 'bots', 'scout', 'memory', 'notes.md'), 'utf8')).toBe('what the old scout knew')
+    } finally {
+      for (const name of names) await d().api('DELETE', `/api/bots/${name.toLowerCase()}-2`)
+    }
   }, 30_000)
 })
 

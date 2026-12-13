@@ -346,8 +346,10 @@ describe('creating and editing a bot from the app', () => {
   })
 
   // Its three-line bot.toml, left behind, is a bot on claude at the next
-  // reload, after the route that made it answered that it failed.
-  it('takes away what it made when a later step fails, and leaves what a folder already held', () => {
+  // reload, after the route that made it answered that it failed. From a
+  // folder that was already there only bot.toml goes: the prompt.md it wrote
+  // stays, which is no bot without a bot.toml.
+  it('takes away a folder it made when a later step fails, and only its bot.toml from one that was there', () => {
     const bots = botsDir()
     const bad = { autoApprove: [{}] as unknown as string[] }
     expect(() => createPersona(bots, { id: 'chief', ...bad })).toThrow('cannot write object to bot.toml')

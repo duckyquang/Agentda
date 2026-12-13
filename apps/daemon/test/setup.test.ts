@@ -1099,4 +1099,11 @@ describe('POST /api/setup/bot', () => {
     expect(loadPersona(join(h.botsDir, 'near')).providers).toEqual([{ provider: 'claude', metered: false }])
     await h.close()
   })
+
+  it('refuses when the bots folder holds no bot to copy a model from', async () => {
+    const h = await harness({ bots: 'none' })
+    expect(await h.call('POST', '/api/setup/bot', { name: 'Dev' })).toEqual({ status: 400, body: { error: 'there is no bot to copy a model from: the bots folder is empty' } })
+    expect(readdirSync(h.botsDir)).toEqual([])
+    await h.close()
+  })
 })

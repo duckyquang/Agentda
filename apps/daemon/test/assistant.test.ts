@@ -301,7 +301,8 @@ describe('the requests the assistant is judged on', () => {
 // A bot made on the chat page gets this prompt with another name, and the
 // person's words, if any, after who it is and before the rules.
 describe('the prompt of a bot made on the chat page', () => {
-  const shipped = readFileSync(join(dir, 'prompt.md'), 'utf8')
+  // LF, whatever line ends the checkout gave it: CRLF has its own check below.
+  const shipped = readFileSync(join(dir, 'prompt.md'), 'utf8').replace(/\r\n/g, '\n')
   const paragraphs = shipped.split('\n\n')
 
   it('is the assistant’s, renamed, with the words as its second paragraph and every rule after them', () => {

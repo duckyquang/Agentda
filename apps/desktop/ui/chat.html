@@ -3334,9 +3334,17 @@ async function recheck() {
 
 function handle(type, d) {
   const pinned = nearBottom()
-  if (type === 'chat' && d.bot === bot) addMessage(d.message)
-  else if (type === 'chat-cleared' && d.bot === bot) clearThread()
-  else if (type === 'activity') onActivity(d)
+  // Nothing said goes in a thread that is not drawn: under the note that its
+  // read failed, a reply would look like all of it, and with the bot's status
+  // not in, be said in the last bot's name. A message has the thread read
+  // again instead, and a turn's steps come with that read. A card still goes
+  // in, as the bot waits on it.
+  const live = drawn === bot
+  if (type === 'chat' && d.bot === bot) {
+    if (live) addMessage(d.message)
+    else reload()
+  } else if (type === 'chat-cleared' && d.bot === bot) clearThread()
+  else if (type === 'activity' && live) onActivity(d)
   else if (type === 'approval') addCard(d)
   else if (type === 'resolved') {
     const card = cards.get(d.id)

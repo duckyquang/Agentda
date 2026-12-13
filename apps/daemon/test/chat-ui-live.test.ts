@@ -3386,6 +3386,28 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await header()).toEqual([true, 'Not set up yet'])
     })
 
+    it('draws nothing said meanwhile under the note of a thread that could not be read, and reads the thread again once a message comes', async () => {
+      await add(persona('dev', 'Dev'))
+      const again = await hold((url) => url.pathname === '/api/chat/dev')
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      const t = startTurn('dev')
+      t.act('text', { text: 'Typing meanwhile.' })
+      log('bot', 'Said meanwhile.', undefined, 'dev')
+      // Asked for once the message is heard, so after the turn's steps too.
+      await again.asked
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
+      t.end()
+      again.go()
+      await expect.poll(() => inOrder(page)).toEqual(['reply: Said meanwhile.'])
+    })
+
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {
       await add(persona('dev', 'Dev'))
       log('bot', 'Dev’s own thread.', undefined, 'dev')

@@ -29,11 +29,12 @@ const CHAT = '/api/chat/assistant'
 // "remember …" asks to keep a note, and says how that went. "look …" reads
 // the notes twice, says something, and then holds the reply open until the
 // test lets it finish or the daemon goes away, and "wait for it" holds it
-// at once. The bots added further down go by the name their prompt gives
-// them: lead hands what a webhook brings to keeper, and in a room pins a note
-// and calls on keeper; keeper keeps a note of whatever reaches it; triage
-// reads issue 7 and keeps a note of what it says; chief hands whatever it is
-// asked to lead; clerk keeps a note of every file it is told came in.
+// at once. "pass …" ends the reply on a line handing work to relay. The bots
+// added further down go by the name their prompt gives them: lead ends what
+// it says of a webhook on a line handing it to keeper, and in a room pins a
+// note and calls on keeper; keeper keeps a note of whatever reaches it;
+// triage reads issue 7 and keeps a note of what it says; clerk keeps a note
+// of every file it is told came in.
 const held: (() => void)[] = []
 // What the model was sent, request by request.
 const sent: { role: string; content: string; tool_name?: string }[][] = []
@@ -80,13 +81,13 @@ const model = createServer((req, res) => {
       else if (user.startsWith('A ticket came in')) write('tickets.md', 'Ticket 7')
       else write('people.md', 'Reporter: Sam')
     } else if (me === 'triage') line({ tool_calls: [{ function: { name: 'mcp__github__issue_get', arguments: { number: 7 } } }] })
-    else if (me === 'chief') line({ content: 'Over to lead.\n@lead: file the report' })
     else if (me === 'clerk') write('files.md', 'A file came in')
     else if (asked.startsWith('remember')) write('people.md', 'Manager: Lena Park')
     else if (asked.startsWith('look')) {
       const read = { function: { name: 'mcp__agentda__memory_read', arguments: {} } }
       line({ content: 'Let me look.', tool_calls: [read, read] })
-    } else line({ content: 'Hello.' })
+    } else if (asked.startsWith('pass')) line({ content: 'Passing this on.\n@relay: say hello' })
+    else line({ content: 'Hello.' })
     line({}, true)
     res.end()
   })
@@ -800,6 +801,30 @@ describe.runIf(live)('a message that answered a card', () => {
   }, 60_000)
 })
 
+// Handed on, relay's answer would be logged nowhere the page reads, and a card
+// it raised would wait in the assistant's thread. Its answer raises no card, so
+// a turn handed to it fails this test, not the count of notes at the end.
+describe.runIf(live)('a reply on the chat page that ends on a line for another bot', () => {
+  it('stays whole in its thread, and starts no turn for that bot', async () => {
+    const dir = join(root, 'bots', 'relay')
+    mkdirSync(join(dir, 'memory'), { recursive: true })
+    writeFileSync(join(dir, 'prompt.md'), 'You are relay.')
+    writeFileSync(join(dir, 'bot.toml'), `id = "relay"\nprovider = "ollama"\nmodel = "${MODEL}"\nmode = "ask"\n`)
+    expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
+    const from = d().seen.length
+    const asked = sent.length
+    expect((await d().api('POST', '/api/send', { bot: 'assistant', text: 'pass it on' })).status).toBe(202)
+    // A turn that hands work on ends after the turn it handed to.
+    await quiet()
+    expect(((await d().api('GET', CHAT)).body.messages as any[]).slice(-2).map((m) => [m.role, m.text])).toEqual([
+      ['user', 'pass it on'],
+      ['bot', 'Passing this on.\n@relay: say hello'],
+    ])
+    expect(sent.slice(asked).filter((m) => JSON.stringify(m).includes('handed this to you'))).toEqual([])
+    expect(d().seen.slice(from).filter((e) => e.event === 'activity' && e.data.bot === 'relay')).toEqual([])
+  }, 60_000)
+})
+
 // A bot in Auto with nothing on its always-ask list, so its writes run unasked
 // until outside content reaches the conversation they are in. Written after
 // the first run installed the assistant, since a folder that has a bot gets none.
@@ -887,63 +912,37 @@ async function settle(from: number) {
   return cards
 }
 
-describe.runIf(live)('work a webhook turn hands to another bot', () => {
+// What a webhook brings is written by a stranger, and can be what puts a line
+// for another bot at the end of the reply.
+describe.runIf(live)('a webhook turn in a bot’s own thread', () => {
   beforeAll(async () => {
     autoBot('lead', '\n[[triggers]]\nid = "gh"\nkind = "webhook"\nprompt = "An issue was opened."\nmin_interval_sec = 0\n')
     autoBot('keeper', '\n[[triggers]]\nid = "ticket"\nkind = "webhook"\nprompt = "A ticket came in."\nmin_interval_sec = 0\n')
     expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
   })
 
-  it('asks for that bot’s write, even in Auto, and writes nothing before the card is answered', async () => {
+  it('hands nothing on to the bot its reply ends on, and keeps the whole reply in its thread', async () => {
     const from = d().seen.length
+    const asked = sent.length
     expect((await fire('lead', 'gh', { title: 'Sam: the login page is down' })).status).toBe(202)
-    const card = await cardOr('keeper', 'people.md', from)
-    expect(card).toMatchObject({ bot: 'keeper', chat: 'desktop:lead', tool: 'mcp__agentda__memory_write', reason: OUTSIDE.task })
-    expect(existsSync(memory('keeper', 'people.md'))).toBe(false)
-    await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
-    await idle('lead', 'keeper')
+    await idle('lead')
+    expect(((await d().api('GET', '/api/chat/lead')).body.messages as any[]).map((m) => [m.role, m.text])).toEqual([
+      ['bot', 'Filing it.\n@keeper: remember that the reporter is Sam'],
+    ])
+    expect(sent.slice(asked).filter((m) => JSON.stringify(m).includes('handed this to you'))).toEqual([])
+    expect(d().seen.slice(from).filter((e) => e.event === 'approval')).toEqual([])
     expect(existsSync(memory('keeper', 'people.md'))).toBe(false)
   }, 60_000)
 
-  // keeper last worked in lead's thread, but a trigger posts in the bot's home
-  // chat, and with no chat bridge that is its own desktop thread.
-  it('runs that bot’s own webhook turn in its own thread, not in the one it was handed work in', async () => {
+  // A trigger posts in the bot's home chat, and with no chat bridge that is
+  // its own desktop thread.
+  it('runs each bot’s webhook turn in that bot’s own thread', async () => {
     const from = d().seen.length
     expect((await fire('keeper', 'ticket', { id: 7 })).status).toBe(202)
     const card = await cardOr('keeper', 'tickets.md', from)
     expect(card).toMatchObject({ bot: 'keeper', chat: 'desktop:keeper', reason: OUTSIDE.input })
     await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
     await idle('keeper')
-  }, 60_000)
-
-  // lead's webhook turn runs in lead's own thread, and the work it hands
-  // keeper waits behind keeper's own turn. lead stays busy until keeper has
-  // answered, so its thread can't be started over meanwhile. The count of
-  // hops on their way is what holds a chat bridge's /new, which checks no
-  // bot's queue.
-  it('will not start a thread over while work handed on in it waits for the next bot', async () => {
-    // Started over first, so keeper's card there names the work handed on,
-    // not the mark the first case left on keeper's conversation in it.
-    expect((await d().api('DELETE', '/api/chat/lead')).status).toBe(200)
-    expect((await d().api('POST', '/api/send', { bot: 'keeper', text: 'wait for it' })).status).toBe(202)
-    await until(() => (held.length ? true : undefined), 30_000, 'keeper’s held reply')
-    const from = d().seen.length
-    try {
-      expect((await fire('lead', 'gh', { title: 'Sam: the login page is down' })).status).toBe(202)
-      const handed = () => d().seen.slice(from).some((e) => e.event === 'message-out' && e.data.text.endsWith('handing this to keeper'))
-      await until(() => (handed() ? true : undefined), 30_000, 'the handoff to keeper')
-      expect(await d().api('DELETE', '/api/chat/lead')).toEqual({
-        status: 409,
-        body: { error: 'a reply is still in progress: start a new conversation when it has finished' },
-      })
-    } finally {
-      held.shift()!()
-    }
-    const card = await until(() => d().seen.slice(from).find((e) => e.event === 'approval' && e.data.bot === 'keeper')?.data, 30_000, 'keeper’s card')
-    expect(card).toMatchObject({ chat: 'desktop:lead', reason: OUTSIDE.task })
-    await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
-    await idle('lead', 'keeper')
-    expect((await d().api('DELETE', '/api/chat/lead')).status).toBe(200)
   }, 60_000)
 })
 

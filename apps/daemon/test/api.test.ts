@@ -935,8 +935,8 @@ describe('the chat routes', () => {
 
   it('reads a bot’s thread with whether it is busy and the cards a reply typed there would answer', async () => {
     const card = (id: string, bot: string, chat: string) => ({ id, bot, chat, tool: 'mcp__github__issue_create', input: {}, reason: 'outbound', expiresAt: 5 })
-    // Its own card here; another bot's, raised answering a handoff in this
-    // thread; and its own from a Telegram chat, which belongs over there.
+    // Its own card here, another bot's in this same thread, and its own from a
+    // Telegram chat, which belongs over there.
     const cards = [card('a1', 'chief', 'desktop:chief'), card('a2', 'scout', 'desktop:chief'), card('a3', 'chief', '42')]
     const s = await serve({ pending: () => cards, chat: { read: () => ({ messages: [message], busy: true }), clear: () => 0 } })
     const res = await fetch(s.url('/api/chat/chief'), { headers: s.auth })

@@ -34,6 +34,13 @@ export function planDispatch(text: string, from: Persona, known: Persona[]): Dis
   }
 }
 
+// Whether a reply in this chat may hand work on. Not from a bot's own thread
+// on the chat page: the page shows one bot per thread, the reply of the bot
+// handed to is logged nowhere there, and a trailing "@dev:" line can be one
+// the model copied out of an email or an issue. Rooms and chat bridges, where
+// every bot speaks in the open, keep their handoffs.
+export const handsOffFrom = (chat: string): boolean => !chat.startsWith('desktop:')
+
 // A bridge the daemon can speak through. Kept structural so this file does not
 // depend on any platform's SDK.
 export interface Speaker {

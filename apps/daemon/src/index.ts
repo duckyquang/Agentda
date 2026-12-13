@@ -55,7 +55,7 @@ import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
-import { planDispatch, Serial, type Speaker, Speakers } from './routing'
+import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from './routing'
 import { ownServers } from './servers'
 import { Setup } from './setup'
 import { createBridge } from './telegram'
@@ -187,9 +187,9 @@ const openApprovals = new Map<string, any>()
 // The edit-in-place checklist a chat sees while a turn runs, one per bot.
 const liveLists = new Map<string, LiveChecklist>()
 // Every turn under way, by its id, with what it has done so far, so a page
-// opened mid-turn can show it. Kept per turn rather than per bot: a bot's turn
-// can run in another bot's thread, answering a handoff there. seq is the
-// number of the newest activity event already in it.
+// opened mid-turn can show it. Kept per turn rather than per bot: in a room or
+// a chat bridge, a bot's turn can run in a thread it shares with other bots.
+// seq is the number of the newest activity event already in it.
 interface Running {
   chat: string
   turn: string
@@ -357,15 +357,13 @@ function sendToBot(botId: string, text: string, opts: { literal?: boolean; clien
   if (answered) return
   // Deliberately not awaited: the turn may pause on an approval for as long as
   // the human takes, and the UI shows that card meanwhile. Same path as a chat
-  // message, so the desktop gets handoffs and provider notices too.
+  // message, so the desktop gets provider notices too.
   void enqueueTurn(p, chat, text, randomUUID(), { answering: said?.id })
 }
 
 // How a card shown in a desktop thread ended, as one note in that thread,
 // whatever settled it: a button or a typed answer, on the page or elsewhere,
-// the timeout, a pause, the daemon stopping, or the turn that asked ending. A
-// card raised by another bot answering a handoff here is noted here too, where
-// it was shown.
+// the timeout, a pause, the daemon stopping, or the turn that asked ending.
 function noteApproval(req: ApprovalRequest, r: Resolution): void {
   const owner = req.chat?.match(/^desktop:(.+)$/)?.[1]
   if (!owner) return
@@ -387,9 +385,8 @@ function noteApproval(req: ApprovalRequest, r: Resolution): void {
 }
 
 // A bot's own desktop thread is logged, so a reload or a restart shows it
-// again and a provider with no session of its own hears what was said. A
-// handoff answered in another bot's thread, a room and a chat bridge keep
-// their history where they always have.
+// again and a provider with no session of its own hears what was said. A room
+// and a chat bridge keep their history where they always have.
 function log(bot: string, chat: string, role: ChatMessage['role'], text: string, meta?: Record<string, unknown>): ChatMessage | undefined {
   if (chat !== `desktop:${bot}`) return undefined
   const message = chatLog.add(bot, chat, role, text, meta)
@@ -463,8 +460,7 @@ const api = new ControlApi({
     },
     clear: (botId) => {
       // The reply under way would land in the new conversation, and its
-      // session would be saved over the one cleared here. That goes for
-      // another bot's turn in this thread too, since every bot here forgets it.
+      // session would be saved over the one cleared here.
       const chat = `desktop:${botId}`
       if (turns.isBusy(botId) || replying(chat)) throw new Error('a reply is still in progress: start a new conversation when it has finished')
       sessions.forget(chat)
@@ -1186,8 +1182,9 @@ async function runTurn(
   }
   if (res.skipped || res.error) return ''
   // The synthesis turn has already had its say; letting it dispatch again is
-  // how a coordinator becomes a loop.
-  if (opts.silent) return res.text
+  // how a coordinator becomes a loop. And a bot's own thread on the chat page
+  // hands nothing on: see handsOffFrom.
+  if (opts.silent || !handsOffFrom(chat)) return res.text
 
   await dispatchHandoffs(persona, chat, res.text, task, turn)
   return res.text

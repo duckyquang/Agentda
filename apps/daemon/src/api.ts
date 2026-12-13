@@ -306,8 +306,7 @@ export class ControlApi {
         if (!this.deps.personas().some((p) => p.id === bot)) return void json(404, { error: `no bot called ${bot}` })
         if (req.method === 'GET') {
           // The cards waiting in this thread, which are the ones a reply typed
-          // here answers: another bot's raised while answering a handoff here
-          // among them, and this bot's from a chat bridge not.
+          // here answers, and not this bot's from a chat bridge.
           const pending = this.deps.pending().filter((r) => r.chat === `desktop:${bot}`).map((r) => this.card(r))
           return void json(200, { ...this.deps.chat.read(bot), pending })
         }

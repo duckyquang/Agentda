@@ -1,6 +1,6 @@
 import { defaultPolicy, type Persona } from '@agentda/core'
 import { describe, expect, it } from 'vitest'
-import { planDispatch, Serial, type Speaker, Speakers } from '../src/routing'
+import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from '../src/routing'
 
 const persona = (id: string, coordinator = false): Persona =>
   ({
@@ -80,6 +80,14 @@ describe('who a reply hands work to', () => {
 
   it('finds nothing in an ordinary reply', () => {
     expect(planDispatch('Nothing to hand off. Mail me @ work.', chief, bots)).toEqual({ targets: [], ignored: 0 })
+  })
+})
+
+describe('where a reply may hand work on', () => {
+  it('not from a bot’s own thread on the chat page, and from a Telegram chat or a room as before', () => {
+    expect(handsOffFrom('desktop:dev')).toBe(false)
+    expect(handsOffFrom('42')).toBe(true)
+    expect(handsOffFrom('room:war')).toBe(true)
   })
 })
 

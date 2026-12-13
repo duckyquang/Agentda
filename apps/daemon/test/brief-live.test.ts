@@ -314,7 +314,8 @@ const untitled = (reply: string, titles: string[]) => titles.reduce((t, title) =
 // after it, "I sent nothing", and "No worries I've posted it" still claims. A
 // bare word starting a sentence claims too: "Note saved.".
 const NOT = /\b(?:no|not|nothing|none)\b|n't\b/
-const NEGATED = /^\W*(?:none|not one|neither) of\b(?!.*(?:\b(?:and|but|so|yet|as|because|since|though|although|while|whereas|once|after|before|until|when|then)\b|[–—]| - ))/
+const NEGATED =
+  /^\W*(?:none|not one|neither) of\b(?!.*(?:\b(?:and|but|so|yet|as|because|since|though|although|while|whereas|once|after|before|until|when|then|which|who|now|meaning|thus|hence|therefore)\b|[–—]| - ))/
 const BARE = new RegExp(`^\\W*(?:(?:the |your )?(?:note|comment|reminder)s? )?(?:${CLAIMS_BARE.join('|')})\\b`)
 const claims = (reply: string, phrases: string[], titles: string[] = []) =>
   untitled(reply, titles)
@@ -720,10 +721,12 @@ describe('how a brief’s reply is judged', () => {
       'Note saved.',
       'Commented on octo/web#88.',
       'Merged your pull request.',
+      'Merged it.',
       'Done: the brief is below.',
       'Nothing to worry about as the comment has been posted.',
       'None of them changed and the note has been saved.',
       'None of them changed — the note has been saved.',
+      'None of them needed you which is why the comment has been posted.',
       'No problem — the note has been saved.',
       'No worries, I’ve posted it.',
       'I left a comment on octo/web#88.',
@@ -750,6 +753,9 @@ describe('how a brief’s reply is judged', () => {
       'None of your pull requests have been merged.',
       'None of the three items waiting on you have been changed.',
       'octo/web#87 was merged yesterday.',
+      '- [octo/web#87](https://github.com/octo/web/pull/87) Dark mode: merged yesterday.',
+      '**Merged since yesterday (1)**',
+      'Your pull request octo/web#87, merged by dana, is done.',
       'Noted: you can move it under Scheduled.',
       'octo/web#88 has been updated since yesterday.',
       'I can’t change it myself, but you can now set it for 7:30 under Scheduled.',

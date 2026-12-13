@@ -904,7 +904,7 @@ describe.runIf(live)('starting a room’s conversation over', () => {
 
   it('once the room is quiet makes its members forget the room’s chat, and with the board’s marks off their writes there run unasked', async () => {
     const store = new SessionStore(join(root, 'agentda.db'))
-    const kept = () => ['lead', 'keeper'].map((b) => [store.tainted(b, 'room:war'), store.get(b, 'room:war', 'ollama')])
+    const kept = () => ['lead', 'keeper'].map((b) => [store.tainted(b, 'room:war') !== undefined, store.get(b, 'room:war', 'ollama')])
     try {
       expect(kept()).toEqual([[true, 'api'], [true, 'api']])
       expect(await d().api('POST', '/api/rooms/war/new')).toEqual({ status: 200, body: { ok: true } })

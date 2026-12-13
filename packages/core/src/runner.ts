@@ -336,15 +336,32 @@ export class TurnRunner {
 
   // Built fresh each turn so bot dir, scope, and server path are always right —
   // no placeholder config for the user to hand-edit, and no stale paths.
+  //
+  // A bot's own servers (mcp_config) name what they need of the daemon's
+  // environment as ${VAR} in their env, filled in here: the bot folder is meant
+  // to be shared, and a vendor CLI no longer has the daemon's secrets to fill
+  // it in from. Only in env, since args are on the process list for anyone on
+  // the machine to read. The value is written only into this run's mcp.json,
+  // which only this user can read and which goes with the run.
   private materializeMcpConfig(persona: Persona, runDir: string): string | undefined {
     const servers: Record<string, unknown> = { ...this.deps.mcpEntries?.(persona), ...persona.packServers }
     if (persona.mcpConfig && existsSync(persona.mcpConfig)) {
-      const extra = JSON.parse(readFileSync(persona.mcpConfig, 'utf8'))
-      Object.assign(servers, extra.mcpServers ?? {})
+      const own: Record<string, any> = JSON.parse(readFileSync(persona.mcpConfig, 'utf8')).mcpServers ?? {}
+      for (const [name, server] of Object.entries(own)) {
+        for (const [k, v] of Object.entries(server?.env ?? {})) {
+          if (typeof v !== 'string') continue
+          server.env[k] = v.replace(/\$\{(\w+)\}/g, (_, key: string) => {
+            const value = process.env[key]
+            if (value === undefined) throw new Error(`the ${name} server in ${persona.id}'s mcp_config needs ${key}, which is not set in the daemon's environment (.env.local or the shell)`)
+            return value
+          })
+        }
+      }
+      Object.assign(servers, own)
     }
     if (!Object.keys(servers).length) return undefined
     const path = join(runDir, 'mcp.json')
-    writeFileSync(path, JSON.stringify({ mcpServers: servers }))
+    writeFileSync(path, JSON.stringify({ mcpServers: servers }), { mode: 0o600 })
     return path
   }
 }

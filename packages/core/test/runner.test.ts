@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -188,6 +188,73 @@ describe('the run directory', () => {
     expect(res).toMatchObject({ text: 'answered by claude', toolCalls: ['mcp__agentda__memory_read'], sessionId: 'claude-session' })
     expect(res.error).toBeUndefined()
     expect(existsSync(s.seen[0].runDir)).toBe(false)
+  })
+})
+
+describe('a bot’s own servers', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  // SYNTHETIC: the variable and its value are made up.
+  const token = 'made-up-own-server-token'
+  const own = {
+    notes: {
+      command: 'node',
+      args: ['${OWN_SERVER_TOKEN}'],
+      env: {
+        TOKEN: '${OWN_SERVER_TOKEN}',
+        DSN: 'postgres://${OWN_SERVER_USER}:${OWN_SERVER_TOKEN}@db.example/app',
+        MODE: 'read',
+        PLAIN: '$OWN_SERVER_TOKEN',
+      },
+    },
+  }
+  const ownBot = (deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {}) => {
+    const s = setup('provider = "claude"\nmcp_config = "mcp.json"', { claude: 'ok' }, deps)
+    writeFileSync(join(s.persona.dir, 'mcp.json'), JSON.stringify({ mcpServers: own }))
+    return s
+  }
+  // The files under a folder that hold the token.
+  const holding = (dir: string) =>
+    readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => statSync(join(dir, f)).isFile() && readFileSync(join(dir, f)).includes(token))
+
+  it('get ${VAR} in their env from the daemon’s environment, in the run’s mcp.json and nowhere else', async () => {
+    vi.stubEnv('OWN_SERVER_TOKEN', token)
+    vi.stubEnv('OWN_SERVER_USER', 'app')
+    let during: { runDir: string; mcp: any; mode: number; holding: string[] } | undefined
+    const s = ownBot(
+      claudeDoing(async function* (_input, opts: any = {}) {
+        const runDir = dirname(opts.mcpConfig)
+        during = { runDir, mcp: JSON.parse(readFileSync(opts.mcpConfig, 'utf8')), mode: statSync(opts.mcpConfig).mode & 0o777, holding: holding(runDir) }
+        yield { type: 'result', sessionId: 'x', raw: {} }
+      }),
+    )
+    // A pack's server is handed its values already, so a ${...} there is its own.
+    const persona = { ...s.persona, packServers: { pack: { command: 'node', args: [], env: { X: '${OWN_SERVER_TOKEN}' } } } }
+    await s.runner.run(persona, 'chat', 'hello')
+
+    // Only in env, and only ${VAR}: args are on the process list.
+    expect(during!.mcp.mcpServers.notes).toEqual({
+      command: 'node',
+      args: ['${OWN_SERVER_TOKEN}'],
+      env: { TOKEN: token, DSN: `postgres://app:${token}@db.example/app`, MODE: 'read', PLAIN: '$OWN_SERVER_TOKEN' },
+    })
+    expect(during!.mcp.mcpServers.pack.env).toEqual({ X: '${OWN_SERVER_TOKEN}' })
+    expect(during!.mode).toBe(0o600)
+    expect(during!.holding).toEqual(['mcp.json'])
+    expect(existsSync(during!.runDir)).toBe(false)
+    // The bot folder, its database included, never holds it.
+    expect(holding(s.persona.dir)).toEqual([])
+  })
+
+  it('stop the turn before it starts when one names a variable the daemon doesn’t have, and say which and whose', async () => {
+    vi.stubEnv('OWN_SERVER_TOKEN', undefined)
+    const s = ownBot()
+    const wrote = vi.spyOn(s.hook, 'writeSettings')
+    await expect(s.runner.run(s.persona, 'chat', 'hello')).rejects.toThrow(
+      "the notes server in bot's mcp_config needs OWN_SERVER_TOKEN, which is not set in the daemon's environment",
+    )
+    expect(s.seen).toEqual([])
+    expect(existsSync(wrote.mock.calls[0][0]!)).toBe(false)
   })
 })
 

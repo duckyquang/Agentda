@@ -121,6 +121,45 @@ Two things this doesn't cover yet:
   `env_required` or `env_optional`. This hasn't run against a real `claude` yet, only
   against a stand-in. Codex bots get no packs (below).
 
+## A bot's own servers
+
+A server that isn't a pack goes in an MCP config file in the bot's folder, which
+`bot.toml` names:
+
+```toml
+mcp_config = "mcp.json"
+```
+
+```json
+{
+  "mcpServers": {
+    "notes": {
+      "command": "npx",
+      "args": ["-y", "some-notes-server"],
+      "env": { "NOTES_TOKEN": "${NOTES_TOKEN}" }
+    }
+  }
+}
+```
+
+Every tool of every server in it is granted to the bot, unless `bot.toml` lists `grants`
+of its own. The folder is meant to be shared, so a secret doesn't go in the file: write
+`${NAME}` in a server's `env`, and each turn fills it in from the daemon's environment
+(`.env.local` or the shell). A key saved on the chat page isn't read here, since the daemon
+never puts those in its environment. Only values in `env` are filled in, since `args` are
+on the process list for anyone on the machine to read, and only in that form: `$NAME` and
+`${NAME:-default}` are left as written. A variable that isn't set stops the turn before
+it starts, with an error that names the server and the variable.
+
+The value is written in one place: the turn's own copy of the file, in a folder made for
+the turn and removed when it ends. Only your user account can read it (`0600`), which
+still lets any command the turn runs read it, as it can a pack's credentials in the same
+file. A turn on the `claude` CLI still running when the daemon stops leaves its folder
+behind, since the CLI may still call the gate hook kept there. The server gets its `env`
+on top of what any server is handed (above): the CLI's environment on `claude`, the
+machine's settings on an API provider or Ollama. Codex bots run no servers, but a
+variable that isn't set stops their turn too.
+
 ## Codex
 
 Packs are refused on Codex-backed bots. Not filtered — refused, with the reason. `codex

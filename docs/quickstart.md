@@ -267,9 +267,10 @@ Ran for real on an Apple M4 Pro with Ollama and `gemma4:latest`, 2026-12-09 to 2
 
 On 2026-12-13, two bots made through the route New bot uses, with words written for the
 test, passed 17 to 19 of the assistant's 20 requests in each of ten runs on the same
-model ([evidence](evidence/new-bots-live.md)). The bot list and the New bot form
-themselves (section 5) have run only against stand-ins: the page in Chromium against a
-stubbed daemon, and a real daemon with a stand-in model.
+model ([evidence](evidence/new-bots-live.md)). Later that day the bot list and the New bot
+form themselves (section 5) ran on that model, clicked by a script: a bot made with the
+form, a card from the bot not in view, and two bots asked at once, where the second waited
+on the first ([evidence](evidence/new-bots-live.md#7-the-page-on-a-real-model)).
 
 Never run against the real service: OpenAI, Anthropic, Gemini and xAI keys; the Google
 sign-in and every Gmail, Calendar and Drive tool; GitHub's write tools; a fine-grained

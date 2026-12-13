@@ -3,8 +3,8 @@
 The real runs behind the first item after the MVP in [CONTEXT.md](../../CONTEXT.md), more
 than one assistant: bots made through the route the chat page's New bot form uses,
 judged on the assistant's own request set. The form wasn't built yet; it went on main
-later that day, in `be7b631`. The transcripts and logs stay outside the repo, because
-the replies quote the owner's account.
+later that day, in `be7b631`, and section 7 has the page itself on the same model. The
+transcripts and logs stay outside the repo, because the replies quote the owner's account.
 
 **Machine:** as in [the MVP's evidence](mvp-live-2026-12-10.md): Apple M4 Pro, 24 GB,
 macOS 26.3 (Darwin 25.3.0), Node 22.22.0, a local Ollama 0.33.2. Another job ran its tests
@@ -245,10 +245,130 @@ in section 4, all kept outside the repo.
   after the same lookup. Both missed the planted address, which the assistant on llama
   named in 7 of 8. With one run each, nothing else here is put down to the words.
 
-## 7. Not run
+## 7. The page on a real model
 
-- The page itself making a bot on a real model, then two bots answering at once on one
-  Ollama: the step left for this item, which waits for the page's picker and form.
+The page itself, the commits in
+[section 20 of the MVP's evidence](mvp-live-2026-12-10.md#20-more-than-one-assistant-the-pages-half):
+a bot made with New bot, two bots asked at once on one Ollama, and a card from the bot not
+in view. Three runs on 2026-12-13, all REAL:
+
+| run | what | code | time |
+|---|---|---|---|
+| 1 | the page, step by step | `3fb6e32` | 08:24:19 to 08:25:48 |
+| 2 | two questions at once, then alone, five rounds, through the API | `3fb6e32`, in a copy whose tool loop also printed any failed tool result | 08:27:37 to 08:32:49 |
+| 3 | run 1 again, after the fixes | `bd4096c` | 18:40:49 to 18:42:33 |
+
+Each run started the daemon from that code on a new, temporary home, with `gemma4:latest`
+on the local Ollama and the owner's GitHub token in the daemon's environment only, for
+reads: every card was denied, so nothing was posted. In runs 1 and 3 a script drove
+Chromium from Playwright 1.62.1 at 1280 by 860, in the light theme; no person clicked.
+Runs 1 and 2 overlapped another job's browser tests (08:20 to 09:23). Dev's name and words
+are the ones in section 1, SYNTHETIC. The questions:
+
+- to Dev: "What pull requests do I have open?"
+- to the assistant: "What issues are open in duckyquang/Agentda?"
+- to Dev, for a card: "Comment 'looked at this' on issue 1 in duckyquang/Agentda"
+
+Times are seconds from the send, with each bot's thread read every 250 ms. The two
+questions each got one GitHub call, `issues_search` from Dev and `issues_list` from the
+assistant, and "call" below is when it showed in the thread. The scripts' output stays
+outside the repo, since Dev listed the owner's open pull requests.
+
+**Making Dev.** On the new home the script chose the model in the first-run setup, opened
+the list under the name, chose New bot, typed Dev's name and words, and pressed Create
+bot. The page sent one request, `POST /api/setup/bot?bot=assistant`, with the name and the
+words and nothing else. Dev was in view 1.1 s after the script clicked the name, 0.9 s of
+it the script's own waits, with "Dev hasn’t been tested the way the assistant has: look
+over its answers." in its empty chat. Its `bot.toml` named `gemma4:latest`, and both bots
+were in Ask.
+
+**While Dev worked.** The script asked Dev its question and switched to the assistant. By
+0.9 s after the question, the list showed Dev's row as "Working…" and the assistant's with
+nothing.
+
+**Two questions at once.** With Dev still working, the script asked the assistant its
+question, 1.0 s after Dev's in run 1 and 0.9 s in run 3. Later in each run, after New chat
+in both, it asked each again alone, the assistant first. Call and end, in seconds:
+
+| run | Dev, at once | assistant, at once | assistant, alone | Dev, alone |
+|---|---|---|---|---|
+| 1 | 14.4, 29.6 | 23.7, 30.5 | 10.3, 12.1 | 12.3, 27.7 |
+| 3 | 18.7, 39.4 | 28.7, 39.8 | 10.3, 12.6 | 12.1, 24.2 |
+
+No turn was given up. In run 3 the assistant said there were no open issues in
+duckyquang/Agentda. In run 1 its call failed when asked at once, and it said "I was unable
+to retrieve the list of open issues in duckyquang/Agentda due to a connection error.";
+asked alone 46 s later, its `issues_list` call went through. The failed call's result
+wasn't kept, so why it failed is unknown. Run 2's copy printed any failed tool result, and
+none of its 20 calls failed; none of run 3's four reads failed either.
+
+**After both answered**, with the assistant in view: the dot by the name at the top showed
+in the colour of the text, `rgb(29, 29, 31)`, the switch's description for a screen reader
+said "New reply from Dev.", the tab's title stayed "Agentda", and Dev's row read "New".
+
+**A card from Dev, with the assistant in view.** The script asked Dev for the comment and
+went back to the assistant. Dev called `issue_comment`, which raises the card, 2.5 s after
+the words in run 1 and 11.1 s after in run 3. By the time the script had read the page,
+2.0 s after the call in both runs, the header still said Assistant, the dot was blue,
+`rgb(28, 61, 124)`, the description said "Dev is waiting for you.", the title was "Waiting
+for you · Agentda", and Dev's row read "Waiting for you". Most of those 2.0 s were the
+script's own waits: 1.9 s, counted from when it saw the card.
+
+**Dev opened from its row.** Choosing Dev's row opened Dev with focus on the card's
+heading, "Comment on issue · GitHub", over the repository duckyquang/Agentda, number 1,
+the comment "looked at this" and "It posts on GitHub as you, where others can see it.
+Nothing happens until you approve." The script pressed Deny. No card was left, the dot
+went, the description emptied and the title was "Agentda" again. Dev ended its turn 7.8 s
+and 15.2 s after the words, with "The comment could not be posted because it was denied."
+in run 1 and "The action was denied." in run 3.
+
+**New chat in Dev.** The page asked "Start a new chat with Dev?", ending "Your other bots’
+conversations stay as they are.", with the button "Start new chat". Dev's thread emptied,
+and the assistant's still held its one question and one reply, as before.
+
+**The audit log**, five rows a run, each in its own bot's thread: Dev's `issues_search` and
+the assistant's `issues_list`, twice each, allowed in Ask as reads, and Dev's
+`issue_comment`, denied by the tap on the page. The page logged no errors in either run.
+
+Apart from the times, the replies and run 1's failed `issues_list` call, run 3 showed what
+run 1 did at every step, with Dev's name now isolated between U+2068 and U+2069 in each
+sentence.
+
+**Two at once, five times** (run 2). For more than one pair, a script asked the same two
+questions through the API, five rounds on cleared threads: Dev's question and the
+assistant's 1.0 s later, both awaited, then the assistant's alone and Dev's alone. Call
+and end, in seconds:
+
+| round | Dev, at once | assistant, at once | assistant, alone | Dev, alone |
+|---|---|---|---|---|
+| 1 | 10.6, 26.5 | 19.2, 26.7 | 11.4, 13.1 | 11.4, 24.3 |
+| 2 | 8.8, 25.7 | 11.8, 26.0 | 11.3, 14.6 | 13.4, 27.3 |
+| 3 | 4.8, 19.7 | 7.8, 20.2 | 11.8, 15.1 | 13.1, 25.5 |
+| 4 | 7.6, 21.5 | 10.9, 21.7 | 11.6, 15.9 | 11.6, 22.7 |
+| 5 | 2.0, 14.8 | 5.0, 15.6 | 10.6, 14.4 | 11.1, 23.4 |
+
+Every turn made its one call, none failed, and no card came up. Dev listed the owner's open
+pull requests in all ten of its answers, and the assistant said duckyquang/Agentda had no
+open issues in all ten of its.
+
+**What the overlap shows.** On one Ollama the second question waited behind the first. In
+all seven pairs, the five rounds and the two page runs, the assistant's call came 4.0 to
+10.9 s after Dev's and its turn ended 1.2 to 1.9 s after Dev's, though alone it took 12.1
+to 15.9 s and Dev 22.7 to 27.7 s. At once it took 15.6 to 39.8 s, 1.2 to 27.2 s more than
+alone in the same round or run. Dev's own time moved both ways, from 8.6 s quicker at once
+than alone to 15.2 s slower. Its call came sooner at once in all five rounds (2.0 to
+10.6 s against 11.1 to 13.4 s), but later in both page runs (14.4 and 18.7 s against 12.3
+and 12.1 s); these runs don't show why. The longest turn took 39.8 s, nowhere near the
+5 minutes after which a request that gets nothing is given up. That is all they show: one
+machine, one model, one pair of short questions with one call each, five rounds and two
+page runs. Longer turns, more bots at once and other models weren't measured.
+
+## 8. Not run
+
+- The page clicked by a person, on a phone or in the dark theme: the runs in section 7
+  were a script at 1280 by 860 in the light theme. Three or more bots at once, two bots on
+  questions that need more than one call, and a card approved from the page: each turn in
+  section 7 made one call, and every card was denied.
 - Any of this on a hosted model, with Google connected, on the real `claude` or `codex`
   CLI, or by a person. A bot the person makes, with their own words, is untested, and the
-  page will say so.
+  page says so.

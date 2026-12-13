@@ -450,11 +450,14 @@ export class Setup {
     if (/\p{Cs}|\p{Cc}|(?![\u{200C}\u{200D}])\p{Cf}/u.test(name)) {
       throw bad('the name has a character it cannot keep, such as a direction mark: type it again')
     }
-    if (!/[\p{L}\p{N}]/u.test(name)) throw bad('give the name at least one letter or digit')
-    // Compared as read: "Assistant" with a zero-width space or a variation
-    // selector in it, or an accent typed as a separate mark, is still
-    // Assistant on the page.
-    const plain = (s: string) => s.normalize('NFC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase()
+    // Read as the page shows it: without what shows nothing (a zero-width
+    // space, a variation selector, a Hangul filler, which counts as a letter),
+    // with full-width letters and an accent typed apart as the plain ones, and
+    // with one space for any run of white space, so "My  Bot" made in the
+    // panel is My Bot. Marks that show stay: scripts are written in them.
+    const plain = (s: string) =>
+      s.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
+    if (!/[\p{L}\p{N}]/u.test(plain(name))) throw bad('give the name at least one letter or digit')
     const same = this.deps.personas().find((p) => plain(p.name) === plain(name))
     if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
     this.noSecret(name, 'name')

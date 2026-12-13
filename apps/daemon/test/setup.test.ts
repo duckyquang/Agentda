@@ -1034,6 +1034,12 @@ describe('POST /api/setup/bot', () => {
       // Marks that are not format characters, so no refusal, but read as nothing.
       [{ name: 'Assi\u{34F}stant' }, 'you already have a bot called Assistant: pick another name', 'name'],
       [{ name: 'Assistant\u{FE0F}' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      // Hangul fillers are letters that show nothing; full-width letters read
+      // as the plain ones.
+      [{ name: 'Assistant\u{3164}' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: '\u{3164} Assistant' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: '\u{FF21}\u{FF53}\u{FF53}\u{FF49}\u{FF53}\u{FF54}\u{FF41}\u{FF4E}\u{FF54}' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      ...['\u{3164}', '\u{115F}\u{1160}', ' \u{FFA0} \u{3164} '].map((name): [unknown, string, 'name'] => [{ name }, 'give the name at least one letter or digit', 'name']),
       [{ name: `Dev ${KEY}` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'name'],
       [{ name: 'hunter2-hunter2' }, `that holds the value of DB_PASSWORD: ${plain}`, 'name'],
       [{ name: 'Dev', instructions: 5 }, 'say what the bot should do in words', 'instructions'],
@@ -1083,6 +1089,25 @@ describe('POST /api/setup/bot', () => {
       status: 400,
       body: { error: 'you already have a bot called Zo\u{EB}: pick another name', kind: 'invalid', field: 'name' },
     })
+    // With a grapheme joiner, which shows nothing, between the letter and it.
+    expect((await h.call('POST', '/api/setup/bot', { name: 'Zoe\u{34F}\u{308}' })).body.error).toBe('you already have a bot called Zo\u{EB}: pick another name')
+    await h.close()
+  })
+
+  // A name the panel kept as typed, or one in a hand-written bot.toml, can have
+  // its spaces doubled.
+  it('reads a name made in the panel with its white space squeezed, keeps an emoji’s variation selector, and tells names apart by the marks a script is written in', async () => {
+    const h = await harness()
+    createPersona(h.botsDir, { id: 'mine', name: 'My  Bot' })
+    expect(await h.call('POST', '/api/setup/bot', { name: 'My Bot' })).toEqual({
+      status: 400,
+      body: { error: 'you already have a bot called My  Bot: pick another name', kind: 'invalid', field: 'name' },
+    })
+    expect(await h.call('POST', '/api/setup/bot', { name: 'Dev \u{2764}\u{FE0F}' })).toEqual({ status: 200, body: { ok: true, id: 'dev', name: 'Dev \u{2764}\u{FE0F}' } })
+    expect((await h.call('POST', '/api/setup/bot', { name: 'Dev \u{2764}' })).body.error).toBe('you already have a bot called Dev \u{2764}\u{FE0F}: pick another name')
+    // Devanagari's vowel signs are marks: "dav" and "dev" are two names.
+    expect((await h.call('POST', '/api/setup/bot', { name: '\u{926}\u{935}' })).status).toBe(200)
+    expect(await h.call('POST', '/api/setup/bot', { name: '\u{926}\u{947}\u{935}' })).toEqual({ status: 200, body: { ok: true, id: 'bot-2', name: '\u{926}\u{947}\u{935}' } })
     await h.close()
   })
 

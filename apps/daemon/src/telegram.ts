@@ -1,4 +1,14 @@
-import { Bridge, type BridgeHost, type BridgeTransport, fetchAudio, type OutboundRef, transcribe, VoiceUnavailable } from '@agentda/core'
+import {
+  Bridge,
+  type BridgeHost,
+  type BridgeTransport,
+  cutMessage,
+  fetchAudio,
+  type OutboundRef,
+  splitMessage,
+  transcribe,
+  VoiceUnavailable,
+} from '@agentda/core'
 import type { ApprovalRequest, VoiceConfig } from '@agentda/core'
 import { Bot, InlineKeyboard } from 'grammy'
 
@@ -23,12 +33,18 @@ export function createBridge(deps: TelegramDeps) {
 
   const transport: BridgeTransport = {
     platform: 'telegram',
+    // A long reply goes as several messages, and the first is the one edits
+    // in place go to.
     send: async (chat, text) => {
-      const msg = await bot.api.sendMessage(chat, text.slice(0, CHUNK))
-      return { chat: String(msg.chat.id), messageId: String(msg.message_id) }
+      let first: OutboundRef | undefined
+      for (const part of splitMessage(text, CHUNK)) {
+        const msg = await bot.api.sendMessage(chat, part)
+        first ??= { chat: String(msg.chat.id), messageId: String(msg.message_id) }
+      }
+      return first
     },
     edit: async (ref, text) => {
-      await bot.api.editMessageText(ref.chat, Number(ref.messageId), text.slice(0, CHUNK))
+      await bot.api.editMessageText(ref.chat, Number(ref.messageId), cutMessage(text, CHUNK))
     },
     askApproval: async (chat, req, body) => {
       const kb = new InlineKeyboard().text('Approve', `ok:${req.id}`).text('Deny', `no:${req.id}`)
@@ -51,7 +67,7 @@ export function createBridge(deps: TelegramDeps) {
   const bridge = new Bridge(transport, deps)
 
   const replyTo = (ctx: { reply: (s: string) => Promise<unknown> }) => async (s: string) => {
-    for (let i = 0; i < s.length; i += CHUNK) await ctx.reply(s.slice(i, i + CHUNK))
+    for (const part of splitMessage(s, CHUNK)) await ctx.reply(part)
   }
 
   bot.on('callback_query:data', async (ctx) => {

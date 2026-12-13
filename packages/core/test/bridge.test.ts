@@ -2,7 +2,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, OUTSIDE, openDb, Owners, type Persona, type Sender } from '../src/index'
+import {
+  ApprovalQueue,
+  Bridge,
+  type BridgeTransport,
+  cutMessage,
+  defaultPolicy,
+  LiveChecklist,
+  OUTSIDE,
+  openDb,
+  Owners,
+  type Persona,
+  type Sender,
+  splitMessage,
+} from '../src/index'
 
 // The rules every platform has to enforce identically (FR-18). They are tested
 // once, here, against a transport that is only a recorder — Telegram, Slack and
@@ -370,5 +383,38 @@ describe('live checklist', () => {
     const t = fakeTransport()
     await new LiveChecklist(t.transport, 'C1', 'working…', 0).finish()
     expect(t.sent).toEqual([])
+  })
+})
+
+// SYNTHETIC: made-up replies and checklists.
+describe('a reply longer than one message', () => {
+  it('goes as several, each within the limit, ending after a paragraph if one fits and else after a line', () => {
+    const text = 'One.\n\nTwo, line 1.\nTwo, line 2.\nTwo, line 3.'
+    expect(splitMessage(text, 26)).toEqual(['One.\n\n', 'Two, line 1.\nTwo, line 2.\n', 'Two, line 3.'])
+    expect(splitMessage('Fits.', 26)).toEqual(['Fits.'])
+    // Not a last message of nothing but a line break, which no platform takes.
+    expect(splitMessage('Done.\n\n', 6)).toEqual(['Done.\n'])
+  })
+
+  it('cuts a line longer than a whole message where the limit falls, and loses nothing and reorders nothing', () => {
+    const text = `${'a'.repeat(23)}\nshort line\n${'b'.repeat(9)}`
+    const parts = splitMessage(text, 10)
+    expect(parts).toEqual(['a'.repeat(10), 'a'.repeat(10), 'aaa\n', 'short line', `\n${'b'.repeat(9)}`])
+    expect(parts.join('')).toBe(text)
+    // A longer one, from a model that likes lists.
+    const reply = Array.from({ length: 400 }, (_, i) => `${i + 1}. ${'item '.repeat(i % 13)}`).join('\n')
+    const many = splitMessage(reply, 500)
+    expect(many.join('')).toBe(reply)
+    expect(many.every((p) => p.length <= 500)).toBe(true)
+  })
+
+  it('never cuts between the two halves of an emoji', () => {
+    expect(splitMessage(`a${'😀'.repeat(5)}`, 4)).toEqual(['a😀', '😀😀', '😀😀'])
+  })
+
+  it('is cut in an edit, which cannot become two messages, at a line, with a mark that says so', () => {
+    const list = ['chief is working on it…', ...Array.from({ length: 10 }, (_, i) => `✓ step ${i + 1}`)].join('\n')
+    expect(cutMessage(list, 60)).toBe('chief is working on it…\n✓ step 1\n✓ step 2\n… (cut short)')
+    expect(cutMessage(list, list.length)).toBe(list)
   })
 })

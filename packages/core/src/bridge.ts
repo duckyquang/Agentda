@@ -60,6 +60,36 @@ export function cardBody(req: ApprovalRequest, limit = 3000): string {
   return `${cut}\n\n… cut short here: ${full.length - cut.length} more characters. Open the desktop app to read the whole thing before approving.`
 }
 
+// A reply too long for one message, as several, each as long as the platform
+// takes. One ends after the last paragraph that fits, or else the last line,
+// and a line longer than a whole message is cut where the limit falls. Put
+// back together, the parts are the text, in order. Blank space left over at
+// the end is the one thing dropped: no platform sends a message of nothing.
+export function splitMessage(text: string, limit: number): string[] {
+  const parts: string[] = []
+  let rest = text
+  while (rest.length > limit) {
+    const fits = rest.slice(0, limit)
+    const paragraph = fits.lastIndexOf('\n\n')
+    const line = fits.lastIndexOf('\n')
+    let at = paragraph > 0 ? paragraph + 2 : line > 0 ? line + 1 : limit
+    // Never between the two halves of an emoji, which no platform would send.
+    if (at === limit && /[\uD800-\uDBFF]/.test(rest[at - 1])) at--
+    parts.push(rest.slice(0, at))
+    rest = rest.slice(at)
+  }
+  if (rest.trim()) parts.push(rest)
+  return parts
+}
+
+// An edit in place cannot become two messages, so a text past the limit is
+// cut, at a line if one fits, and says where it stops.
+export function cutMessage(text: string, limit: number): string {
+  if (text.length <= limit) return text
+  const mark = '\n… (cut short)'
+  return splitMessage(text, limit - mark.length)[0].trimEnd() + mark
+}
+
 // Who may run which command. Talking to the bots is what anyone paired may
 // do. Looking at what they did, and stopping them (/pause, /mode … ask), is
 // for anyone whose taps count. Letting people in, reloading or recording,

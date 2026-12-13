@@ -1,4 +1,4 @@
-import { Bridge, type BridgeHost, type BridgeTransport, type OutboundRef } from '@agentda/core'
+import { Bridge, type BridgeHost, type BridgeTransport, cutMessage, type OutboundRef, splitMessage } from '@agentda/core'
 import type { ApprovalRequest } from '@agentda/core'
 import {
   ActionRowBuilder,
@@ -43,12 +43,21 @@ export function createDiscordBridge(deps: DiscordDeps) {
 
   const transport: BridgeTransport = {
     platform: 'discord',
-    send: (chat, text) => post(chat, { content: text.slice(0, CHUNK) }),
+    // A long reply goes as several messages, and the first is the one edits
+    // in place go to.
+    send: async (chat, text) => {
+      let first: OutboundRef | undefined
+      for (const part of splitMessage(text, CHUNK)) {
+        const ref = await post(chat, { content: part })
+        first ??= ref
+      }
+      return first
+    },
     edit: async (ref, text) => {
       const channel = await client.channels.fetch(ref.chat)
       if (!channel || !channel.isTextBased()) return
       const msg = await channel.messages.fetch(ref.messageId)
-      await msg.edit({ content: text.slice(0, CHUNK) })
+      await msg.edit({ content: cutMessage(text, CHUNK) })
     },
     askApproval: (chat, req, body) =>
       post(chat, {
@@ -79,7 +88,7 @@ export function createDiscordBridge(deps: DiscordDeps) {
     // back through the transport, which resolves the channel the same way the
     // approval cards do.
     const reply = async (text: string) => {
-      for (let i = 0; i < text.length; i += CHUNK) await transport.send(message.channelId, text.slice(i, i + CHUNK))
+      await transport.send(message.channelId, text)
     }
     if (!(await bridge.authenticate(message.author.id, message.content, reply))) return
     // A forward points back at the message it passes on. Its text sits in a

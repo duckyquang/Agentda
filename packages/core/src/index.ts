@@ -9,9 +9,11 @@ export {
   type BridgeHost,
   type BridgeTransport,
   cardBody,
+  cutMessage,
   LiveChecklist,
   type OutboundRef,
   type Sender,
+  splitMessage,
   type StepStatus,
 } from './bridge'
 export { amendmentReason, type ApprovalReply, parseApprovalReply } from './reply'

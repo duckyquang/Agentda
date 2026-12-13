@@ -1,4 +1,4 @@
-import { Bridge, type BridgeHost, type BridgeTransport, type OutboundRef } from '@agentda/core'
+import { Bridge, type BridgeHost, type BridgeTransport, cutMessage, type OutboundRef, splitMessage } from '@agentda/core'
 import type { ApprovalRequest } from '@agentda/core'
 import { App } from '@slack/bolt'
 
@@ -20,19 +20,25 @@ const CHUNK = 3000 // Slack's block text limit is 3000 characters
 // A message shared or forwarded into the chat brings the one it passes on as an
 // attachment marked is_msg_unfurl (@slack/web-api's types have the field;
 // Bolt's message event type leaves it out).
-export const forwarded = (m: { attachments?: { is_msg_unfurl?: boolean }[] }) => !!m.attachments?.some((a) => a.is_msg_unfurl)
+const forwarded = (m: { attachments?: { is_msg_unfurl?: boolean }[] }) => !!m.attachments?.some((a) => a.is_msg_unfurl)
 
 export function createSlackBridge(deps: SlackDeps) {
   const app = new App({ token: deps.botToken, appToken: deps.appToken, socketMode: true })
 
   const transport: BridgeTransport = {
     platform: 'slack',
+    // A long reply goes as several messages, and the first is the one edits
+    // in place go to.
     send: async (chat, text) => {
-      const res = await app.client.chat.postMessage({ channel: chat, text: text.slice(0, CHUNK) })
-      return res.ts ? { chat, messageId: res.ts } : undefined
+      let first: OutboundRef | undefined
+      for (const part of splitMessage(text, CHUNK)) {
+        const res = await app.client.chat.postMessage({ channel: chat, text: part })
+        first ??= res.ts ? { chat, messageId: res.ts } : undefined
+      }
+      return first
     },
     edit: async (ref, text) => {
-      await app.client.chat.update({ channel: ref.chat, ts: ref.messageId, text: text.slice(0, CHUNK) })
+      await app.client.chat.update({ channel: ref.chat, ts: ref.messageId, text: cutMessage(text, CHUNK) })
     },
     askApproval: async (chat, req, body) => {
       const res = await app.client.chat.postMessage({
@@ -63,7 +69,7 @@ export function createSlackBridge(deps: SlackDeps) {
   const bridge = new Bridge(transport, deps)
 
   const replyTo = (channel: string) => async (text: string) => {
-    for (let i = 0; i < text.length; i += CHUNK) await transport.send(channel, text.slice(i, i + CHUNK))
+    await transport.send(channel, text)
   }
 
   app.message(async ({ message }) => {

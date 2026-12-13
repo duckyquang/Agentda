@@ -244,6 +244,45 @@ describe('forwarded messages', () => {
   })
 })
 
+describe('long messages', () => {
+  it('sends a reply over the limit as several messages, broken at lines, and cuts an edit with a mark', async () => {
+    const h = harness({ paired: 111 })
+    const sent: string[] = []
+    const edited: string[] = []
+    h.bridge.bot.api.config.use(async (_prev, method, payload: any) => {
+      if (method === 'sendMessage') sent.push(payload.text)
+      if (method === 'editMessageText') edited.push(payload.text)
+      return { ok: true as const, result: { message_id: sent.length, date: 0, chat: { id: 42, type: 'private' } } as any }
+    })
+    const report = Array.from({ length: 300 }, (_, i) => `Line ${i + 1} of the weekly report.`).join('\n')
+    expect(await h.bridge.send('42', report)).toEqual({ chat: '42', messageId: '1' })
+    expect(sent.length).toBe(3)
+    expect(sent.join('')).toBe(report)
+    expect(sent.slice(0, -1).every((s) => s.length <= 4000 && s.endsWith('\n'))).toBe(true)
+
+    const list = h.bridge.checklist('42', 'chief is working on it…')
+    list.add('mcp__files__read')
+    await new Promise((r) => setImmediate(r))
+    for (let i = 0; i < 300; i++) list.add(`mcp__files__read_${i}`)
+    await list.finish()
+    expect(sent.length).toBe(4)
+    expect(edited.at(-1)!.length).toBeLessThanOrEqual(4000)
+    expect(edited.at(-1)).toMatch(/^chief is working on it…\n· mcp__files__read\n[^]*\n… \(cut short\)$/)
+  })
+
+  it('gives a long answer to a command the same way, a part at a time', async () => {
+    const audit = `${'x'.repeat(3990)}\n${'y'.repeat(100)}`
+    const h = harness({ paired: 111, deps: { onCommand: async (_cmd: string, _args: string, _chat: string, reply: (s: string) => Promise<void>) => reply(audit) } })
+    const sent: string[] = []
+    h.bridge.bot.api.config.use(async (_prev, method, payload: any) => {
+      if (method === 'sendMessage') sent.push(payload.text)
+      return { ok: true as const, result: { message_id: sent.length, date: 0, chat: { id: 42, type: 'private' } } as any }
+    })
+    await h.bridge.bot.handleUpdate(textUpdate(111, '/audit') as any)
+    expect(sent).toEqual([`${'x'.repeat(3990)}\n`, 'y'.repeat(100)])
+  })
+})
+
 describe('voice notes', () => {
   const stubNetwork = (transcript: string) =>
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url: any) =>

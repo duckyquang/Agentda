@@ -2926,6 +2926,17 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await error.textContent(), await error.locator('code').count()]).toEqual([toolless('gemma'), 1])
     })
 
+    it('shows a refusal all as text when the bot’s name has a backtick, which could end the command’s code early', async () => {
+      await add(persona('tick', 'gemma4`'))
+      await choose('tick')
+      const error = await useLocal('gemma4`')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('code').count()]).toEqual([
+        'Gemma4:latest cannot use tools, and gemma4` needs them to answer anything: pull one that can with `ollama pull gemma4`, then try again',
+        0,
+      ])
+    })
+
     it('shows a refusal that repeats a bot’s name as it is when another bot was chosen before it came', async () => {
       const md = '[Ops](https://example.com)'
       await add(persona('md', md))
@@ -3309,6 +3320,26 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await api.listen(port)).toBe(port)
       await page.locator('#input:focus').waitFor({ timeout: 20_000 })
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('keeps words that could not be sent marked so when the thread of the bot in view is read again', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      await page.route('**/api/send', (route) => route.abort('connectionrefused'), { times: 1 })
+      const input = page.locator('#input')
+      await input.fill('Still here.')
+      await input.press('Enter')
+      await page.locator('#unsent').waitFor()
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      await page.locator('#input:focus').waitFor()
+      expect([await page.locator('#unsent').isVisible(), await input.inputValue(), await input.getAttribute('aria-invalid')]).toEqual([true, 'Still here.', 'true'])
     })
 
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {

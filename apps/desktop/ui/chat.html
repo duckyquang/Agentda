@@ -840,11 +840,13 @@ function outLink(href, text) {
 // A refusal can repeat a bot's name, and inline() would make markdown in the
 // name a link or emphasis and get it wrong: its punctuation is escaped, as
 // inline() reads escapes, so the name shows as it is and the rest of the
-// refusal keeps its markup, such as a command to run.
+// refusal keeps its markup, such as a command to run. A backtick in the name
+// can end that command's code early, wherever the name is: then all of the
+// refusal is text.
 function problem(el, err, name = '') {
   const text = cap(err.message ?? String(err))
-  const shown = name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text
-  el.replaceChildren(icon('alert'), h('span', {}, inline(shown)))
+  const shown = name.includes('`') ? text : inline(name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text)
+  el.replaceChildren(icon('alert'), h('span', {}, shown))
   el.hidden = false
 }
 
@@ -2973,11 +2975,13 @@ async function switchTo(b, { toCard = false } = {}) {
   // Words sent to one bot must not land in another's thread.
   await inflight
   if (b.id === bot && drawn === bot) return
+  // Read again for the bot in view, words of its that could not be sent are
+  // still marked so.
+  if (b.id !== bot) notSent()
   typed.set(bot, input.value)
   bot = b.id
   keepBot(bot)
   input.value = typed.get(bot) ?? ''
-  notSent()
   grow()
   named = b
   $('bot-label').textContent = nameOf(b)

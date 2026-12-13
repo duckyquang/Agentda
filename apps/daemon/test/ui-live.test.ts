@@ -726,7 +726,6 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await drawn()
     release()
     await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual([
-      'yes',
       'Denied — mcp__email__email_send.',
       'that card was answered, ran out of time or was withdrawn before this reached it, so this answer was not used',
     ])
@@ -858,17 +857,21 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect((await shown()).slice(from)).toEqual(['🎤 yes', 'Approved — mcp__email__email_send.'])
   })
 
-  it('says in the thread that Agentda is not answering when a typed message can’t reach it, and puts the words back', async () => {
-    await cut('**/api/send')
+  it('says in the thread that Agentda is not answering when a typed message can’t reach it, and puts the words back in the box, not in the thread', async () => {
+    const back = await cut('**/api/send')
     const asked = sent.length
     const shown = () => page.locator('#view .msg').allTextContents()
     const from = (await shown()).length
     await page.fill('#text', 'what is on today?')
     await page.click('#composer button.primary')
-    await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual(['what is on today?', OFFLINE])
+    await expect.poll(async () => (await shown()).slice(from), { timeout: 10_000 }).toEqual([OFFLINE])
     expect(await page.inputValue('#text')).toBe('what is on today?')
     expect(sent.length).toBe(asked)
-    await page.fill('#text', '')
+    // Sent again once it answers, they are in the thread once.
+    await back()
+    await page.click('#composer button.primary')
+    await expect.poll(() => sent.slice(asked), { timeout: 10_000 }).toEqual([{ bot: 'chief', text: 'what is on today?', literal: true }])
+    expect((await shown()).slice(from)).toEqual([OFFLINE, 'what is on today?'])
   })
 
   it('says in the thread that Agentda is not answering when a recording can’t reach it', async () => {
@@ -1083,17 +1086,21 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await page.locator('.bot', { hasText: 'Chief' }).click()
   })
 
-  it('says Agentda is not answering when a post to a room can’t reach it, and puts the words back', async () => {
+  it('says in the room, not in a dialog, that Agentda is not answering when a post can’t reach it, and puts the words back', async () => {
     onTestFinished(() => page.locator('.bot', { hasText: 'Chief' }).click())
     await page.locator('.room', { hasText: 'War room' }).click()
     await page.waitForSelector('#room-tab')
     await cut('**/api/rooms/war-room/post')
     const said = dialogs()
     const posted = roomPosts.length
+    const shown = () => page.locator('#view .msg').evaluateAll((els) => els.map((m) => [m.className, m.textContent]))
+    const from = (await shown()).length
     await page.fill('#text', 'and the budget?')
     await page.click('#composer button.primary')
-    await expect.poll(() => said, { timeout: 10_000 }).toEqual([OFFLINE])
-    expect(await page.inputValue('#text')).toBe('and the budget?')
+    // Why is in the room as soon as the words are back, not at the next read.
+    await expect.poll(() => page.inputValue('#text'), { timeout: 10_000 }).toBe('and the budget?')
+    expect((await shown()).slice(from)).toEqual([['msg sys', OFFLINE]])
+    expect(said).toEqual([])
     expect(roomPosts.length).toBe(posted)
     await page.fill('#text', '')
   })

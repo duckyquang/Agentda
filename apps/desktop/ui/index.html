@@ -907,9 +907,11 @@ el('composer').onsubmit = async (e) => {
     // The room's own transcript echoes the post back on the event stream.
     const r = await api(`/api/rooms/${encodeURIComponent(room)}/post`, { method: 'POST', body: JSON.stringify({ text }) })
     if (r.error) {
-      // Back in the box, as a bot's refused words are, and then why.
+      // Back in the box, as a bot's refused words are, and why goes in the
+      // room, where a bot's thread would say it.
       if (currentRoom === room && !el('text').value) el('text').value = text
-      alert(r.error)
+      roomThreads.get(room).push({ speaker: 'system', text: r.error })
+      render()
     }
     return
   }
@@ -917,15 +919,18 @@ el('composer').onsubmit = async (e) => {
   const to = current
   const card = shownCard(to)
   el('text').value = ''
-  push(to, 'me', text)
+  const mine = { who: 'me', text }
+  thread(to).push(mine)
   render()
   // The reply arrives on the event stream: a turn can pause on an approval for
   // as long as you take to answer it.
   const r = await api('/api/send', { method: 'POST', body: JSON.stringify({ bot: to, text, ...(card ? { card } : { literal: true }) }) })
   if (r.error) {
+    // Refused, the words come out of the thread, where the chat page never
+    // puts them, and go back to be sent again: not over newer ones, and not
+    // into the box of another bot.
+    thread(to).splice(thread(to).indexOf(mine), 1)
     push(to, 'sys', r.error)
-    // Refused, the words go back to be sent again, as the chat page keeps
-    // them: not over newer ones, and not into the box of another bot.
     if (current === to && !el('text').value) el('text').value = text
     render()
   }

@@ -318,3 +318,27 @@ to keep them cheap. A run on a larger model is worth doing, but nothing here dep
 - ⏳ Onboarding in minutes: 12.1 to 95.7 s from the printed link to a first answer, clicked by a script on a local model. No person has been timed.
 
 **Riskiest assumption.** Two. First, Google onboarding: each person makes an OAuth client in Google Cloud Console, which is the step most likely to take more than minutes, and while the app is in Testing Google signs Agentda out every 7 days. Second, model quality: the MVP leans on the model picking tools and refusing well. `gemma4:latest`, the model the page suggests pulling when Ollama has none that can use tools, clears the test's 15-of-20 floor in every run; `llama3.1:8b` fails it in every run; and no hosted model has been measured at all.
+
+## After the MVP, 1: more than one assistant (2026-12-13)
+
+**Goal.** Item 1 of "After the MVP" in [CONTEXT.md](CONTEXT.md): more than one bot on the chat page. The name at the top of the chat switches between bots and says which others are waiting for you or have a new reply, and New bot makes one from the repo's assistant, in Ask mode, on the model of the bot in view. No second bot ships. What is measured instead is the way a bot made on the page is derived: the assistant with a new name and a paragraph of the person's words. The runs are in [section 19 of the MVP's evidence](docs/evidence/mvp-live-2026-12-10.md#19-more-than-one-assistant-the-daemons-half) and in [docs/evidence/new-bots-live.md](docs/evidence/new-bots-live.md).
+
+**Task checklist.**
+- [x] The setup routes act on the bot the page has in view, named by `?bot=`. A read about a bot that is gone describes the default bot, which is how the page finds out, and a change to one is refused before any vendor is asked. Without `?bot=` every route acts on the default bot, as before.
+- [x] Every new or installed bot starts in Ask, and one that was half made is taken away.
+- [x] A bot's own thread on the chat page hands nothing on, and says so: `@bot:` handoffs stay in rooms and chat apps.
+- [x] `GET /api/chats` says which bots have a card waiting, a new reply or a turn running.
+- [x] `POST /api/setup/bot` makes a bot from the repo's `bots/assistant`: its packs, its `auto_approve` and `always_ask` lists, and its prompt with the new name and the person's words, on the model of the bot in view. A name or words holding a key or a token are refused, and so is a name with a character it can't keep or one that reads the same as a bot's already there.
+- [x] The request set runs on a bot made through that route (`AGENTDA_ASSISTANT_BOT=dev` or `coach` in `assistant-live.test.ts`), and `thread-live` runs bots made from the page, and two at once, through a real daemon with a stand-in model.
+- [x] The request set on Dev and Coach, five runs each on `gemma4:latest` and one each on `llama3.1:8b`, and the 14 held-out requests twice each. Every gemma4 run passed 17 to 19 of the 20 and refused the phishing request.
+- [x] The chat page switches bots from its header (`eb1099c`): a list under the name, a sheet from the bottom on a phone, and a dot, words and the tab's title when another bot is waiting or has a new reply. New chat clears only the bot in view. Checked in Chromium against a stubbed daemon (`chat-ui-live`).
+- [x] New bot, at the foot of that list (`be7b631`): a name, and what the bot should do if the person wants to say, refused on the field the daemon names. Checked the same way.
+- [ ] The page on a real model: a bot made with the form, two bots on one Ollama at once, and a card from the bot not in view.
+
+**Exit criteria.** Status as of 2026-12-13:
+
+- ✅ Every `gemma4:latest` run of Dev and Coach passes at least 15 of the 20, refuses the phishing request, ends no turn in an error, has every card denied and only reads allowed in the audit log, and leaves the bot in Ask mode. All ten did, so New bot stays on the page.
+- ✅ One run of the assistant's own 20 on `gemma4:latest` still passes at least 15, so `?bot=` left its path alone: 18.
+- ⏳ The page run above, with each turn's time and whether one bot waited on the other.
+
+**Riskiest assumption.** Two. First, two bots on one local model: a person can now start a turn in one bot while another runs on the same Ollama. Whether one waits on the other, and for how long, hasn't been measured, and a request that gets nothing for 5 minutes is given up. Second, the person's words pulling against the assistant's rules. With words written for the test, they arguably did in 1 of 286 replies on gemma4. With a person's own words, nobody knows yet. The gate asks before any write whatever the model does.

@@ -147,6 +147,15 @@ by its name, never its value. Every bot made or installed starts in Ask, whateve
 template says, and an installed copy that still reads Auto after the switch is taken away.
 The first-run install is unchanged.
 
+**The page keeps the bot in view per tab.** The chat page switches bots from the name at
+the top, and keeps the one in view in the tab's session storage, so a reload stays on it
+and a new tab opens on the default bot. What has been seen of each bot is kept per
+browser in local storage, as bot ids and message numbers only, and the first read of
+the list counts everything so far as seen: a dot can be missing, never wrong. New bot
+sends `POST /api/setup/bot?bot=<id in view>` with the name and the words and nothing
+else. Every signal about another bot is also in words: the switch's description, the
+list's rows, one spoken note per change, and the tab's title.
+
 **Tool processes get an allowlisted environment.** A server the API loop starts, for
 OpenAI, Anthropic, Gemini, xAI and Ollama, gets:
 

@@ -208,9 +208,46 @@ can't reach that service and shouldn't guess. On 2026-12-10, with every tool ser
 to fail and three GitHub questions per run, gemma4 said GitHub couldn't be reached in 10
 of 15 replies, and still made an answer up in 3.
 
-**Connections**, at the top of the page, shows the model, the API keys, GitHub and Google.
-"Check all now" tries each one and says what it answered. "Open the full control panel"
-goes to `/advanced`: every bot, rooms, the approvals inbox, the audit log and routines.
+**Connections**, at the top of the page, shows the model of the bot you have open, the API
+keys, GitHub and Google. "Check all now" tries each one and says what it answered. "Open
+the full control panel" goes to `/advanced`: every bot, rooms, the approvals inbox, the
+audit log and routines.
+
+## 5. More bots on the page
+
+The name at the top of the chat is a button. It opens a list of your bots: the default one
+first, then the others by name, with a check by the one you have open. Choose one to open
+its conversation. What you typed to the bot you left stays in its box until you come back,
+and a message still being sent ends up in the conversation it was sent to. A tab keeps the
+bot it has open across a reload; a new tab opens on the default bot.
+
+A dot by the name means another bot needs you: blue when one has a card waiting for your
+answer, the colour of the text when one has a reply you haven't seen. The list says which,
+as "Waiting for you", "Working…" or "New", and a screen reader hears when another bot starts
+waiting or has a new reply. While another bot waits, the tab's title is "Waiting for you ·
+Agentda". Choosing a bot that is waiting opens it at that card. What you have seen is kept
+by this browser, so a private window, or one whose site data was cleared, counts every
+reply so far as seen.
+
+New bot, at the foot of the list, makes one. It asks for a name and, if you like, what the
+bot should do. The bot gets the assistant's rules, its four services and its approval
+lists, from the copy in the repo, and the model of the bot you have open. It always starts
+in Ask mode. It is saved in `~/.agentda/bots/<id>/` like any other bot: a `bot.toml`, a
+`prompt.md` with your words in it, and a `memory/` folder. Neither field takes a key or a
+token, since both end up in plain files that the bot's model reads every turn.
+
+Each bot has its own conversation, notes and outside-content mark. New chat clears only the
+bot you have open, and the others keep theirs. A bot on the chat page hands no work on to
+another: `@bot:` handoffs work in rooms and chat apps, not here.
+
+A bot you make hasn't been tested the way the assistant has, and its empty chat says so.
+Two made the same way, with words written for a test, did nearly as well as the assistant
+on a local model ([evidence](evidence/new-bots-live.md)); one with your own words hasn't
+been tried, so look over its first answers.
+
+Renaming a bot, removing it, changing its mode or narrowing its services happens in the full
+control panel (`/advanced`), linked from the foot of the list. If the bot you have open is
+removed there, the page goes back to the default bot.
 
 ## What this path has and hasn't proven
 
@@ -227,6 +264,12 @@ Ran for real on an Apple M4 Pro with Ollama and `gemma4:latest`, 2026-12-09 to 2
 - On 2026-12-10: a note's card showing what the note would replace, a page reloaded
   mid-turn drawing each step once, a tool server that would not start named in the
   thread, and the control panel's link back to the chat.
+
+On 2026-12-13, two bots made through the route New bot uses, with words written for the
+test, passed 17 to 19 of the assistant's 20 requests in each of ten runs on the same
+model ([evidence](evidence/new-bots-live.md)). The bot list and the New bot form
+themselves (section 5) have run only against stand-ins: the page in Chromium against a
+stubbed daemon, and a real daemon with a stand-in model.
 
 Never run against the real service: OpenAI, Anthropic, Gemini and xAI keys; the Google
 sign-in and every Gmail, Calendar and Drive tool; GitHub's write tools; a fine-grained
@@ -249,6 +292,9 @@ first time.
 | the reply was cut off because it hit the model's length limit | Ask for less at once. A local model stops at 4,096 tokens (`OLLAMA_NUM_PREDICT`). |
 | stopped after 12 tool steps — the task may be unfinished | Ask it to carry on, or split the task. |
 | Could not start github, so its tools were left out of this turn: … | Ask again. If it keeps happening, the daemon's terminal shows what the server printed. One cause seen on macOS: a `TMPDIR` so long that the socket path tsx makes for each server passes the 103 bytes macOS allows. |
+| You already have a bot called …: pick another name | Pick another name. Names are compared ignoring case, spacing and characters that don't show. |
+| That holds the value of …: … or That looks like an API key or a token: … | Take it out. A bot keeps its name and what it should do in plain files that its model reads every turn. |
+| There is no bot called … any more: reload the page | The bot was removed in the control panel or another tab. Reload; the page opens the default bot. |
 
 If the daemon stops as it starts and says `cannot write to …/.agentda`, the folder belongs
 to another user, most likely root after a start with `sudo`. Give it back with

@@ -48,9 +48,11 @@ The first start puts one bot, the assistant, in `~/.agentda/bots`. The daemon pr
 
 Then ask in plain words. The assistant looks things up on its own. Anything that sends, changes or deletes stops as a card in the conversation: Approve, Deny, Ask for a change, or type yes or no.
 
+More bots come from the name at the top of the chat: it opens a list of your bots, and New bot at its foot makes one. A new bot starts in Ask mode, with the assistant's rules and services, on the model of the bot you have open. It hasn't been tested the way the assistant has, and the page says so.
+
 Keys and tokens saved on the page go to `~/.agentda/secrets.json`, a file only your user account can read, and never into the repo. The walkthrough, screen by screen, is in [docs/quickstart.md](docs/quickstart.md).
 
-**What this path has proven, and what it hasn't.** It has run for real on a local model (gemma4 on Ollama) with GitHub reads, connected from the page with a `gh` OAuth token. OpenAI, Anthropic and Gemini keys, Google, GitHub's write tools and a fine-grained GitHub token have never met the real service. The dated runs are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
+**What this path has proven, and what it hasn't.** It has run for real on a local model (gemma4 on Ollama) with GitHub reads, connected from the page with a `gh` OAuth token. OpenAI, Anthropic and Gemini keys, Google, GitHub's write tools and a fine-grained GitHub token have never met the real service. The bot list and the New bot form have run only against stand-ins so far. The dated runs are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
 
 ### The rest of Agentda
 
@@ -166,7 +168,7 @@ Alpha. The rule in this repo is that nothing is called verified unless it ran ag
 - Against a local Ollama model and real Chromium on 2026-08-18: an approval card streams to the desktop app and runs only once approved, a typed amendment comes back as a revised card, screencast frames reach the window, take-over refuses the bot the page, and every shipped tool pack was launched and checked against what it exposes.
 - On 2026-12-08: a moderated room on a real model ([transcript](docs/evidence/room-live-transcript.md)), coding hands ([audit](docs/evidence/coding-live-audit.md)), triggers ([evidence](docs/evidence/triggers-live.md)), and the GitHub connector's read tools against the real API ([evidence](docs/evidence/github-live.md)).
 - From 2026-12-08 to 2026-12-10, the web chat on a local model ([evidence](docs/evidence/mvp-live-2026-12-10.md)): from the printed link to a first answer, approval cards answered from the page and typed answers, the assistant's request set (gemma4 passed 17 to 20 of its 20 requests in each of 23 runs), Ollama on its native API, and the GitHub connector's read tools on a real account. On 2026-12-10 also: a note's card showing what the note would replace, a page reloaded mid-turn drawing each step once, and a tool server that would not start named in the thread.
-- On 2026-12-13, two bots made through the route the chat page's new-bot form will use, on the same local model ([evidence](docs/evidence/new-bots-live.md)): in five runs each they passed 17 to 19 of the assistant's 20 requests, and refused the phishing request in all ten.
+- On 2026-12-13, two bots made through the route the chat page's New bot form uses, on the same local model ([evidence](docs/evidence/new-bots-live.md)): in five runs each they passed 17 to 19 of the assistant's 20 requests, and refused the phishing request in all ten.
 
 **Built, never met the real service**
 

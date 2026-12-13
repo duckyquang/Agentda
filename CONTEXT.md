@@ -144,8 +144,8 @@ What the owner still has to give is credentials, accounts and installs: items 1 
 This is the 2026-12-08 list, reordered by what the build showed. Chat bridges and phone-friendly approvals move up, because a bridge is also the quickest way to approve from a phone. The hosted version moves last: it is the biggest change, and only worth making if people ask for it.
 
 1. **More than one assistant.**
-   - The chat API is already per bot (`/api/chat/:bot`), so this is mostly the page: a picker and a "new bot" flow.
-   - Each new bot needs its own measured request set. The assistant's took 20 requests and 14 held-out ones. The 20 were run 23 times on gemma4 (17 to 20 of 20 each) and 17 times on llama3.1:8b, over four versions of its prompt.
+   - The daemon's half went on main on 2026-12-13 ([evidence](docs/evidence/mvp-live-2026-12-10.md#19-more-than-one-assistant-the-daemons-half)). The setup routes act on the bot the page has in view, `POST /api/setup/bot` makes a bot from the shipped assistant, in Ask, and a reply in a bot's own thread hands nothing on. What's left is the page: a picker and a "new bot" flow.
+   - Each new bot needs its own measured request set. The assistant's took 20 requests and 14 held-out ones. The 20 were run 23 times on gemma4 (17 to 20 of 20 each) and 17 times on llama3.1:8b, over four versions of its prompt. The set can now run on a bot made through the page's route, which hasn't been done on a real model yet.
 2. **Scheduled work.** Routines and the scheduler exist in core. A morning brief is the first one, and it needs Google proven first.
 3. **More connectors.**
    - 50 connectors and 284 tools exist, and only GitHub's reads have run live.

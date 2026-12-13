@@ -101,12 +101,15 @@ talked to it. A group never becomes one, nor does a chat bound to a room, and a 
 to a bot one to one does not move it. It is kept in the database, so it is still the home chat
 after a restart. The bot's routines and triggers post there.
 
-Until a bot has one, its routines and triggers post in its own desktop thread instead. They
-post there too while the bridge the home chat is on is not running, and once the person it is
-with may no longer approve. A home chat is checked against rooms only when it is set: if that
-private chat is later bound to a room with `/room join`, the routines still post there, where
-every message goes to the whole room, until an owner or an approver talks to the bot in
-another private chat.
+Until a bot has one, its routines and triggers post in its own desktop thread instead.
+They post there too while no bridge on the home chat's platform is set up to speak for the
+bot, and once the person it is with may no longer approve. A Slack or Discord bridge still
+counts after it fails to start, so a routine's reply may then not get there. A home chat
+is checked against rooms only when it is set. If that private chat is later bound to a
+room with `/room join`, the routines still post there until an owner or an approver talks
+to the bot in another private chat that is not bound to a room. Their own posts do not go
+to the room, but a message sent in that chat goes to the whole room unless it opens with a
+bot's name.
 
 ## The audit log answers "who"
 
@@ -120,9 +123,10 @@ attributing those to somebody would be a lie.
 
 ## What this does not do yet
 
-- **Routing.** A card goes to the desktop app and to one chat: the one its turn runs in, or
-  for a turn in the app, the bridge chat the bot last spoke in. Approvers elsewhere don't see
-  it, and sending a particular bot's approvals to a particular person is not built.
+- **Routing.** A card goes to the desktop app, and to the chat its turn runs in when that
+  is a bridge chat. A card from a turn in the app shows only in the app. Approvers
+  elsewhere don't see it, and sending a particular bot's approvals to a particular person
+  is not built.
 - **Per-bot roles.** A role is for the whole daemon, not per bot.
 - **Removing someone.** There is no command to unpair a person or change their role.
 - **Editing rights.** Roles gate the commands above and the approval cards, not editing

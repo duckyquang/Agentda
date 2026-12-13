@@ -84,3 +84,9 @@ is blocked only on a provider this machine does not have
   unasked.)
 - One improvement came straight out of the runs and applies to every bot: handoff lines
   that are not at the end of a reply are now reported instead of silently dropped.
+- Since 2026-12-13 a reply in a bot's own thread in the app hands nothing on, a
+  coordinator's included (`handsOffFrom` in `apps/daemon/src/routing.ts`). The page shows
+  one bot per thread, so the answer of a bot handed to would be logged nowhere there, and
+  a trailing `@scout:` line can be one the model copied out of an email or an issue. The
+  line stays in the reply as written, and a note under it names the bots that were not
+  asked. Group chats on a bridge keep their handoffs.

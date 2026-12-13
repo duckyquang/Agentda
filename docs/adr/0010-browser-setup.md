@@ -121,6 +121,32 @@ and each pack's reads are auto-approved by full name. Everything else from those
 packs, and its own writes, are on its always-ask list, so they ask in Auto too. Saving a
 key or choosing a model from the page rewrites its `providers` line and its model.
 
+**Since 2026-12-13 the page talks to the bot it has in view.** The setup routes that are
+about a bot take `?bot=<id>`: the status read, the live check, saving a key and choosing a
+model. Without it they act on the default bot, the one with the id `assistant` or else the
+first, as before. A read about a bot that is gone describes the default bot, with
+`default: true`, which is how a tab finds out. A change to one is refused before any
+vendor is asked, with "there is no bot called … any more: reload the page", and so is a
+change to a bot archived while the vendor was still checking its key or model; a key that
+checked out is kept. Saving a key or choosing a model rewrites the `providers` line and
+the model of the bot in view, and a refusal names that bot, or "the assistant" for the
+default one. Removing a key and connecting GitHub or Google are about the machine and take
+no bot.
+
+`POST /api/setup/bot` makes a bot from the repo's `bots/assistant`: its packs and both
+gate lists, in Ask mode, with the name given and the person's words as one paragraph after
+the prompt's first. It runs on the model of the bot in view, and on that bot's chain of
+providers up to the first metered one it would fail over to, since failing over onto a
+metered provider is the other bot's opt-in. Its id comes from the name, and an id a loaded
+bot has, a folder in the bots folder has, or the database still holds rows under, is
+passed over. A name is refused if it has a character it cannot keep, such as a direction
+mark or any other invisible format character but the joiners some scripts and emoji need,
+or if it reads the same as a bot's already there; the words lose those characters and
+their blank lines. A key or a token in either, or the value of a stored secret, is refused
+by its name, never its value. Every bot made or installed starts in Ask, whatever its
+template says, and an installed copy that still reads Auto after the switch is taken away.
+The first-run install is unchanged.
+
 **Tool processes get an allowlisted environment.** A server the API loop starts, for
 OpenAI, Anthropic, Gemini, xAI and Ollama, gets:
 

@@ -364,22 +364,23 @@ plus the counts in [docs/connectors.md](docs/connectors.md).
 > `CLAUDE_CODE_USE_*` switch is on (since 2026-12-12 only for `1`, `true`, `yes` or `on`,
 > as Claude reads it, and only that cloud's; before, any `CLAUDE_CODE_USE_*` name that
 > wasn't empty kept all three clouds'), and `CODEX_*` for `codex`, which doesn't read
-> `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK`
-> still get through; `GITHUB_TOKEN` and `GH_TOKEN` don't, so `gh` in a bot's shell uses
-> its own login. Until 2026-12-13 it went by name only, so a secret under a harmless
-> name, such as a `DATABASE_URL` with a password in it, got through. Since then a value
-> with a password in a URL comes off under any name, except `HTTP_PROXY`, `HTTPS_PROXY`,
-> `ALL_PROXY` and git's `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. A package index
-> or registry (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`, `GOPROXY` and the like) keeps its
-> URL with the user and password cut out, so pip, npm and go don't turn to their public
-> index. The names that look like secrets now take `PGPASSWORD`, `MYSQL_PWD`, `SSHPASS`
-> and a `_PAT` ending too. Past that it still goes by name, so a token under a harmless
-> name still gets through. To reverse just the 2026-12-13 part: take `URL_PASSWORD` and
-> the three after it out of `cliEnv`, and the new names out of `SECRET`, in
-> `packages/core/src/cli-env.ts`. Neither CLI is installed here,
-> so it has run only against stand-ins: when you reinstall one, tell me and I'll run
-> `pnpm canary` on it, and a turn that completes shows the login survived. To reverse:
-> have `claudeEnv()` (`packages/provider-claude/src/index.ts`) and `codexEnv()`
+> `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK` still get
+> through; `GITHUB_TOKEN` and `GH_TOKEN` don't, so `gh` in a bot's shell uses its own
+> login. Until 2026-12-13 it went by name only, so a secret under a harmless name, such as
+> a `DATABASE_URL` with a password in it, got through. Since then a value with a password
+> in a URL comes off under any name, except `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` in
+> upper or lower case, git's `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, and the
+> names each CLI keeps for its login (above), so an `ANTHROPIC_BASE_URL` with a password
+> in it still reaches `claude`. A package index or registry (`PIP_INDEX_URL`,
+> `NPM_CONFIG_REGISTRY`, `GOPROXY` and the like) keeps its URL with the user and password
+> cut out, so pip, npm and go don't turn to their public index. The names that look like
+> secrets now take `PGPASSWORD`, `MYSQL_PWD`, `SSHPASS` and a `_PAT` ending too. Past that
+> it still goes by name, so a token under a harmless name still gets through. To reverse
+> just the 2026-12-13 part: take `URL_PASSWORD` and the three after it out of `cliEnv`,
+> and the new names out of `SECRET`, in `packages/core/src/cli-env.ts`. Neither CLI is
+> installed here, so it has run only against stand-ins: when you reinstall one, tell me
+> and I'll run `pnpm canary` on it, and a turn that completes shows the login survived. To
+> reverse: have `claudeEnv()` (`packages/provider-claude/src/index.ts`) and `codexEnv()`
 > (`packages/provider-codex/src/index.ts`) return the environment they're given. The
 > original text is kept below.
 
@@ -693,15 +694,16 @@ longer limit means a server that hangs holds the turn longer.
 
 > **Decided (2026-12-10): 11 minutes.** A tool call on an API key or Ollama now gets 11
 > minutes, a minute past the longest a shipped tool runs on its own clock (`bash`, up to
-> 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says when it's set to a whole
-> number above 0 in digits (since 2026-12-12; any other value gets 11 minutes), or since
-> 2026-12-13 in digits with an exponent, such as `1e6`. A call still
-> going then comes back to the model as `Tool failed: no answer within 11 minutes; what it
-> started may still be running, so check before you run it again.` The cost is the one
-> above: a server that hangs holds its bot's turn for up to 11 minutes a call. To reverse:
-> change `11 * 60_000` in `toolTimeout()` in `packages/provider-api/src/loop.ts`. Setting
-> `MCP_TOOL_TIMEOUT=60000` would do it too, but the `claude` CLI reads the same variable,
-> and would then give up on a card after a minute.
+> 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says, up to 2^31 - 1, when it's
+> set to a whole number above 0 in digits (since 2026-12-12) or in digits with an
+> exponent, such as `1e6` (since 2026-12-13). Any other value, such as `1.8e6` or `1e+6`,
+> gets 11 minutes. A call still going then comes back to the model as `Tool failed: no
+> answer within 11 minutes; what it started may still be running, so check before you run
+> it again.` The cost is the one above: a server that hangs holds its bot's turn for up to
+> 11 minutes a call. To reverse: change `11 * 60_000` in `toolTimeout()` in
+> `packages/provider-api/src/loop.ts`. Setting `MCP_TOOL_TIMEOUT=60000` would do it too,
+> but the `claude` CLI reads the same variable, and would then give up on a card after a
+> minute.
 
 **`[[providers]]` tables.** A bot.toml may list its providers as `[[providers]]` tables.
 Changing that bot's providers from the control panel writes `providers = [...]` above

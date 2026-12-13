@@ -138,9 +138,9 @@ deny / allow / timeout-to-deny end to end against the real binary.
   with the old schema (`packages/core/test/runner.test.ts`, `store.test.ts`); not run on
   the real `claude` or `codex` CLI.
 - **2026-12-13: a queued turn keeps its task's mark.** A turn reads its task's mark when
-  it is queued, not when it starts, so a specialist that waits behind a card in its bot's
-  queue for more than a day still starts marked. A turn queued after the day has passed
-  still starts unmarked. A parallel room queues every member's turn at once and its
+  it is queued as well as when it starts, so a specialist that waits behind a card in its
+  bot's queue for more than a day still starts marked. A turn queued after the day has
+  passed still starts unmarked. A parallel room queues every member's turn at once and its
   lead's conclusion only after the last of them ends, so a member that sits out a weekend
   behind a card can let the lead conclude unmarked. The runner's half is tested
   (`packages/core/test/runner.test.ts`); the daemon's was run with a test-only clock and

@@ -113,10 +113,12 @@ conversation" link on the room in the control panel. Neither works while a discu
 going on there: `/new` answers that a reply is still in progress, and the link only shows
 while the room is not discussing.
 
-A message to a room from someone paired who may not approve, or a forwarded one, marks every
-member's conversation in the chat it came from before it is posted. It is turned away while
-the room is discussing in another chat, or while it is discussing here and another room is
-discussing too, since the daemon cannot then tell which chat each discussion is in
+A message to a room from someone paired who may not approve, or a forwarded one, marks
+every member's conversation in the chat it came from before it is posted. It is turned
+away while the room is discussing in another chat, since the conversations there would not
+be marked. It is also turned away while the room is discussing here and another room is
+discussing too, since the daemon only checks whether some discussion is going on in this
+chat, not which room's it is
 ([teams](teams.md#what-a-member-says-counts-as-outside-content)).
 
 ## Using a room

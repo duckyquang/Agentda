@@ -47,13 +47,18 @@ in Auto every write it makes asks first. A triggered bot in Auto waits on a card
 one, and one nobody answers is denied at the approval timeout.
 
 The turn runs in the bot's home chat, the private chat on a chat bridge where an owner or
-an approver last talked to it ([teams](teams.md#where-routines-and-triggers-post)), or in
-its desktop chat while it has none, that bridge is not running, or the person it is with
-may no longer approve, and what it read stays in that conversation: a CLI resumes the
-chat's session and saves the event into it, and in the bot's desktop chat an API provider
-is later sent the reply. So the turn marks the conversation, and from then on the bot's
-writes there ask in Auto too, yours included, until it starts over (Start new chat in the
-app, `/new` in a bridge chat). A bot it hands work to asks for that work's writes as well.
+an approver last talked to it ([teams](teams.md#where-routines-and-triggers-post)). It
+runs in the bot's desktop chat instead while the bot has no home chat, the person in it
+may no longer approve, or no bridge on that platform is set up to speak for the bot. On
+Telegram that is the bot's own bridge or the shared one, and one that has failed no longer
+counts. A Slack or Discord bridge still counts after it fails to start, so the turn runs
+in the home chat and its reply may not get there. What it read stays in that conversation:
+a CLI resumes the chat's session and saves the event into it, and in the bot's desktop
+chat an API provider is later sent the reply. So the turn marks the conversation, and from
+then on the bot's writes there ask in Auto too, yours included, until it starts over
+(Start new chat in the app, `/new` in a bridge chat). On a chat bridge, a bot it hands
+work to asks for that work's writes as well. In the bot's own thread in the app the reply
+hands nothing on, and a note under it names the bot that was not asked.
 
 ## Watches
 

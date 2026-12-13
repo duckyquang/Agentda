@@ -145,16 +145,21 @@ mcp_config = "mcp.json"
 Every tool of every server in it is granted to the bot, unless `bot.toml` lists `grants`
 of its own. The folder is meant to be shared, so a secret doesn't go in the file: write
 `${NAME}` in a server's `env`, and each turn fills it in from the daemon's environment
-(`.env.local` or the shell). A key saved on the chat page isn't read here, since the daemon
-never puts those in its environment. Only values in `env` are filled in, since `args` are
-on the process list for anyone on the machine to read, and only in that form: `$NAME` and
-`${NAME:-default}` are left as written. A variable that isn't set stops the turn before
-it starts, with an error that names the server and the variable. On `claude`, what is left
-as written is filled in by the CLI from its own environment, which has none of the
-daemon's secrets (Claude's docs say it fills `${NAME}` and `${NAME:-default}` in a server's
-`command`, `args`, `env`, `url` and `headers`), so `${TOKEN:-}` hands the server an empty
-token. A remote server's `url` and `headers` aren't filled in here at all, so a token it
-needs has to be written in the file.
+(`.env.local` or the shell). A key saved on the chat page isn't read here, since the
+daemon never puts those in its environment. Only values in `env` are filled in, since
+`args` are on the process list for anyone on the machine to read, and only in that form:
+`$NAME` and `${NAME:-default}` are left as written. A variable that isn't set stops the
+turn before it starts, with an error that names the server and the variable. On `claude`,
+the CLI then fills in a `${NAME}` or `${NAME:-default}` that is left, from its own
+environment (Claude's docs say it does so in a server's `command`, `args`, `env`, `url`
+and `headers`, and keeps a `${NAME}` it doesn't have as written); `$NAME` is not one of
+those forms, so it stays as written. That environment drops names that look like secrets,
+so `${TOKEN:-}` hands the server an empty token. But it keeps Claude's own login, a
+cloud's credentials while that cloud's switch is on, and any secret under a name that
+doesn't look like one (above), so `${ANTHROPIC_API_KEY:-}` in a server's `env`, or
+`${ANTHROPIC_API_KEY}` in its `args`, hands the server the API key if `.env.local` or the
+shell sets one. A remote server's `url` and `headers` aren't filled in here at all, so a
+token it needs has to be written in the file.
 
 The value is written in one place: the turn's own copy of the file, in a folder made for
 the turn and removed when it ends. Only your user account can read it (`0600`), which

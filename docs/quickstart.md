@@ -360,19 +360,19 @@ What the mic heard shows in the thread once, as "🎤 …", where the daemon too
 card's note when it answered one. If the card was answered, ran out of time or was
 withdrawn on the way, the answer is not used: the daemon's reason shows in the thread,
 after what the mic heard, and typed words go back in the box, and out of the thread,
-unless another bot is open or you have typed something new. A recording in which nothing
-was heard ([Voice notes](#voice-notes) says what counts), or one that can't be
-transcribed, is not sent, and the thread says why.
+unless the bot you typed to is no longer the one open or you have typed something new. A
+recording in which nothing was heard ([Voice notes](#voice-notes) says what counts), or
+one that can't be transcribed, is not sent, and the thread says why.
 
 If the panel can't reach Agentda, it says "Agentda is not answering. Check that it is
 still running, then try again.": in the thread for typed words and recordings, in the room
 for a post to one, in place of a view it couldn't read, such as Audit, and in an alert for
 anything else, such as Approve or Save. Typed words go back in the box and out of the
-thread, unless another bot is open or you have typed something new, when they stay in the
-thread above the reason. A post to a room goes back in the box the same way, or stays in
-the room above the reason, and a card stays open to be answered again. Meanwhile the panel
-keeps showing what it last read, and its bots, cards and rooms catch up within 15 seconds
-of Agentda coming back.
+thread, unless the bot you typed to is no longer the one open or you have typed something
+new, when they stay in the thread above the reason. A post to a room goes back in the box
+the same way, or stays in the room above the reason, and a card stays open to be answered
+again. Meanwhile the panel keeps showing what it last read, and its bots, cards and rooms
+catch up within 15 seconds of Agentda coming back.
 
 The API behind both pages answers on loopback only, and only with the token, but for the
 route where the chat page trades `--open`'s one-time ticket for it. The token
@@ -543,6 +543,10 @@ account talking to itself.
 There is also a planner pattern: `coordinator = true` lets one bot split work across
 several in a single turn. It is off by default and honestly unproven; the runs behind
 that decision are in [ADR 0006](adr/0006-coordinator-pattern.md).
+
+All of that is group chats. In the app each bot has a thread of its own, and a reply there
+hands nothing on: an `@scout:` line at its end stays in the reply as written, and a note
+under it says scout was not asked.
 
 ## Running it as a service
 

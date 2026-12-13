@@ -188,10 +188,13 @@ connector's credentials. In the live run of 2026-12-10, the GitHub server got ex
 Node's own `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1` is set. Since
 2026-12-10 that one is handed over too when it is set, but a connector behind a proxy has
 still not been tried. A bot on the `claude` CLI is different: the CLI starts the servers,
-with its own environment. Since 2026-12-10 that is the daemon's without the names that look
-like secrets, values with a password in a URL (since 2026-12-13) and the variables Agentda
-reads for a service, so no other connector's
-credentials either, but with Claude's own login in it
+with its own environment. Since 2026-12-10 that is the daemon's without the names that
+look like secrets and the variables Agentda reads for a service, so no other connector's
+credentials either, but with Claude's own login in it. Since 2026-12-13 a value with a
+password in a URL comes off too, and a package index such as `PIP_INDEX_URL` keeps its URL
+with the password cut out. `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` in either case and
+git's `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>` keep theirs, so a connector there
+still gets a proxy's password when one is set
 ([packs](packs.md#what-a-packs-server-is-handed)). That hasn't run against a real `claude`
 yet. Codex bots get no connectors, since they get no packs.
 

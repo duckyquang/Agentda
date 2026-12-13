@@ -31,14 +31,12 @@ describe('what a vendor CLI is handed', () => {
     expect(Object.keys(cliEnv([], env)).sort()).toEqual([...keep].sort())
   })
 
-  it('loses a value with a password in a URL, whatever its name, but not a proxy’s, git’s config or the CLI’s login', () => {
+  it('loses a value with a password in a URL, whatever its name, but not a proxy’s, git’s config or the CLI’s login, and a package index keeps its URL', () => {
     const strip = {
       DATABASE_URL: 'postgres://app:made-up@db.example:5432/app',
       // No user, and the scheme in capitals.
       REDIS_URL: 'REDIS://:made-up@cache.example:6379',
       MONGO_URI: 'mongodb://app:made-up@a.example:27017,b.example:27017/app',
-      // An email for the user.
-      PIP_INDEX_URL: 'https://me@example.com:made-up@pypi.example/simple',
       // A URL inside a longer value.
       DB: 'jdbc:mysql://app:made-up@db.example/app',
       // Named like a proxy, but not one the CLI reads.
@@ -67,6 +65,26 @@ describe('what a vendor CLI is handed', () => {
     }
     // Only names are compared, so a failure prints no value.
     expect(Object.keys(cliEnv(['ANTHROPIC_'], { ...strip, ...keep })).sort()).toEqual(Object.keys(keep).sort())
+  })
+
+  it('keeps a package index’s URL with the user and password cut out, so pip, uv, npm and go still look there', () => {
+    // Made-up values, so comparing them prints nothing real.
+    expect(
+      cliEnv([], {
+        // An email for the user.
+        PIP_INDEX_URL: 'https://me@example.com:made-up@pypi.example/simple',
+        PIP_EXTRA_INDEX_URL: 'https://me:made-up@a.example/simple https://b.example/simple',
+        UV_INDEX: 'corp=https://__token__:made-up@pypi.example/simple',
+        npm_config_registry: 'https://me:made-up@registry.example/',
+        GOPROXY: 'https://me:made-up@goproxy.example,direct',
+      }),
+    ).toEqual({
+      PIP_INDEX_URL: 'https://pypi.example/simple',
+      PIP_EXTRA_INDEX_URL: 'https://a.example/simple https://b.example/simple',
+      UV_INDEX: 'corp=https://pypi.example/simple',
+      npm_config_registry: 'https://registry.example/',
+      GOPROXY: 'https://goproxy.example,direct',
+    })
   })
 
   it('reads a long value once, so a big variable costs a turn no time', () => {

@@ -5,8 +5,9 @@
 // provider keys, bridge tokens and connector credentials in it.
 //
 // So names that look like secrets come off, and so do values with a password
-// in a URL and every name Agentda reads for a service, except the prefixes the
-// CLI logs in with (keep). Stripped rather than allowed as on the API loop
+// in a URL (a package index's keeps the URL, without the password) and every
+// name Agentda reads for a service, except the prefixes the CLI logs in with
+// (keep). Stripped rather than allowed as on the API loop
 // (machineEnv): a machine setting nobody listed, a proxy or a CA bundle or a
 // socket, still gets through, so what this misses is a leak to fix, not every
 // Claude or Codex bot broken at once. What a server needs beyond that is in
@@ -30,6 +31,13 @@ const URL_PASSWORD = /(?<![a-z\d+.-])[a-z][a-z\d+.-]*:\/\/[^\s/?#:]*:[^\s/?#]*@/
 // the API loop hands the proxy variables to every server too. Git stops at a
 // GIT_CONFIG_KEY_<n> without its GIT_CONFIG_VALUE_<n>, or the other way round.
 const URL_KEPT = /^(?:(?:HTTPS?|ALL)_PROXY|GIT_CONFIG_(?:KEY|VALUE)_\d+)$/i
+// A package index or registry keeps its URL with the user and password cut
+// out, as claude's own scrub does for PIP_INDEX_URL and NPM_CONFIG_REGISTRY.
+// Without the variable pip, uv, npm and go look in their public index, where
+// a package named like a private one can be anyone's. A private index asks
+// for its login instead.
+const URL_CUT = /^(?:PIP_(?:EXTRA_)?INDEX_URL|UV_(?:EXTRA_)?INDEX_URL|UV_(?:DEFAULT_)?INDEX|NPM_CONFIG_REGISTRY|YARN_(?:NPM_)?REGISTRY(?:_SERVER)?|PIPENV_PYPI_MIRROR|GOPROXY)$/i
+const USERINFO = /(?<![a-z\d+.-])([a-z][a-z\d+.-]*:\/\/)[^\s/?#:]*:[^\s/?#]*@/gi
 
 // Names Agentda reads for a service that don't look like secrets: connector
 // settings and the local model's. AGENTDA_* goes whole. The daemon's tests
@@ -44,8 +52,10 @@ const SERVICE = new Set([
 export function cliEnv(keep: string[], env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {}
   for (const [k, v] of Object.entries(env)) {
-    const strip = SECRET.test(k) || k.startsWith('AGENTDA_') || SERVICE.has(k) || (URL_PASSWORD.test(v ?? '') && !URL_KEPT.test(k))
-    if (!strip || keep.some((p) => k.startsWith(p))) out[k] = v
+    const url = URL_PASSWORD.test(v ?? '') && !URL_KEPT.test(k)
+    const strip = SECRET.test(k) || k.startsWith('AGENTDA_') || SERVICE.has(k) || (url && !URL_CUT.test(k))
+    if (keep.some((p) => k.startsWith(p))) out[k] = v
+    else if (!strip) out[k] = url ? v!.replace(USERINFO, '$1') : v
   }
   return out
 }

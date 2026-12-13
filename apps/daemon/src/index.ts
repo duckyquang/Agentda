@@ -197,8 +197,12 @@ interface Running {
   seq: number
 }
 const running = new Map<string, Running>()
-// Whether a turn is under way in this chat, whichever bot's it is.
-const replying = (chat: string) => [...running.values()].some((r) => r.chat === chat)
+// The chat of each handoff on its way, once per hop, from when it is queued on
+// the next bot until that bot has answered.
+const hops: string[] = []
+// Whether a turn is under way in this chat, whichever bot's it is, or a
+// handoff in it is still on its way.
+const replying = (chat: string) => hops.includes(chat) || [...running.values()].some((r) => r.chat === chat)
 
 const queue = new ApprovalQueue(db, {
   timeoutMs: Number(process.env.AGENTDA_APPROVAL_TIMEOUT_MS ?? 30 * 60_000),
@@ -1155,8 +1159,16 @@ async function dispatchHandoffs(persona: Persona, chat: string, text: string, ta
     // that bot rather than run directly: it may already be mid-turn from a
     // message of its own, and two turns for one bot share its browser profile.
     // Safe to await — a different bot's queue, so this cannot wait on itself.
-    const answer = await enqueueTurn(t.persona, chat, `${persona.id} handed this to you: ${t.note}`, task)
-    if (answer) results.push(`${t.persona.id}: ${answer}`)
+    // Counted until it has answered: while it waits there nothing runs in this
+    // chat, and a conversation started over meanwhile would get the hop, and
+    // the mark it carries.
+    hops.push(chat)
+    try {
+      const answer = await enqueueTurn(t.persona, chat, `${persona.id} handed this to you: ${t.note}`, task)
+      if (answer) results.push(`${t.persona.id}: ${answer}`)
+    } finally {
+      hops.splice(hops.indexOf(chat), 1)
+    }
   }
 
   // Only a coordinator gets the last word. Giving every bot one would make any

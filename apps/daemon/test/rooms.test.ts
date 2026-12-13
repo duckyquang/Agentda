@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,6 +11,7 @@ import {
   OUTSIDE,
   type Persona,
   type ProviderAdapter,
+  type RoomSpec,
   SessionStore,
   TurnRunner,
 } from '@agentda/core'
@@ -325,5 +326,73 @@ describe('outside content in a room', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+// The chat page sends a name and the members, the lead first in the lead role.
+describe('a room made from its name', () => {
+  const members = [{ bot: 'chief', role: 'lead' }, { bot: 'ops' }]
+
+  it('is a moderated room in a folder named from its name, its lead in the lead role and the other a researcher', () => {
+    const s = setup()
+    const room = s.hub.create({ name: 'Launch plan', members })
+    expect(room).toMatchObject({ id: 'launch-plan', name: 'Launch plan', protocol: 'moderated', lead: 'chief' })
+    expect(room.members.map((m) => [m.bot, m.role])).toEqual([['chief', 'lead'], ['ops', 'researcher']])
+    expect(s.hub.get('launch-plan')?.name).toBe('Launch plan')
+    expect(s.events).toContainEqual({ event: 'rooms', data: { changed: 'launch-plan' } })
+  })
+
+  it('goes in a folder called room when none of its name is left in plain letters, and keeps the joiner a script needs', () => {
+    const s = setup()
+    expect(s.hub.create({ name: '計画', members })).toMatchObject({ id: 'room', name: '計画' })
+    expect(s.hub.create({ name: '会議', members }).id).toBe('room-2')
+    // "Books" in Persian, written with a zero-width non-joiner.
+    const books = '\u{6A9}\u{62A}\u{627}\u{628}\u{200C}\u{647}\u{627}'
+    expect(s.hub.create({ name: books, members })).toMatchObject({ id: 'room-3', name: books })
+    expect(s.hub.get('room-3')?.name).toBe(books)
+  })
+
+  it('is refused in words for the page, the name’s refusals saying they are about the name, and writes nothing', () => {
+    const s = setup()
+    const rooms = join(s.root, 'rooms')
+    for (let n = 1; n < 100; n++) mkdirSync(join(rooms, n === 1 ? 'busy' : `busy-${n}`))
+    const before = readdirSync(rooms).sort()
+    const refused = (spec: Omit<RoomSpec, 'id'>) => {
+      try {
+        s.hub.create(spec)
+      } catch (err) {
+        const { message, kind, field } = err as Error & { kind?: string; field?: string }
+        return { message, kind, field }
+      }
+    }
+    const name = { kind: 'invalid', field: 'name' }
+    expect(refused({ name: '  ', members })).toEqual({ message: 'name the room first', ...name })
+    expect(refused({ name: `ghp_${'a'.repeat(36)}`, members })).toEqual({
+      message: 'that looks like an API key or a token: a room keeps its name in a plain file, so leave keys and passwords out',
+      ...name,
+    })
+    expect(refused({ name: 'LAUNCH', members })).toEqual({ message: 'you already have a room called Launch: pick another name', ...name })
+    expect(refused({ name: 'Busy', members })).toEqual({ message: 'there are too many rooms called Busy already: pick another name', ...name })
+    expect(refused({ name: 'Plan', members: [{ bot: 'chief' }] })).toEqual({ message: 'pick at least two bots' })
+    expect(refused({ name: 'Plan', members: [{ bot: 'chief' }, { bot: 'ghost' }] })).toEqual({ message: 'there is no bot called ghost any more: reload the page' })
+    expect(readdirSync(rooms).sort()).toEqual(before)
+  })
+
+  it('passes over an id a folder, a loaded room, a room that can’t open, a transcript or a bound chat already has', () => {
+    const s = setup()
+    expect(s.hub.create({ name: 'launch!', members }).id).toBe('launch-2')
+    s.hub.log.append({ room: 'notes', discussion: 'd', speaker: 'human', role: 'human', text: 'from a room long gone' })
+    s.hub.log.bind('tg:9', 'notes-2')
+    // A hand-written room.toml can give its room any id. One that can't open
+    // while a bot it names is away has that id again once the bot is back.
+    mkdirSync(join(s.root, 'rooms', 'old'))
+    writeFileSync(join(s.root, 'rooms', 'old', 'room.toml'), 'id = "notes-3"\nname = "Old notes"\n[[members]]\nbot = "chief"\n[[members]]\nbot = "ops"\n')
+    mkdirSync(join(s.root, 'rooms', 'older'))
+    writeFileSync(join(s.root, 'rooms', 'older', 'room.toml'), 'id = "notes-4"\n[[members]]\nbot = "chief"\n[[members]]\nbot = "dev"\n')
+    expect(s.hub.create({ name: 'Notes', members }).id).toBe('notes-5')
+    expect(s.hub.messages('notes-5')).toEqual([])
+    // The last one it tries before it says there are too many.
+    for (let n = 1; n < 99; n++) mkdirSync(join(s.root, 'rooms', n === 1 ? 'busy' : `busy-${n}`))
+    expect(s.hub.create({ name: 'Busy', members }).id).toBe('busy-99')
   })
 })

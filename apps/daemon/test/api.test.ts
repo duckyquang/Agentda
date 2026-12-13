@@ -680,6 +680,37 @@ describe('room routes (R10)', () => {
     expect(reset).toEqual(['war'])
     await s.api.close()
   })
+
+  it('passes a room with no id on as sent, and says which field a refusal is about', async () => {
+    const made: unknown[] = []
+    const s = await serve({
+      rooms: {
+        list: () => [],
+        messages: () => [],
+        board: () => '',
+        post: () => 'disc-1',
+        stop: () => true,
+        create: (spec) => {
+          if (spec.members.length < 2) throw new Error('pick at least two bots')
+          if (spec.name === 'Launch') throw Object.assign(new Error('you already have a room called Launch: pick another name'), { kind: 'invalid', field: 'name' })
+          made.push(spec)
+          return { id: 'planning' } as any
+        },
+        reset: () => {},
+      },
+    })
+    const create = async (body: object) => {
+      const res = await fetch(s.url('/api/rooms'), { method: 'POST', headers: s.auth, body: JSON.stringify(body) })
+      return [res.status, await res.json()]
+    }
+    const spec = { name: 'Planning', members: [{ bot: 'chief', role: 'lead' }, { bot: 'ops' }] }
+    expect(await create(spec)).toEqual([200, { room: { id: 'planning' } }])
+    expect(made).toEqual([spec])
+    expect(await create({ ...spec, name: 'Launch' })).toEqual([400, { error: 'you already have a room called Launch: pick another name', kind: 'invalid', field: 'name' }])
+    expect(await create({ name: 'Planning', members: [{ bot: 'chief' }] })).toEqual([400, { error: 'pick at least two bots' }])
+    expect(made).toEqual([spec])
+    await s.api.close()
+  })
 })
 
 describe('the pages and what they are sent with', () => {

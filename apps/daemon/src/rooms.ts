@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   createRoom,
   type Db,
@@ -14,6 +16,7 @@ import {
   RoomOrchestrator,
   type RoomSpec,
 } from '@agentda/core'
+import { badName, cleanName, idStem, KEY_SHAPED, plain } from './names'
 
 // The daemon's half of rooms: which rooms exist, which are mid-discussion,
 // which chats are bound to which room, and how a member turn is run. Kept out
@@ -50,7 +53,7 @@ export class RoomHub {
   }
 
   // Read fresh each time: rooms are folders people edit by hand.
-  load(): { rooms: Room[]; errors: string[]; broken: { id: string; why: string }[] } {
+  load(): { rooms: Room[]; errors: string[]; broken: { id: string; why: string }[]; taken: string[] } {
     return loadRooms(this.deps.roomsDir, this.deps.personas().map((p) => p.id))
   }
 
@@ -62,10 +65,39 @@ export class RoomHub {
     return this.rooms().find((r) => r.id === id)
   }
 
-  create(spec: RoomSpec): Room {
-    const room = createRoom(this.deps.roomsDir, spec, this.deps.personas().map((p) => p.id))
+  create(spec: Omit<RoomSpec, 'id'> & { id?: string }): Room {
+    const known = this.deps.personas().map((p) => p.id)
+    const room = createRoom(this.deps.roomsDir, spec.id === undefined ? this.named(spec, known) : (spec as RoomSpec), known)
     this.deps.emit?.('rooms', { changed: room.id })
     return room
+  }
+
+  // A moderated room of the members given, in a folder named from its name.
+  // Every refusal the page can meet is made here, in its words and before
+  // anything is written: the core's would start with the file's path.
+  private named(spec: Omit<RoomSpec, 'id'>, known: string[]): RoomSpec {
+    const name = cleanName(spec.name, 'room')
+    // The name goes into room.toml, and into every member's prompt.
+    if (KEY_SHAPED.test(name)) throw badName('that looks like an API key or a token: a room keeps its name in a plain file, so leave keys and passwords out')
+    const { rooms, taken } = this.load()
+    const same = rooms.find((r) => plain(r.name) === plain(name))
+    if (same) throw badName(`you already have a room called ${same.name}: pick another name`)
+    const members = Array.isArray(spec.members) ? spec.members : []
+    if (members.length < 2) throw new Error('pick at least two bots')
+    for (const m of members) if (!known.includes(m?.bot)) throw new Error(`there is no bot called ${m?.bot} any more: reload the page`)
+    // An id with rows under it would give the new room an old one's
+    // transcript, a bridge chat bound to it, and its members' sessions in
+    // room:<id>, so it is passed over though its folder is gone. So is the id
+    // a room that can't open has in its file, which it takes back once it
+    // opens.
+    const held = (id: string) =>
+      !!this.deps.db.prepare('SELECT 1 FROM room_messages WHERE room = ? UNION ALL SELECT 1 FROM room_bindings WHERE room = ? LIMIT 1').get(id, id)
+    const stem = idStem(name, 'room')
+    for (let n = 1; n < 100; n++) {
+      const id = n === 1 ? stem : `${stem}-${n}`
+      if (!existsSync(join(this.deps.roomsDir, id)) && !rooms.some((r) => r.id === id) && !taken.includes(id) && !held(id)) return { id, name, members }
+    }
+    throw badName(`there are too many rooms called ${name} already: pick another name`)
   }
 
   isRunning(id: string): boolean {

@@ -99,7 +99,8 @@ export interface ApiDeps {
     board: (id: string) => string
     post: (id: string, text: string) => string // returns the discussion id
     stop: (id: string) => boolean
-    create: (spec: RoomSpec) => Room
+    // With no id, the room is named from its name, as the chat page makes one.
+    create: (spec: Omit<RoomSpec, 'id'> & { id?: string }) => Room
     // Starts the panel's conversation with the room over. Throws, with words
     // for the person, while the room is still talking.
     reset: (id: string) => void
@@ -550,7 +551,7 @@ export class ControlApi {
         const rooms = this.deps.rooms
         try {
           if (req.method === 'GET' && url.pathname === '/api/rooms') return void json(200, { rooms: rooms.list() })
-          if (req.method === 'POST' && url.pathname === '/api/rooms') return void json(200, { room: rooms.create((await readBody(req)) as RoomSpec) })
+          if (req.method === 'POST' && url.pathname === '/api/rooms') return void json(200, { room: rooms.create(await readBody(req)) })
           if (roomRoute && req.method === 'GET' && roomRoute[2] === 'messages') {
             const asked = Number(url.searchParams.get('limit') ?? 200)
             const limit = Number.isFinite(asked) ? Math.min(Math.max(Math.trunc(asked), 1), 1000) : 200
@@ -568,7 +569,8 @@ export class ControlApi {
             return void json(200, { ok: true })
           }
         } catch (err) {
-          return void json((err as { status?: number }).status === 413 ? 413 : 400, { error: (err as Error).message })
+          const e = err as Error & { status?: number; kind?: string; field?: string }
+          return void json(e.status === 413 ? 413 : 400, { error: e.message, ...(e.kind && { kind: e.kind }), ...(e.field && { field: e.field }) })
         }
         return void json(405, { error: 'method not allowed' })
       }

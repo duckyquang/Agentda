@@ -62,6 +62,8 @@ const state = {
   model: null as string | null,
   keys: new Map<string, string[]>(),
   github: undefined as string | undefined,
+  // The Google account signed in, with its client saved.
+  google: undefined as string | undefined,
   checkedAt: undefined as number | undefined,
   // The models Ollama says can use tools; undefined when it can't tell.
   tools: undefined as string[] | undefined,
@@ -98,7 +100,7 @@ const setup = {
       local: { ollama: { running: true, models: ['gemma4:latest', 'llama3.1:8b'], ...(state.tools && { tools: state.tools }) }, claude: { installed: false } },
       services: {
         github: { connected: !!state.github, source: state.github ? 'stored' : null, ...(state.github && { account: state.github }) },
-        google: { client: false, connected: false, source: null, pending: false },
+        google: { client: !!state.google, connected: !!state.google, source: state.google ? 'stored' : null, pending: false, ...(state.google && { account: state.google }) },
       },
       checkedAt: state.checkedAt,
     }
@@ -1225,6 +1227,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     const sheet = page.getByRole('dialog', { name: 'Start a new chat?' })
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
     await sheet.getByText('A reply is still in progress: start a new conversation when it has finished', { exact: true }).waitFor()
+    // Disabled while it was asked, the button has focus back.
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('confirm-go')
     busy.delete(BOT)
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
     await sheet.waitFor({ state: 'hidden' })
@@ -2092,6 +2096,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const create = form.getByRole('button', { name: 'Create bot' })
       const focused = (l: Locator) => l.evaluate((el) => el === document.activeElement)
       expect(await focused(name)).toBe(true)
+      expect([await form.locator('.lede').textContent(), await form.locator('.new-bot > .fine').textContent()]).toEqual([
+        'Your own bot, with the assistant’s rules and services. It starts in Ask mode, so it asks before anything is sent, changed or deleted.',
+        'New bots aren’t tested the way the assistant was. Look over its first answers.',
+      ])
       expect(await described(words)).toBe('It keeps this as a plain file, so leave keys and passwords out.')
       // What it copies, from the bot in view.
       expect(await form.locator('.about').textContent()).toBe(
@@ -2111,7 +2119,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await name.getAttribute('aria-invalid'), await described(name), await focused(name)]).toEqual(['true', 'You already have a bot called Assistant: pick another name', true])
       expect(await words.getAttribute('aria-invalid')).toBeNull()
 
-      // A refusal of the words marks them instead, and they keep their hint.
+      // A refusal of the words marks them instead, and they are described by
+      // it alone: it says what the hint says.
       await page.route(
         (url) => url.pathname === '/api/setup/bot',
         (route) =>
@@ -2126,13 +2135,15 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await create.click()
       await form.getByText('That looks like an API key or a token', { exact: false }).waitFor()
       expect([await name.getAttribute('aria-invalid'), await words.getAttribute('aria-invalid'), await focused(words)]).toEqual([null, 'true', true])
-      expect(await described(words)).toBe('That looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out It keeps this as a plain file, so leave keys and passwords out.')
+      expect(await described(words)).toBe('That looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out')
 
-      // Any other failure is said under the form, on no field.
+      // Any other failure is said under the form, on no field, with focus
+      // still on the button, and the words have their hint back.
       await page.route((url) => url.pathname === '/api/setup/bot', (route) => route.abort('connectionrefused'), { times: 1 })
       await create.click()
       await form.getByText('Agentda is not answering. Check that it is still running, then try again.').waitFor()
-      expect([await name.getAttribute('aria-invalid'), await words.getAttribute('aria-invalid')]).toEqual([null, null])
+      expect([await name.getAttribute('aria-invalid'), await words.getAttribute('aria-invalid'), await focused(create)]).toEqual([null, null, true])
+      expect(await described(words)).toBe('It keeps this as a plain file, so leave keys and passwords out.')
 
       // Sent once, however often it is asked for while the daemon answers.
       const making = await hold((url) => url.pathname === '/api/setup/bot')
@@ -2605,6 +2616,15 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         `Agentda forgets it. ${iso('Coach')} runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
       )
       expect(await asked('Disconnect GitHub')).toBe('Agentda forgets the token, and none of your bots can reach GitHub. You can connect again with a token at any time.')
+      state.google = 'anna@example.com'
+      api.emit('setup', { changed: 'google' })
+      await drawer.getByRole('button', { name: 'Disconnect Google', exact: true }).waitFor()
+      expect(await asked('Disconnect Google')).toBe(
+        'Agentda forgets the sign-in, and none of your bots can reach Gmail, Calendar or Drive. The client stays, so connecting again takes one click.',
+      )
+      state.google = undefined
+      api.emit('setup', { changed: 'google' })
+      await drawer.getByRole('button', { name: 'Disconnect Google', exact: true }).waitFor({ state: 'hidden' })
 
       // With the assistant alone, it is the one named.
       remove('dev')

@@ -2918,6 +2918,7 @@ $('confirm-go').addEventListener('click', async () => {
     if (err.status !== 401) problem($('confirm-error'), err)
   } finally {
     go.disabled = false
+    if (document.activeElement === document.body) go.focus()
   }
 })
 
@@ -3161,14 +3162,14 @@ const newBotView = (() => {
     words.setAttribute('aria-describedby', hint.id)
   }
 
-  // The field the daemon refused, marked and focused. The words stay
-  // described by their hint as well. A refusal can repeat a name, typed here
-  // or another bot's, so it is shown as it is.
+  // The field the daemon refused, marked, described by the refusal alone and
+  // focused: every refusal of the words already says what to do, and the
+  // hint comes back with the next try. A refusal can repeat a name, typed
+  // here or another bot's, so it is shown as it is.
   function refused(field, err) {
     const [box, line] = field === 'name' ? [name, nameError] : [words, wordsError]
     problem(line, err, true)
     invalid(box, line)
-    if (box === words) words.setAttribute('aria-describedby', `${line.id} ${hint.id}`)
     box.focus()
   }
 
@@ -3188,6 +3189,8 @@ const newBotView = (() => {
       else problem(error, err)
     } finally {
       create.disabled = false
+      // Disabled while it was asked, the button lost focus to the page.
+      if (document.activeElement === document.body) create.focus()
     }
   })
 

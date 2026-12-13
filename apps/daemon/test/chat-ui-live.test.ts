@@ -3286,10 +3286,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const failed = page.locator('#list .note.bad')
       await failed.waitFor()
       expect([await page.locator('#bot-label').textContent(), await inOrder(page)]).toEqual(['Dev', ['The thread could not be read.Try again']])
+      const first = await failed.elementHandle()
       await failed.getByRole('button', { name: 'Try again' }).click()
-      // Failed again: focus stays with the way to try once more.
-      await page.locator('#list .note.bad button:focus').waitFor()
-      expect(await failed.count()).toBe(1)
+      // Failed again: said in a note in the first one's place, with focus on
+      // the way to try once more.
+      await expect.poll(() => first.evaluate((el) => el.isConnected)).toBe(false)
+      expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
 
       // Read again on the reconnect, and failed the same way: the note stays as
       // it is, with focus on its button, and nothing more is read out. What
@@ -3326,7 +3328,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       )
       await page.locator('#bot-switch').click()
       await row('dev').click()
+      const first = await page.locator('#thread-failed').elementHandle()
       await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      // Failed again: the note in the first one's place has focus.
+      await expect.poll(() => first.evaluate((el) => el.isConnected)).toBe(false)
       await page.locator('#thread-failed button:focus').waitFor()
       await api.close()
       api = new ControlApi(deps)
@@ -3399,7 +3404,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await header()).toEqual([true, 'Not set up yet'])
     })
 
-    it('draws nothing said meanwhile under the note of a thread that could not be read, and reads the thread again once a message comes', async () => {
+    it('draws nothing said meanwhile under the note of a thread that could not be read, reads a reply out as it comes, and reads the thread again for it', async () => {
       await add(persona('dev', 'Dev'))
       const again = await hold((url) => url.pathname === '/api/chat/dev')
       await page.route(
@@ -3416,6 +3421,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Asked for once the message is heard, so after the turn's steps too.
       await again.asked
       expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Dev')} said: Said meanwhile.`)
       t.end()
       again.go()
       await expect.poll(() => inOrder(page)).toEqual(['reply: Said meanwhile.'])
@@ -3441,6 +3447,58 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await inOrder(page)).toEqual(['The thread could not be read.Try again', 'you: Still here.'])
       await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
       await expect.poll(() => inOrder(page)).toEqual(['you: Still here.'])
+    })
+
+    it('keeps words sent and a card raised under the note of a thread that could not be read when trying again fails too', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 3 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      const reread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      const input = page.locator('#input')
+      await input.fill('Still here.')
+      await input.press('Enter')
+      await reread
+      await expect.poll(() => input.inputValue()).toBe('')
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
+      await page.locator('article.card').waitFor()
+      const last = await page.locator('#thread-failed').elementHandle()
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      // Failed again, and said so again: a new note in the last one's place.
+      await expect.poll(() => last.evaluate((el) => el.isConnected)).toBe(false)
+      expect([await inOrder(page), await page.locator('#thread-failed button:focus').count()]).toEqual([
+        ['The thread could not be read.Try again', 'you: Still here.', 'Send email · Gmail'],
+        1,
+      ])
+    })
+
+    it('takes words sent under the note of a thread that could not be read away with the rest when that thread is cleared', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 3 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      const reread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      const input = page.locator('#input')
+      await input.fill('Still here.')
+      await input.press('Enter')
+      await reread
+      await expect.poll(() => input.inputValue()).toBe('')
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again', 'you: Still here.'])
+      // Cleared from another tab: read again, and failed the same way.
+      const cleared = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      api.emit('chat-cleared', { bot: 'dev', cleared: chatLog.clear('dev', 'desktop:dev') })
+      await cleared
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
     })
 
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {

@@ -1893,8 +1893,13 @@ function renderThread(data) {
 
 function clearThread() {
   // Not drawn, the thread is read again instead: cleared here, it would lose
-  // the note that its read failed, and the way to try again.
-  if (drawn !== bot) return void reload()
+  // the note that its read failed, and the way to try again. Words sent under
+  // that note go with the rest of what was said.
+  if (drawn !== bot) {
+    for (const el of drafts.values()) el.remove()
+    drafts.clear()
+    return void reload()
+  }
   const keep = [...openCards().map((c) => c.el), ...(running ? [running.el] : [])]
   for (const [id, c] of cards) if (c.done) cards.delete(id)
   for (const [id, t] of turns) if (t !== running) turns.delete(id)
@@ -2979,9 +2984,11 @@ async function switchTo(b, { toCard = false } = {}) {
   await inflight
   if (b.id === bot && drawn === bot) return
   // Read again for the bot in view, words of its that could not be sent are
-  // still marked so, and its banner and model line stay. Another's are the
-  // last bot's until its status is in.
-  if (b.id !== bot) {
+  // still marked so, and its banner and model line stay, as does what was
+  // sent or raised under the note of its failed read. Another's are the last
+  // bot's until its status is in.
+  const other = b.id !== bot
+  if (other) {
     notSent()
     $('banner').hidden = true
     $('bot-model').textContent = ''
@@ -2999,7 +3006,7 @@ async function switchTo(b, { toCard = false } = {}) {
   // drawn till this one's is read. clearThread() keeps open cards and the
   // running turn, which here are the old bot's.
   drawn = null
-  renderThread({})
+  if (other) renderThread({})
   chatsSoon()
   await reload()
 }
@@ -3345,7 +3352,12 @@ function handle(type, d) {
   const live = drawn === bot
   if (type === 'chat' && d.bot === bot) {
     if (live) addMessage(d.message)
-    else reload()
+    else {
+      // That read draws it quietly, if it can: a reply is read out now, as one
+      // drawn would be, in the name of the bot chosen.
+      if (d.message?.role === 'bot') announce(`${botName(true, named)} said: ${d.message.text.slice(0, 600)}`)
+      reload()
+    }
   } else if (type === 'chat-cleared' && d.bot === bot) clearThread()
   else if (type === 'activity' && live) onActivity(d)
   else if (type === 'approval') addCard(d)
@@ -3425,16 +3437,18 @@ async function reload() {
     if (!routed) return void showGate(err.offline ? 'offline' : 'error', err.message)
     // Read again on its own, as on a reconnect or for a message in it, and
     // failed the same way: the note in the thread says so already, so it stays
-    // as it is, and nothing is read out again.
+    // as it is, and nothing is read out again. Tried again, it is said again.
     const shown = $('thread-failed')
-    if (shown?.querySelector('p').textContent === cap(err.message)) return
+    if (!to && shown?.querySelector('p').textContent === cap(err.message)) return
     announce(err.message, true)
     // A switch whose thread could not be read says so where the thread goes,
-    // once: read again and failed another way, the new note replaces the last.
+    // once: failed again, the new note takes the last one's place, above what
+    // was sent or raised under it.
     if (drawn !== bot) {
       const fix = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
-      shown?.remove()
-      list.append(h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix)))
+      const note = h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix))
+      if (shown) shown.replaceWith(note)
+      else list.append(note)
       // Begun from the New bot form, the switch shows the chat, as land() would.
       if (to && view !== 'chat') openChat()
       // Tried again from here, focus went with the note it replaced.

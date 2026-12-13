@@ -1212,17 +1212,19 @@ async function dispatchHandoffs(persona: Persona, chat: string, text: string, ta
       await notice(`↪︎ ${gate.reason}`)
       break
     }
-    await notice(`↪︎ handing this to ${t.persona.id}`)
-    // The receiving bot answers through its own bridge, so a handoff in a group
-    // chat reads as two bots talking rather than one narrating both. Queued on
-    // that bot rather than run directly: it may already be mid-turn from a
-    // message of its own, and two turns for one bot share its browser profile.
-    // Safe to await — a different bot's queue, so this cannot wait on itself.
-    // Counted until it has answered: while it waits there nothing runs in this
-    // chat, and a conversation started over meanwhile would get the hop, and
-    // the mark it carries.
+    // Counted from before its notice, which on a chat bridge is a round trip,
+    // until it has answered: while it waits there nothing runs in this chat,
+    // and a conversation started over meanwhile would get the hop, and the
+    // mark it carries.
     hops.push(chat)
     try {
+      await notice(`↪︎ handing this to ${t.persona.id}`)
+      // The receiving bot answers through its own bridge, so a handoff in a
+      // group chat reads as two bots talking rather than one narrating both.
+      // Queued on that bot rather than run directly: it may already be
+      // mid-turn from a message of its own, and two turns for one bot share
+      // its browser profile. Safe to await — a different bot's queue, so this
+      // cannot wait on itself.
       const answer = await enqueueTurn(t.persona, chat, `${persona.id} handed this to you: ${t.note}`, task)
       if (answer) results.push(`${t.persona.id}: ${answer}`)
     } finally {

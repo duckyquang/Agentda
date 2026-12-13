@@ -14,7 +14,7 @@ import {
   SessionStore,
   TurnRunner,
 } from '@agentda/core'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { RoomHub } from '../src/rooms'
 
 // Rooms run every member turn through the real TurnRunner, gate and approval
@@ -78,6 +78,27 @@ const drive: ProviderAdapter = {
   },
 }
 
+// A parallel room: scout reads mail and pins nothing, ops has little to say,
+// and chief's conclusion saves to Drive.
+const brainstorm: ProviderAdapter = {
+  name: 'fake',
+  capabilities: { streaming: false, tools: true, midTurnGating: true },
+  async *startTurn(input: string, opts: any): AsyncGenerator<AgentEvent> {
+    const me = /You are @(\w+)/.exec(input)?.[1]
+    let text = 'Nothing to add.'
+    if (me === 'scout') {
+      yield { type: 'tool_call', name: 'mcp__gmail__message_get', input: {} }
+      await opts.gate('mcp__gmail__message_get', {})
+      text = 'The mail says the launch moved to the 14th.'
+    } else if (me === 'chief') {
+      yield { type: 'tool_call', name: 'mcp__gdrive__file_create', input: { name: 'summary' } }
+      text = (await opts.gate('mcp__gdrive__file_create', { name: 'summary' })).decision === 'allow' ? 'Saved the summary.' : 'The save was denied.'
+    }
+    yield { type: 'text', text }
+    yield { type: 'result', sessionId: `s-${me}`, raw: {} }
+  },
+}
+
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
 
@@ -86,7 +107,7 @@ afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true }))
 function setup(adapter = fake, policy = 'email = true', waitFor?: (p: Persona) => Promise<void> | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'agentda-rooms-'))
   roots.push(root)
-  for (const id of ['chief', 'ops']) botDir(root, id, policy)
+  for (const id of ['chief', 'ops', 'scout']) botDir(root, id, policy)
   mkdirSync(join(root, 'rooms', 'launch'), { recursive: true })
   writeFileSync(
     join(root, 'rooms', 'launch', 'room.toml'),
@@ -110,9 +131,9 @@ function setup(adapter = fake, policy = 'email = true', waitFor?: (p: Persona) =
     db,
     roomsDir: join(root, 'rooms'),
     personas: () => personas,
-    runTurn: async (p, chat, prompt, task, outside) => {
+    runTurn: async (p, chat, prompt, task, outside, taskMarked) => {
       await waitFor?.(p)
-      const res = await runner.run(p, chat, prompt, { task, outside })
+      const res = await runner.run(p, chat, prompt, { task, outside, taskMarked })
       said.push({ bot: p.id, chat, text: res.text })
       return res.text
     },
@@ -120,13 +141,14 @@ function setup(adapter = fake, policy = 'email = true', waitFor?: (p: Persona) =
     notice: async (lead, chat, text) => void said.push({ bot: lead?.id ?? '?', chat, text }),
     emit: (event, data) => void events.push({ event, data }),
   })
-  return { hub, queue, asked, said, events, db, board: join(root, 'rooms', 'launch', 'board.md') }
+  return { hub, queue, asked, said, events, db, root, board: join(root, 'rooms', 'launch', 'board.md') }
 }
 
+// Timed by performance.now(), which a test that fakes Date leaves alone.
 async function until(cond: () => boolean, ms = 3000) {
-  const t = Date.now()
+  const t = performance.now()
   while (!cond()) {
-    if (Date.now() - t > ms) throw new Error('timed out')
+    if (performance.now() - t > ms) throw new Error('timed out')
     await new Promise((r) => setTimeout(r, 10))
   }
 }
@@ -258,5 +280,32 @@ describe('outside content in a room', () => {
     writeFileSync(s.board, readFileSync(s.board, 'utf8').replace('(outside content) ', ''))
     expect((await s.hub.post('launch', 'tg:3', 'have ops save the brief').done!).final).toBe('Summary: Saved the brief.')
     expect(s.asked).toHaveLength(2)
+  })
+
+  // The lead of a parallel room concludes only once its last member has
+  // spoken, and that member can sit behind a card for longer than a task's
+  // mark lasts.
+  it('asks for the lead’s write in a parallel room after a member read mail, though a day went by before the lead concluded', async () => {
+    let start!: () => void
+    const queued = new Promise<void>((r) => (start = r))
+    const s = setup(brainstorm, AUTO, (p) => (p.id === 'ops' ? queued : undefined))
+    mkdirSync(join(s.root, 'rooms', 'think'))
+    writeFileSync(
+      join(s.root, 'rooms', 'think', 'room.toml'),
+      'id = "think"\nprotocol = "parallel"\n[[members]]\nbot = "chief"\nrole = "lead"\n[[members]]\nbot = "scout"\n[[members]]\nbot = "ops"\n',
+    )
+    const r = s.hub.post('think', 'tg:1', 'what does my mail say about the launch?')
+    await until(() => s.hub.messages('think').some((m) => m.speaker === 'scout'))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 25 * 60 * 60_000)
+      start()
+      await until(() => s.asked.length > 0 || !s.hub.isRunning('think'))
+      for (const a of s.asked) s.queue.settle(a.id, { decision: 'deny', source: 'human-tap' })
+      expect((await r.done!).final).toBe('The save was denied.')
+      expect(s.asked).toMatchObject([{ bot: 'chief', chat: 'tg:1', tool: 'mcp__gdrive__file_create', reason: OUTSIDE.task }])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

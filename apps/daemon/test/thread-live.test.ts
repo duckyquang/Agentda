@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { LATE, loadPersona, openDb, OUTSIDE, READS_ONLY, RUN_NOW, SessionStore, SKIPPED } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PAGE_BOTS } from './assistant-requests'
@@ -19,7 +19,8 @@ import { PAGE_BOTS } from './assistant-requests'
 // nothing, whisper-cli prints what the test says was heard, and the GitHub
 // server reaches nothing. So as to the model, the transcriber and GitHub this
 // is SYNTHETIC: the model calls the tools the person's words ask for, no
-// recording is listened to, and the issue is made up.
+// recording is listened to, and the issue is made up. So is the daemon's
+// Date.now in the one test that moves it a day and an hour on (CLOCK).
 //
 //   AGENTDA_LIVE=1 pnpm test:live apps/daemon/test/thread-live.test.ts
 const live = process.env.AGENTDA_LIVE === '1'
@@ -34,10 +35,10 @@ const CHAT = '/api/chat/assistant'
 // nothing" gets a reply with no words in it, and "over the limit" the 429 a
 // provider over its quota answers with. The bots added further down go by
 // the name their prompt gives them: lead ends what it says of a webhook on a
-// line handing it to keeper, and in a room pins a note and calls on keeper;
-// keeper keeps a note of whatever reaches it; triage reads issue 7 and keeps
-// a note of what it says; clerk keeps a note of every file it is told came
-// in.
+// line handing it to keeper, in a room pins a note and calls on keeper, and
+// keeps a note of the answer when it concludes a room's discussion; keeper
+// keeps a note of whatever reaches it; triage reads issue 7 and keeps a note
+// of what it says; clerk keeps a note of every file it is told came in.
 const held: (() => void)[] = []
 // What the model was sent, request by request.
 const sent: { role: string; content: string; tool_name?: string }[][] = []
@@ -72,6 +73,7 @@ const model = createServer((req, res) => {
     if (asked === 'wait for it') return hold('Waiting')
     if (last.tool_name === 'mcp__github__issue_get') write('issues.md', last.content)
     else if (last.role === 'tool') line({ content: last.content.startsWith('Error') ? 'Not saved.' : 'Saved.' })
+    else if (me === 'lead' && user.includes('The discussion is over')) write('answer.md', 'Briefs: Friday')
     else if (me === 'lead') {
       line({
         content: !user.startsWith('# Room:')
@@ -137,6 +139,15 @@ createInterface({ input: process.stdin }).on('line', (l) => {
 })
 `
 
+// The daemon's Date.now(), a day and an hour on while there is a file called
+// later beside this one: past the day a task's mark lasts. Nothing that reads
+// the clock another way moves, so the scheduler, the budgets and SQLite don't.
+const CLOCK = `import { existsSync } from 'node:fs'
+const now = Date.now
+const later = new URL('later', import.meta.url)
+Date.now = () => now() + (existsSync(later) ? 25 * 60 * 60_000 : 0)
+`
+
 // Made in beforeAll: the unit suite collects this file too, and a skipped
 // file never reaches its afterAll to remove what it made.
 let root = ''
@@ -157,6 +168,7 @@ async function start() {
     AGENTDA_WHISPER_BIN: join(root, 'bin', 'whisper-cli'),
     AGENTDA_FFMPEG_BIN: join(root, 'bin', 'ffmpeg'),
     AGENTDA_WHISPER_MODEL: join(root, 'model.bin'),
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(join(root, 'clock.mjs'))}`].filter(Boolean).join(' '),
   }
   // No key or token from this shell: test:live reads .env.local, where the
   // README puts a chat bridge's token, and with one this daemon would join
@@ -253,6 +265,7 @@ beforeAll(async () => {
   writeFileSync(join(root, 'bin', 'ffmpeg'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   writeFileSync(join(root, 'bin', 'whisper-cli'), `#!/bin/sh\ncat ${JSON.stringify(join(root, 'heard'))}\n`, { mode: 0o755 })
   writeFileSync(join(root, 'model.bin'), '')
+  writeFileSync(join(root, 'clock.mjs'), CLOCK)
   await new Promise<void>((r) => model.listen(0, '127.0.0.1', r))
   ollama = `http://127.0.0.1:${(model.address() as AddressInfo).port}`
   daemon = await start()
@@ -1201,7 +1214,7 @@ const busy = async (bot: string) => (await d().api('GET', `/api/chat/${bot}`)).b
 const idle = (...bots: string[]) =>
   until(async () => ((await Promise.all(bots.map(busy))).some(Boolean) ? undefined : true), 30_000, `quiet ${bots.join(' and ')}`)
 const board = () => join(root, 'rooms', 'war', 'board.md')
-const talking = async () => ((await d().api('GET', '/api/rooms')).body.rooms as any[]).find((r) => r.id === 'war').running as boolean
+const talking = async (room = 'war') => ((await d().api('GET', '/api/rooms')).body.rooms as any[]).find((r) => r.id === room).running as boolean
 
 // A webhook, sent the way GitHub or a ticket system would send it.
 async function fire(bot: string, trigger: string, payload: object) {
@@ -1380,6 +1393,41 @@ describe.runIf(live)('starting a room’s conversation over', () => {
     expect((await d().api('POST', '/api/rooms/war/post', { text: 'keep track of the brief deadline' })).status).toBe(200)
     expect(await settle(from)).toEqual([])
     expect(readFileSync(memory('keeper', 'deadlines.md'), 'utf8')).toBe('Briefs: Friday')
+  }, 60_000)
+})
+
+// A parallel room's lead concludes only after its last member has spoken:
+// here keeper, behind its own turn until a day has gone by since triage read
+// an issue in the discussion (CLOCK).
+describe.runIf(live)('a parallel room whose lead concludes a day after a member read an issue', () => {
+  it('asks for the lead’s write all the same, in the room’s chat', async () => {
+    mkdirSync(join(root, 'rooms', 'think'))
+    writeFileSync(
+      join(root, 'rooms', 'think', 'room.toml'),
+      'id = "think"\nprotocol = "parallel"\n\n[[members]]\nbot = "lead"\nrole = "lead"\n\n[[members]]\nbot = "triage"\n\n[[members]]\nbot = "keeper"\n',
+    )
+    expect((await d().api('POST', '/api/send', { bot: 'keeper', text: 'wait for it' })).status).toBe(202)
+    await until(() => (held.length ? true : undefined), 30_000, 'keeper’s held reply')
+    const from = d().seen.length
+    try {
+      expect((await d().api('POST', '/api/rooms/think/post', { text: 'what does issue 7 say?' })).status).toBe(200)
+      const read = await cardOr('triage', 'issues.md', from)
+      expect(read).toMatchObject({ bot: 'triage', chat: 'room:think', reason: OUTSIDE.read })
+      await d().api('POST', '/api/approve', { id: read.id, decision: 'deny' })
+      const spoke = async () => ((await d().api('GET', '/api/rooms/think/messages')).body.messages as any[]).some((m) => m.speaker === 'triage')
+      await until(async () => ((await spoke()) ? true : undefined), 30_000, 'triage’s turn')
+      writeFileSync(join(root, 'later'), '')
+      held.shift()!()
+      const card = await cardOr('lead', 'answer.md', from)
+      expect(card).toMatchObject({ bot: 'lead', chat: 'room:think', tool: 'mcp__agentda__memory_write', reason: OUTSIDE.task })
+      await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
+      await until(async () => ((await talking('think')) ? undefined : true), 30_000, 'the room to finish')
+    } finally {
+      rmSync(join(root, 'later'), { force: true })
+      for (const release of held.splice(0)) release()
+    }
+    await idle('lead', 'triage', 'keeper')
+    expect(existsSync(memory('lead', 'answer.md'))).toBe(false)
   }, 60_000)
 })
 

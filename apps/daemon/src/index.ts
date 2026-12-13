@@ -490,7 +490,7 @@ const roomHub = new RoomHub({
   db,
   roomsDir,
   personas: () => personas,
-  runTurn: (p, chat, prompt, task, outside) => enqueueTurn(p, chat, prompt, task, { silent: true, outside }),
+  runTurn: (p, chat, prompt, task, outside, taskMarked) => enqueueTurn(p, chat, prompt, task, { silent: true, outside, taskMarked }),
   tainted: (task): boolean => runner.taskTainted(task),
   notice: async (lead, chat, text) => {
     if (lead) await say(lead, chat, text)
@@ -1130,6 +1130,7 @@ function enqueueTurn(
     silent?: boolean
     untrusted?: boolean
     outside?: string
+    taskMarked?: boolean
     answering?: number
     routine?: RoutineMeta
     readsOnly?: boolean
@@ -1138,7 +1139,7 @@ function enqueueTurn(
 ): Promise<string> {
   // Read as the turn is queued, not as it starts: it can wait for longer than
   // a task's mark lasts, and starts on what reached the task all the same.
-  const taskMarked = runner.taskTainted(task)
+  const taskMarked = !!opts.taskMarked || runner.taskTainted(task)
   const queued = turns.run(persona.id, async () => {
     // A daemon on its way out starts nothing: the database closes under it.
     if (shuttingDown) return ''

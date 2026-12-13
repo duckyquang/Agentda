@@ -145,6 +145,14 @@ deny / allow / timeout-to-deny end to end against the real binary.
   behind a card can let the lead conclude unmarked. The runner's half is tested
   (`packages/core/test/runner.test.ts`); the daemon's was run with a test-only clock and
   has no shipped test yet, and the parallel room is not fixed.
+- **2026-12-13: a room's discussion keeps its mark.** Once outside content has reached any
+  turn of a room's discussion, every later turn of it starts marked, however long it
+  waited, so a parallel room's lead that concludes after a member sat out a day behind a
+  card still asks. `RoomHub` keeps the mark for the discussion, and the daemon hands it to
+  the turn it queues. Run before this change, that lead wrote unasked in Auto. Tested with
+  a stand-in provider and a faked clock (`apps/daemon/test/rooms.test.ts`), and through
+  the daemon with a stand-in Ollama model and a test-only clock
+  (`apps/daemon/test/thread-live.test.ts`), which fails if the daemon drops the mark.
 - **2026-12-13: and by who wrote what started it.** A chat message from someone paired
   whose taps do not count (a member), and any forwarded message whoever forwards it,
   starts its turn marked (`OUTSIDE.member`, `OUTSIDE.forwarded`), so it marks its

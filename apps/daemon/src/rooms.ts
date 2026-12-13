@@ -30,8 +30,9 @@ export interface RoomHubDeps {
   // Runs one ordinary bot turn in `chat` and returns its reply ('' on failure).
   // The daemon's version also posts the reply to the chat as that bot.
   // outside is the reason the turn's writes ask when the board holds a note
-  // marked as outside content.
-  runTurn: (persona: Persona, chat: string, prompt: string, task: string, outside?: string) => Promise<string>
+  // marked as outside content. taskMarked: outside content has reached an
+  // earlier turn of this discussion.
+  runTurn: (persona: Persona, chat: string, prompt: string, task: string, outside?: string, taskMarked?: boolean) => Promise<string>
   // Whether a turn on this task has had outside content reach it (the
   // runner's taskTainted), so the notes pinned from then on are marked.
   tainted?: (task: string) => boolean
@@ -115,12 +116,17 @@ export class RoomHub {
     // Every turn of the discussion is one task: each member is handed what the
     // others said, so what reached one of them reaches the rest.
     const task = () => `room:${room.id}:${orch.discussion}`
+    // Once outside content has reached a turn of this discussion, every turn after
+    // it starts marked, however long it waited: a parallel room's lead concludes
+    // only after its last member, who may have sat behind a card for longer than
+    // the task's own mark lasts (the runner's taskTainted).
+    let marked = false
     const orch: RoomOrchestrator = new RoomOrchestrator(room, this.log, {
       speak: async (member, prompt): Promise<string> => {
         const persona = this.deps.personas().find((p) => p.id === member.bot)
         if (!persona) return ''
         // Read for every turn, since a person may take the mark off meanwhile.
-        return this.deps.runTurn(persona, chat, prompt, task(), readBoard(room).includes(OUTSIDE_MARK) ? OUTSIDE.board : undefined)
+        return this.deps.runTurn(persona, chat, prompt, task(), readBoard(room).includes(OUTSIDE_MARK) ? OUTSIDE.board : undefined, marked)
       },
       post: async (m) => {
         this.deps.emit?.('room', m)
@@ -128,7 +134,7 @@ export class RoomHub {
         // identity; only the room's own notices need saying here.
         if (m.speaker === 'system') await this.deps.notice(lead, chat, `🧭 ${m.text}`)
       },
-      tainted: () => this.deps.tainted?.(task()) ?? false,
+      tainted: () => (marked ||= this.deps.tainted?.(task()) ?? false),
     })
     const done = orch
       .run(text)

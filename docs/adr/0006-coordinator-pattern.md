@@ -72,9 +72,10 @@ is blocked only on a provider this machine does not have
   is marked too, as is every turn queued while it is marked, however long that turn waits
   in its bot's queue. The task stays marked until a day goes by with no marked turn on it.
   The day still runs while a turn waits, so a turn queued after it has passed starts
-  unmarked: a parallel room queues every member's turn at once and its lead's conclusion
-  only after the last of them ends, and a member that sits out a weekend behind a card can
-  let the lead conclude unmarked. That is not fixed yet. The marks
+  unmarked. A parallel room queues every member's turn at once and its lead's conclusion
+  only after the last of them ends, so until 2026-12-13 a member that sat out a weekend
+  behind a card let the lead conclude unmarked. Since then a room's discussion keeps its
+  mark: once any of its turns is marked, every later one starts marked. The marks
   are kept in memory, as is the work they guard: a restart drops queued turns and running
   discussions too, and every task gets a new id when its work starts. (Added 2026-12-12.
   Until then only the newest 500 marked tasks were kept, so a specialist that waited its

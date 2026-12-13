@@ -3,6 +3,7 @@ import { basename, delimiter, join } from 'node:path'
 import { loadPersona, type Persona, type PersonaPatch, type ProviderAdapter, type SecretStore, updatePersona, VALID_ID } from '@agentda/core'
 import { checkGithub, checkGoogle, type Consent, PROVIDERS as OAUTH, parseGoogleClient, startConsent } from '@agentda/mcp-connectors'
 import { apiAdapter, ollamaModels, ollamaToolModels, PROVIDERS, type ProviderSpec, providerSpec } from '@agentda/provider-api'
+import { badName, cleanName, idStem, KEY_SHAPED, plain } from './names'
 
 // Connecting things from the page while the daemon runs: an API key, GitHub,
 // Google. Every credential is checked with its service before it is kept, is
@@ -35,12 +36,6 @@ function said(message: string): string {
     return body.replace(/\.$/, '')
   }
 }
-
-// What a key or a token looks like, for one pasted that this daemon has never
-// been given, or keeps where env() doesn't read: OpenAI's, GitHub's, xAI's,
-// Google's, Slack's (an app-level one too), a Telegram bot's (telegram.json),
-// and the 48 hex digits of Agentda's own control token.
-const KEY_SHAPED = /(^|[^\w-])(sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xai-\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|GOCSPX-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|xapp-[\w-]{10,}|\d{6,}:[\w-]{30,}|[0-9a-f]{48})(?![\w-])/
 
 // A bot made on the page is the shipped assistant with another name and, if
 // the person gave any, their words as the second paragraph: after who it is,
@@ -441,28 +436,9 @@ export class Setup {
   // name a bot by these rules too. self is the bot a rename is for: one
   // keeping its name, in other capitals say, is no duplicate of itself.
   checkName(raw: unknown, self?: string): string {
-    const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'name' })
-    if (raw !== undefined && typeof raw !== 'string') throw bad('send the name as text')
-    const name = (raw ?? '').trim().replace(/\s+/g, ' ')
-    if (!name) throw bad('name the bot first')
-    if ([...name].length > 40) throw bad('keep the name to 40 characters')
-    // A lone surrogate is a \uD8xx escape that TOML cannot read, and a
-    // direction mark makes the name read one way and be another. No other
-    // format character can be seen at all, and only the joiners some scripts
-    // and emoji need are let through.
-    if (/\p{Cs}|\p{Cc}|(?![\u{200C}\u{200D}])\p{Cf}/u.test(name)) {
-      throw bad('the name has a character it cannot keep, such as a direction mark: type it again')
-    }
-    // Read as the page shows it: without what shows nothing (a zero-width
-    // space, a variation selector, a Hangul filler, which counts as a letter),
-    // with full-width letters and an accent typed apart as the plain ones, and
-    // with one space for any run of white space, so "My  Bot" made in the
-    // panel is My Bot. Marks that show stay: scripts are written in them.
-    const plain = (s: string) =>
-      s.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
-    if (!/[\p{L}\p{N}]/u.test(plain(name))) throw bad('give the name at least one letter or digit')
+    const name = cleanName(raw, 'bot')
     const same = this.deps.personas().find((p) => p.id !== self && plain(p.name) === plain(name))
-    if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
+    if (same) throw badName(`you already have a bot called ${same.name}: pick another name`)
     this.noSecret(name, 'name')
     return name
   }
@@ -495,22 +471,12 @@ export class Setup {
     if (KEY_SHAPED.test(text)) throw refuse('that looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out', { kind: 'invalid', field })
   }
 
-  // The folder and thread name: the name in plain ASCII, cut to 29 so "-99"
-  // still fits the 32 an id may have (persona.ts VALID_ID). An id the database
-  // still holds rows under is passed over, since archiving a bot clears none,
-  // and so is a loaded bot's, which a hand-written bot.toml can give a folder
-  // named anything.
+  // The folder and thread name. An id the database still holds rows under is
+  // passed over, since archiving a bot clears none, and so is a loaded bot's,
+  // which a hand-written bot.toml can give a folder named anything.
   private freeId(name: string): string {
     const loaded = new Set(this.deps.personas().map((p) => p.id))
-    const stem =
-      name
-        .normalize('NFKD')
-        .replace(/\p{M}/gu, '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 29)
-        .replace(/-+$/, '') || 'bot'
+    const stem = idStem(name, 'bot')
     for (let n = 1; n < 100; n++) {
       const id = n === 1 ? stem : `${stem}-${n}`
       if (!loaded.has(id) && !this.deps.used(id)) return id

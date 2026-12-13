@@ -842,12 +842,13 @@ function outLink(href, text) {
 // A refusal can repeat a bot's name, and inline() would make markdown in the
 // name a link or emphasis and get it wrong: its punctuation is escaped, as
 // inline() reads escapes, so the name shows as it is and the rest of the
-// refusal keeps its markup, such as a command to run. A backtick in the name
-// can end that command's code early, wherever the name is: then all of the
-// refusal is text.
+// refusal keeps its markup, such as a command to run. A backtick in a name the
+// refusal repeats can end that command's code early, wherever the name is:
+// then all of the refusal is text.
 function problem(el, err, name = '') {
-  const text = cap(err.message ?? String(err))
-  const shown = name.includes('`') ? text : inline(name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text)
+  const message = err.message ?? String(err)
+  const text = cap(message)
+  const shown = name.includes('`') && message.includes(name) ? text : inline(name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text)
   el.replaceChildren(icon('alert'), h('span', {}, shown))
   el.hidden = false
 }

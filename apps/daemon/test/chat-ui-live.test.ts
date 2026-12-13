@@ -2937,6 +2937,22 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       ])
     })
 
+    it('keeps the command in a refusal as code when the refusal doesn’t repeat the bot’s name, though the name has a backtick', async () => {
+      await add(persona('tick', 'tick`'))
+      await choose('tick')
+      const error = await useLocal('tick`')
+      await error.waitFor()
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        (route) =>
+          route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'Ollama has no models yet: pull one with `ollama pull gemma4`, then try again' }) }),
+        { times: 1 },
+      )
+      await page.locator('#setup .row').filter({ hasText: /^A model on this computer/ }).getByRole('button', { name: 'Use this model' }).click()
+      await expect.poll(() => error.locator('code').count()).toBe(1)
+      expect(await error.textContent()).toBe('Ollama has no models yet: pull one with ollama pull gemma4, then try again')
+    })
+
     it('shows a refusal that repeats a bot’s name as it is when another bot was chosen before it came', async () => {
       const md = '[Ops](https://example.com)'
       await add(persona('md', md))

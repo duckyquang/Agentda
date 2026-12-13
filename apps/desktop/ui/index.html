@@ -195,7 +195,7 @@ let detail = null          // the bot being edited, loaded on demand
 let editingNew = false
 const threads = new Map()  // botId -> [{who, text} | {checklist:[...]}]
 const lists = new Map()    // botId -> the checklist of its turn under way
-const rows = new Map()     // card id -> the checklist row it was raised for
+const rows = new Map()     // card id -> the checklist row it waits on, taken once (see waitOn)
 const frames = new Map()   // botId -> last screencast frame
 const handedOver = new Set()
 
@@ -345,6 +345,15 @@ function markTool(botId, tool, status) {
   if (!row) list.checklist.push((row = { name: tool }))
   row.status = status
   return row
+}
+
+// The row of its turn's checklist a card waits on, taken the first time the
+// panel hears of the card, raised or read from the state, and never again:
+// every read holds the card until its answer, and a read from before the
+// answer can arrive after it. With no turn under way then, it has none, and
+// a turn that starts later is not its turn.
+function waitOn(p) {
+  if (!rows.has(p.id)) rows.set(p.id, markTool(p.bot, p.tool, 'wait'))
 }
 
 // ---- approvals inbox, audit, routines -------------------------------------
@@ -836,6 +845,8 @@ async function refresh() {
   // so, and the next read catches up.
   if (r.error) return
   state = r
+  // A card whose event the stream never brought gets the row a heard one gets.
+  for (const p of state.pending) waitOn(p)
   el('pause').textContent = state.paused ? 'Resume' : 'Pause'
   render()
 }
@@ -967,12 +978,11 @@ const es = new EventSource(`/api/events?token=${TOKEN}`)
 es.addEventListener('approval', (e) => {
   const d = JSON.parse(e.data)
   state.pending.push(d)
-  const row = markTool(d.bot, d.tool, 'wait')
-  if (row) rows.set(d.id, row)
+  waitOn(d)
   render()
 })
-// A card's answer marks the row it was raised for, wherever that is by now.
-// Its turn may be over, and the answer to a button here or a read of the state
+// A card's answer marks the row it waits on, wherever that is by now. Its
+// turn may be over, and the answer to a button here or a read of the state
 // can take the card out of pending before this arrives.
 es.addEventListener('resolved', (e) => {
   const d = JSON.parse(e.data)
@@ -981,7 +991,6 @@ es.addEventListener('resolved', (e) => {
   const req = state.pending.find((p) => p.id === d.id)
   if (row) row.status = status
   else if (req) markTool(req.bot, req.tool, status)
-  rows.delete(d.id)
   state.pending = state.pending.filter((p) => p.id !== d.id)
   render()
 })

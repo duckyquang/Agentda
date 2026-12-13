@@ -507,15 +507,27 @@ describe.runIf(live)('desktop UI in a real browser', () => {
   })
 
   // The panel reads the state again to catch what the stream missed, and when
-  // the bots change, so it can hold a card it never heard raised.
+  // the bots change, so it can hold a card it never heard raised. The answer
+  // to Approve is read before 'resolved', as the daemon sends them, so the
+  // card is out of the panel's pending ones by then.
   it('marks a tool ✓ when its card is approved with the button, though the panel read the card from the state and never heard it raised', async () => {
+    let send!: () => void
+    resolving = new Promise((r) => (send = r))
+    onTestFinished(() => send())
     const before = (await checklists()).length
     const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: 'missed', ...data })
     activity({ kind: 'start' })
     activity({ kind: 'tool', name: 'mcp__agentda__memory_write', step: 0 })
     const { req, settled } = await raise('desktop:chief', { file: 'people.md' }, 'mcp__agentda__memory_write')
+    onTestFinished(() => void queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' }))
     api.emit('bots', { changed: null })
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    // Read again, as every 15 s: the card still waits on its one row.
+    await page.evaluate('refresh()')
+    expect((await checklists()).slice(before)).toEqual([['◷ mcp__agentda__memory_write']])
     await approve(req.id)
+    await page.waitForSelector(`[data-approve="${req.id}"]`, { state: 'detached' })
+    send()
     await settled
     activity({ kind: 'tool-done', name: 'mcp__agentda__memory_write', ok: true, step: 0 })
     activity({ kind: 'text', text: 'Done.' })
@@ -523,6 +535,58 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     activity({ kind: 'end' })
     await drawn()
     expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
+  })
+
+  // The daemon can answer a read of the state just before a card is answered,
+  // and the panel take in the answer first: the read still holds the card.
+  it('gives a card no second row when a read of the state from before its answer comes in after it', async () => {
+    const before = (await checklists()).length
+    const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: 'stale', ...data })
+    activity({ kind: 'start' })
+    activity({ kind: 'tool', name: 'mcp__agentda__memory_write', step: 0 })
+    const { req, settled } = await raise('desktop:chief', { file: 'people.md' }, 'mcp__agentda__memory_write')
+    onTestFinished(async () => {
+      queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+      activity({ kind: 'end' })
+      // A read now has the card gone.
+      await page.evaluate('refresh()')
+    })
+    api.emit('approval', api.card(req))
+    await approve(req.id)
+    await settled
+    await drawn()
+    // The read as the daemon answered it before the card was.
+    await page.route(
+      '**/api/state',
+      async (route) => {
+        const res = await route.fetch()
+        const body = await res.json()
+        await route.fulfill({ response: res, json: { ...body, pending: [...body.pending, api.card(req)] } })
+      },
+      { times: 1 },
+    )
+    await page.evaluate('refresh()')
+    expect((await checklists()).slice(before)).toEqual([['✓ mcp__agentda__memory_write']])
+  })
+
+  // A card asked in a Telegram chat can wait while a turn starts here.
+  it('gives a card heard while no turn was under way no row in a turn that starts after it, however often the state is read', async () => {
+    const before = (await checklists()).length
+    const activity = (data: object) => api.emit('activity', { bot: 'chief', chat: 'desktop:chief', turn: 'after', ...data })
+    const { req, settled } = await raise('telegram:1', { to: 'anna@example.com' })
+    onTestFinished(async () => {
+      activity({ kind: 'end' })
+      queue.settle(req.id, { decision: 'deny', source: 'timeout', reason: 'not part of this test' })
+      await settled
+      await page.waitForSelector(`[data-approve="${req.id}"]`, { state: 'detached' })
+    })
+    api.emit('approval', api.card(req))
+    await page.waitForSelector(`[data-approve="${req.id}"]`)
+    activity({ kind: 'start' })
+    activity({ kind: 'tool', name: 'mcp__email__email_send', step: 0 })
+    await drawn()
+    await page.evaluate('refresh()')
+    expect((await checklists()).slice(before)).toEqual([['· mcp__email__email_send']])
   })
 
   it('renders an approval card with the full payload and settles the queue on Approve', async () => {

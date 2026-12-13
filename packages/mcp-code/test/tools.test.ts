@@ -338,6 +338,21 @@ describe('C5: bash', () => {
     await new Promise((r) => setTimeout(r, 300))
     expect(ws.bash_output(done)).toMatch(/exited \(code 4\)/)
   })
+
+  // The daemon stops the server when the turn ends. A command still running in
+  // the foreground has nobody left to read it, and in a process group of its
+  // own it doesn't die with the server.
+  it('kills a command still running in the foreground when disposed, and everything it started', async () => {
+    const { ws, f } = setup()
+    // The late write is the child's, which outlives a shell killed on its own.
+    const out = ws.bash("echo $$ > pid; sh -c 'sleep 2; echo late > late.txt'; echo done")
+    await vi.waitFor(() => expect(readFileSync(f('pid'), 'utf8')).toMatch(/^\d+\n$/), { timeout: 10_000 })
+    const group = Number(readFileSync(f('pid'), 'utf8'))
+    ws.dispose()
+    expect(await out).toBe('(no output)\n[exit code: killed by signal]')
+    await vi.waitFor(() => expect(() => process.kill(-group, 0)).toThrow(), { timeout: 5_000 })
+    expect(existsSync(f('late.txt'))).toBe(false)
+  }, 20_000)
 })
 
 describe('C6: git on a real temporary repository', () => {

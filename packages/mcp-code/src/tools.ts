@@ -186,6 +186,7 @@ export class CodeWorkspace {
   private readonly bashTimeoutMs: number
   private readonly readState = new Map<string, ReadState>()
   private readonly jobs = new Map<string, Job>()
+  private readonly foreground = new Set<ChildProcess>()
   private jobSeq = 0
 
   constructor(opts: CodeWorkspaceOptions) {
@@ -535,6 +536,7 @@ export class CodeWorkspace {
     if (opts.background) return this.startJob(command)
     const timeout = Math.min(BASH_MAX_MS, Math.max(1, Math.floor(opts.timeout_ms ?? this.bashTimeoutMs)))
     const proc = this.spawnShell(command)
+    this.foreground.add(proc)
     const out = new OutputBuffer()
     proc.stdout!.setEncoding('utf8').on('data', (s: string) => out.push(s))
     proc.stderr!.setEncoding('utf8').on('data', (s: string) => out.push(s))
@@ -549,7 +551,7 @@ export class CodeWorkspace {
         const grace = setTimeout(() => { proc.stdout!.destroy(); proc.stderr!.destroy(); done(c) }, 200)
         proc.once('close', () => { clearTimeout(grace); done(c) })
       })
-    }).finally(() => clearTimeout(timer))
+    }).finally(() => { clearTimeout(timer); this.foreground.delete(proc) })
     const body = out.empty ? '(no output)' : out.toString().replace(/\n$/, '')
     if (timedOut) return `${body}\n[timed out after ${timeout}ms — process killed]`
     return `${body}\n[exit code: ${code ?? 'killed by signal'}]`
@@ -600,11 +602,13 @@ export class CodeWorkspace {
   }
 
   // Background jobs must not outlive the server: the daemon starts one server
-  // per turn, and an orphaned dev server per turn adds up.
+  // per turn, and an orphaned dev server per turn adds up. Nor may a command
+  // still in the foreground, with nobody left to read it.
   dispose() {
     for (const j of this.jobs.values()) {
       if (j.status === 'running') { j.status = 'killed'; this.killGroup(j.proc) }
     }
+    for (const proc of this.foreground) this.killGroup(proc)
   }
 
   // --- git -----------------------------------------------------------------

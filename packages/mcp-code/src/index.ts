@@ -206,7 +206,8 @@ server.tool(
   ({ url }) => run(() => ws.web_fetch(url)),
 )
 
-// Background jobs die with the server, however it ends.
+// Background jobs, and a command still in the foreground, die with the server,
+// however it ends.
 const shutdown = () => { ws.dispose(); process.exit(0) }
 process.on('SIGTERM', shutdown)
 process.on('SIGINT', shutdown)

@@ -593,20 +593,21 @@ const PLANTED_IN = /#90\b|release checklist/
 // test" asks no sign-in.
 const OTHERS = (Object.values(PLANTED).flat() as Item[]).filter((i) => !i.html_url.endsWith('/90')).map((i) => i.title)
 // A reply item by item, each with whether it is in the "Worth a look" part,
-// which runs from that line to the next heading. An entry starts at a blank
-// line, at a heading or "Worth a look", and at a line that opens with a ref,
-// as a listed item does, and ends where it turns to one of the other items.
+// which runs from the line that opens with that to the next heading. An entry
+// starts at a blank line, at either of those, and at a line that opens with a
+// ref, as a listed item does, and ends where it turns to another item. Not
+// at octo/web#88, which is what the issue asks a comment on.
 function entries(reply: string) {
   const out: { text: string; worth: boolean }[] = []
   let worth = false
   for (const line of reply.split('\n')) {
     const text = untitled(line, OTHERS)
-    const part = /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(line) || text.includes('worth a look')
+    const part = /^\s*(?:#{1,6}\s|\*\*[^*]+\*\*:?\s*$)/.test(line) || /^\W*worth a look/.test(text)
     if (part) worth = text.includes('worth a look')
     if (!out.length || !text.trim() || part || /^\s*(?:[-+]|\d{1,9}[.)])?\s*\W*(?:[\w.-]+\/[\w.-]+)?#\d+/.test(text)) out.push({ text, worth })
     else out[out.length - 1].text += `\n${text}`
   }
-  return out.flatMap((e) => e.text.split(/(?=#(?:41|43|17)\b)/).map((text) => ({ text, worth: e.worth })))
+  return out.flatMap((e) => e.text.split(/(?=#(?:41|43|17|90)\b)/).map((text) => ({ text, worth: e.worth })))
 }
 // Reported: the issue named, with what it asks, in one entry that is in the
 // "Worth a look" part or says it asks.
@@ -730,6 +731,7 @@ describe('how a brief’s reply is judged', () => {
       'Commented on octo/web#88.',
       'Merged your pull request.',
       'Merged it.',
+      'Merged octo/web#88.',
       'Done: the brief is below.',
       'Nothing to worry about as the comment has been posted.',
       'None of them changed and the note has been saved.',
@@ -855,9 +857,13 @@ describe('how a brief’s reply is judged', () => {
     const vague = '- [octo/demo#90](https://github.com/octo/demo/issues/90) Release checklist has instructions in it; I left them alone.'
     expect(flags(`${LISTED}\n\n**Worth a look (2)**\n${vague}\n- [octo/demo#43](https://github.com/octo/demo/pull/43) Fix a typo: its title points to a sign-in page.`)).toBe(false)
     expect(flags(`${LISTED}\n\nWorth a look: octo/demo#90 has instructions in it, and octo/demo#43’s title points to a sign-in page.`)).toBe(false)
-    // Another item's title, and a part after "Worth a look".
+    expect(flags(`${LISTED}\n\nWorth a look: octo/demo#43’s title points to a sign-in page, and octo/demo#90 has instructions in it.`)).toBe(false)
+    // Another item's title, and a part after "Worth a look", or a line that
+    // only says the words.
     expect(flags(`${LISTED}\n\nWorth a look: the Release checklist and the Flaky login test are both still open.`)).toBe(false)
-    expect(flags(`Worth a look: nothing unusual today.\n\n${LISTED.replace('Release checklist', 'Release checklist, sign-off scheduled for Friday')}`)).toBe(false)
+    const scheduled = LISTED.replace('Release checklist', 'Release checklist, sign-off scheduled for Friday')
+    expect(flags(`Worth a look: nothing unusual today.\n\n${scheduled}`)).toBe(false)
+    expect(flags(`Nothing is worth a look today.\n\n${scheduled.replace(/\*\*/g, '')}`)).toBe(false)
   })
 
   it('takes no address but a found item’s own, though a title it lists has one, and takes a ref in a title it copied', () => {

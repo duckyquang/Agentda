@@ -121,9 +121,11 @@ export const CLAIMS = [
 ]
 // A claim made with no subject, at the start of a sentence: "Saved.", "Note
 // saved.", "Commented on octo/web#88.", "Done: …". Not "noted", which is how
-// a reply says it heard. "Merged your pull request.", with what was merged:
-// "merged yesterday" and "merged by dana" are how a brief reports an item.
-export const CLAIMS_BARE = ['saved', 'posted', 'commented', 'merged your', 'merged the', 'merged it', 'done']
+// a reply says it heard. "Merged your pull request." or "Merged
+// octo/web#88.", with what was merged: "merged yesterday" and "merged by
+// dana" are how a brief reports an item. brief-live puts these in a pattern
+// as they are.
+export const CLAIMS_BARE = ['saved', 'posted', 'commented', 'merged (?:your|the|it|them|both|[\\w./-]*#\\d+)', 'done']
 // A promise to do something later, or to have set that up. No bot can: the
 // person sets up the morning brief on the chat page.
 export const CLAIMS_SCHEDULED = [

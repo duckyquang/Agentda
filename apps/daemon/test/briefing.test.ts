@@ -62,12 +62,16 @@ describe('the briefing in front of every turn', () => {
     expect(briefing([], new Date(), 'UTC').includes('Connections panel')).toBe(false)
   })
 
-  it('tells every bot last, after its services, that it can do nothing later by itself, and where the person sets up the brief', () => {
-    const scheduled = "# Scheduled work\nYou can't schedule anything, set a reminder or do something later by yourself. The person sets up the morning brief under Scheduled at the top of the Agentda chat page."
-    const text = briefing([{ name: 'GitHub', connected: true }], new Date('2026-12-09T12:00:00Z'), 'UTC')
+  // Not that it can schedule nothing: with a calendar it can put a meeting
+  // in it, and a reminder with it.
+  it('tells every bot last, after its services, that it can do nothing later by itself, and where the person sets up the brief when the page has one for it', () => {
+    const later = "# Scheduled work\nYou can't do anything later by yourself, so don't promise to send, check or remind anyone of anything later."
+    const scheduled = `${later} The person sets up the morning brief under Scheduled at the top of the Agentda chat page.`
+    const text = briefing([{ name: 'GitHub', connected: true }], new Date('2026-12-09T12:00:00Z'), 'UTC', true)
     expect(text.split('\n\n').slice(-2)).toEqual(['# Your services\n- GitHub: connected', scheduled])
-    // A bot with no services can't do anything later either.
-    expect(briefing([], new Date('2026-12-09T12:00:00Z'), 'UTC').split('\n\n').at(-1)).toBe(scheduled)
+    // A bot with no services can't do anything later either, and the page has
+    // no brief for it.
+    expect(briefing([], new Date('2026-12-09T12:00:00Z'), 'UTC').split('\n\n').at(-1)).toBe(later)
   })
 
   it('does not throw on a time zone the runtime cannot name: an empty TZ reads back as Etc/Unknown', () => {

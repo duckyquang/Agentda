@@ -24,11 +24,13 @@ const holds = new Map([
 // Facts a model cannot know for itself, put in front of every turn: when it
 // is, which of the bot's services it can reach right now, and that nothing it
 // says makes anything happen later. What to do with them is the bot's own
-// prompt; this only says what is true.
+// prompt; this only says what is true. brief is whether the chat page has a
+// morning brief for this bot to turn on or show.
 export function briefing(
   services: { name: string; connected: boolean; seen?: { account?: string; failed: boolean } }[],
   now = new Date(),
   timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone,
+  brief = false,
 ): string {
   const zone = known(timeZone) ? timeZone : 'UTC'
   const at = (opts: Intl.DateTimeFormatOptions, locale = 'en-GB') => new Intl.DateTimeFormat(locale, { timeZone: zone, ...opts }).format(now)
@@ -55,11 +57,13 @@ export function briefing(
   }
   // Asked to send something every morning, a bot would otherwise promise what
   // nothing keeps. Here and not in prompt.md, which a bot already installed
-  // has as the person's own copy.
+  // has as the person's own copy. Not that it can schedule nothing: with a
+  // calendar it can put a meeting in it. And Scheduled only where the page
+  // has a brief for this bot: elsewhere it is a dead end.
   lines.push(
     '',
     '# Scheduled work',
-    "You can't schedule anything, set a reminder or do something later by yourself. The person sets up the morning brief under Scheduled at the top of the Agentda chat page.",
+    `You can't do anything later by yourself, so don't promise to send, check or remind anyone of anything later.${brief ? ' The person sets up the morning brief under Scheduled at the top of the Agentda chat page.' : ''}`,
   )
   return lines.join('\n')
 }

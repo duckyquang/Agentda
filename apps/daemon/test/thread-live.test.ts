@@ -627,6 +627,8 @@ describe.runIf(live)('a scheduled brief', () => {
     const [first, second] = sent.slice(asked)
     expect(first.slice(1)).toEqual([{ role: 'user', content: 'remember what is waiting' }])
     expect(first[0].content).toContain('\n# This run\n')
+    // With a brief of its own, the bot can say where the person sets it up.
+    expect(first[0].content).toContain('The person sets up the morning brief under Scheduled at the top of the Agentda chat page.')
     expect(second.at(-1)).toEqual({ role: 'tool', content: `Error: Denied: ${READS_ONLY}`, tool_name: 'mcp__agentda__memory_write' })
   }, 90_000)
 
@@ -645,6 +647,10 @@ describe.runIf(live)('a scheduled brief', () => {
     ])
     expect(JSON.stringify(turn)).not.toContain('remember what is waiting')
     expect(turn[0].content).not.toContain('# This run')
+    // With no brief now, and no GitHub pack to have one offered, there is
+    // none under Scheduled for it.
+    expect(turn[0].content).toContain("\n# Scheduled work\nYou can't do anything later by yourself")
+    expect(turn[0].content).not.toContain('under Scheduled')
     expect((await picker('briefer')).brief).toBe(false)
   }, 60_000)
 

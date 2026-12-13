@@ -74,6 +74,14 @@ function here(): string {
 // makes leaves the brief a zone, so one paused since keeps it.
 const fresh = (r: Routine | undefined) => !!r?.readsOnly && !r.enabled && !r.tz
 
+// What the page does with a bot's morning brief: offers it, shows it on or
+// paused, or has none, for a bot that couldn't run one or has a routine of
+// its own under its id.
+export function briefState(p: Persona): 'none' | 'offer' | 'on' | 'paused' {
+  const brief = p.routines.find((r) => r.id === BRIEF)
+  return brief && !brief.readsOnly ? 'none' : !brief || fresh(brief) ? (hasGithub(p) ? 'offer' : 'none') : brief.enabled ? 'on' : 'paused'
+}
+
 const pad = (n: number) => String(n).padStart(2, '0')
 
 // What the page's form can say of a cron: a time, on some days of the week,
@@ -161,11 +169,10 @@ export class Schedule {
     const p = this.bot(bot)
     const now = this.now
     const brief = p.routines.find((r) => r.id === BRIEF)
-    const state = brief && !brief.readsOnly ? 'none' : !brief || fresh(brief) ? (hasGithub(p) ? 'offer' : 'none') : brief.enabled ? 'on' : 'paused'
     return {
       zone: here(),
       quietHours: p.quietHours ?? null,
-      brief: { state, canRead: canRead(p) },
+      brief: { state: briefState(p), canRead: canRead(p) },
       routines: p.routines
         .filter((r) => r !== brief || !fresh(r))
         .map((r) => {

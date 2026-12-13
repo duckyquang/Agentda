@@ -60,7 +60,7 @@ import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
 import { handsOffFrom, planDispatch, routineChat, Serial, type Speaker, Speakers } from './routing'
-import { canRead, NOTHING_TO_READ, Schedule } from './schedule'
+import { briefState, canRead, NOTHING_TO_READ, Schedule } from './schedule'
 import { ownServers } from './servers'
 import { Setup } from './setup'
 import { createBridge } from './telegram'
@@ -369,6 +369,9 @@ const runner = new TurnRunner({
             seen: setup.seen(id),
           }
         }),
+        new Date(),
+        undefined,
+        briefState(p) !== 'none',
       )
     } catch (err) {
       // A turn without the date is better than no turn.

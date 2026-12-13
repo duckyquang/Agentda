@@ -438,7 +438,10 @@ export class Setup {
       throw bad('the name has a character it cannot keep, such as a direction mark: type it again')
     }
     if (!/[\p{L}\p{N}]/u.test(name)) throw bad('give the name at least one letter or digit')
-    const same = this.deps.personas().find((p) => p.name.toLowerCase() === name.toLowerCase())
+    // Compared as read: "Assistant" with a zero-width space in it is still
+    // Assistant on the page.
+    const plain = (s: string) => s.replace(/\p{Cf}/gu, '').toLowerCase()
+    const same = this.deps.personas().find((p) => plain(p.name) === plain(name))
     if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
     this.noSecret(name, 'name')
     return name
@@ -465,8 +468,11 @@ export class Setup {
 
   // The folder and thread name: the name in plain ASCII, cut to 29 so "-99"
   // still fits the 32 an id may have (persona.ts VALID_ID). An id the database
-  // still holds rows under is passed over, since archiving a bot clears none.
+  // still holds rows under is passed over, since archiving a bot clears none,
+  // and so is a loaded bot's, which a hand-written bot.toml can give a folder
+  // named anything.
   private freeId(name: string): string {
+    const loaded = new Set(this.deps.personas().map((p) => p.id))
     const stem =
       name
         .normalize('NFKD')
@@ -478,7 +484,7 @@ export class Setup {
         .replace(/-+$/, '') || 'bot'
     for (let n = 1; n < 100; n++) {
       const id = n === 1 ? stem : `${stem}-${n}`
-      if (!this.deps.used(id)) return id
+      if (!loaded.has(id) && !this.deps.used(id)) return id
     }
     throw refuse(`there are too many bots called ${name} already: pick another name`, { kind: 'invalid', field: 'name' })
   }

@@ -951,6 +951,11 @@ describe('POST /api/setup/bot', () => {
     for (let n = 1; n < 99; n++) h.taken.add(n === 1 ? 'many' : `many-${n}`)
     ids.push(await make('Many'))
     expect(ids.at(-1)).toBe('many-99')
+    // A hand-written bot whose bot.toml gives its folder another id.
+    mkdirSync(join(h.botsDir, 'finder'))
+    writeFileSync(join(h.botsDir, 'finder', 'bot.toml'), 'id = "scout"\nname = "Finder"\n')
+    ids.push(await make('Scout'))
+    expect(ids.at(-1)).toBe('scout-2')
     for (const id of ids) expect(id).toMatch(/^[a-z0-9][a-z0-9-]{0,31}$/)
     for (let n = 1; n < 100; n++) h.taken.add(n === 1 ? 'full' : `full-${n}`)
     expect(await h.call('POST', '/api/setup/bot', { name: 'Full' })).toEqual({
@@ -975,6 +980,7 @@ describe('POST /api/setup/bot', () => {
       [{ name: 'Dev\uD800' }, unkept, 'name'],
       [{ name: '!?' }, 'give the name at least one letter or digit', 'name'],
       [{ name: 'ASSISTANT' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: 'Assi\u200Bstant' }, 'you already have a bot called Assistant: pick another name', 'name'],
       [{ name: `Dev ${KEY}` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'name'],
       [{ name: 'hunter2-hunter2' }, `that holds the value of DB_PASSWORD: ${plain}`, 'name'],
       [{ name: 'Dev', instructions: 5 }, 'say what the bot should do in words', 'instructions'],

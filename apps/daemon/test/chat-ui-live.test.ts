@@ -2953,6 +2953,21 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await error.textContent()).toBe('Ollama has no models yet: pull one with ollama pull gemma4, then try again')
     })
 
+    it('shows the name a refusal starts with as it is, though the refusal’s first letter is made a capital', async () => {
+      await add(persona('star', 'ops *star*'))
+      await choose('star')
+      const error = await useLocal('ops *star*')
+      await error.waitFor()
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        (route) =>
+          route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'ops *star* cannot run on ollama from here: pick one of openai-api, ollama' }) }),
+        { times: 1 },
+      )
+      await page.locator('#setup .row').filter({ hasText: /^A model on this computer/ }).getByRole('button', { name: 'Use this model' }).click()
+      await expect.poll(() => error.textContent()).toBe('Ops *star* cannot run on ollama from here: pick one of openai-api, ollama')
+    })
+
     it('shows a refusal that repeats a bot’s name as it is when another bot was chosen before it came', async () => {
       const md = '[Ops](https://example.com)'
       await add(persona('md', md))

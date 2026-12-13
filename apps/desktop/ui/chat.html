@@ -844,11 +844,11 @@ function outLink(href, text) {
 // inline() reads escapes, so the name shows as it is and the rest of the
 // refusal keeps its markup, such as a command to run. A backtick in a name the
 // refusal repeats can end that command's code early, wherever the name is:
-// then all of the refusal is text.
+// then all of the refusal is text. The name is looked for before the first
+// letter is made a capital, which would hide a name the refusal starts with.
 function problem(el, err, name = '') {
   const message = err.message ?? String(err)
-  const text = cap(message)
-  const shown = name.includes('`') && message.includes(name) ? text : inline(name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text)
+  const shown = name.includes('`') && message.includes(name) ? cap(message) : inline(cap(name ? message.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : message))
   el.replaceChildren(icon('alert'), h('span', {}, shown))
   el.hidden = false
 }

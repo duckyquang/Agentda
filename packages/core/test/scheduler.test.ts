@@ -492,6 +492,16 @@ describe('time zones', () => {
     }
   })
 
+  // New York goes back from 2:00 to 1:00 on 1 November 2026, so 1:30 there
+  // comes at 5:30 UTC and again at 6:30.
+  it('runs a slot in the hour that comes twice, the night the clocks go back, at the first of them only', async () => {
+    const { db, s, ran } = scheduled([{ id: 'late', cron: '30 1 * * *', tz: 'America/New_York', prompt: 'go', enabled: true }])
+    for (let t = Date.parse('2026-11-01T05:30:10Z'); t <= Date.parse('2026-11-01T06:32:10Z'); t += 30_000) await s.tick(new Date(t))
+    await s.drain()
+    expect(ran).toEqual([['late', { occurrence: '2026-11-01T05:30:00.000Z' }]])
+    expect(ledger(db)).toEqual([{ occurrence: '2026-11-01T05:30:00.000Z', status: 'done', detail: null }])
+  })
+
   it('passes over a zone it does not know, as it does a malformed cron', async () => {
     const { db, s, ran } = scheduled([{ id: 'brief', cron: '* * * * *', tz: 'Mars/Olympus', prompt: 'go', enabled: true }])
     await expect(s.tick(at(9, 30, 5))).resolves.toBeUndefined()

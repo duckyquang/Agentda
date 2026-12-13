@@ -143,6 +143,7 @@ export class Scheduler {
         } catch {
           continue // a malformed cron or zone is the user's to fix; never guess
         }
+        if (this.repeats(r, due)) continue
         const age = t - due.getTime()
         // Asleep at its time, however lately: caught up as an older slot is,
         // once the network is back, and said to be late.
@@ -206,6 +207,20 @@ export class Scheduler {
     const r = p.routines.find((x) => x.id === id)
     if (!r || this.inflight.has(`${p.id}/${id}`)) return false
     return this.launch(p, r, { occurrence: `run-now:${now.toISOString()}`, manual: true })
+  }
+
+  // The night the clocks go back, an hour comes twice, and so does a slot in
+  // it: the second is the first's time of day again, run already.
+  private repeats(r: Routine, due: Date): boolean {
+    const wall = (d: Date) => {
+      const c = new CronDate(d, r.tz)
+      return `${c.getFullYear()}-${c.getMonth()}-${c.getDate()} ${c.getHours()}:${c.getMinutes()}:${c.getSeconds()}`
+    }
+    try {
+      return wall(CronExpressionParser.parse(r.cron, { currentDate: due, tz: r.tz }).prev().toDate()) === wall(due)
+    } catch {
+      return false
+    }
   }
 
   // Said only by the call whose claim wrote the row, so once per slot, even

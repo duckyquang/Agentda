@@ -1047,7 +1047,11 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     answers.push(false)
     await page.click('#room-new')
     await expect.poll(() => said.length, { timeout: 10_000 }).toBe(1)
-    expect(said[0]).toMatch(/forget what was said in this room’s chat/)
+    // Started over while the mark is still on the board, each member's next
+    // turn would mark its new conversation again.
+    expect(said[0]).toBe(
+      'Start a new conversation in War room?\n\nIts members forget what was said in this room’s chat, and outside content read there no longer makes their writes ask. The transcript, the board and their memory stay, and a note on the board marked (outside content) keeps their writes asking: take the mark off first, then start the conversation over.',
+    )
     expect(roomResets).toEqual([])
 
     // The room started talking after the page last heard: the daemon's words,

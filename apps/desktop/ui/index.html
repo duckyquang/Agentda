@@ -786,7 +786,7 @@ function renderRoom() {
   if (fresh) fresh.onclick = async (e) => {
     e.preventDefault()
     const id = currentRoom
-    if (!confirm(`Start a new conversation in ${r.name}?\n\nIts members forget what was said in this room’s chat, and outside content read there no longer makes their writes ask. The transcript, the board and their memory stay, and a note on the board marked (outside content) keeps their writes asking until you take the mark off.`)) return
+    if (!confirm(`Start a new conversation in ${r.name}?\n\nIts members forget what was said in this room’s chat, and outside content read there no longer makes their writes ask. The transcript, the board and their memory stay, and a note on the board marked (outside content) keeps their writes asking: take the mark off first, then start the conversation over.`)) return
     const res = await api(`/api/rooms/${encodeURIComponent(id)}/new`, { method: 'POST', body: '{}' })
     if (res.error) {
       alert(res.error)

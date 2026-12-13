@@ -346,7 +346,9 @@ export class Setup {
     this.syncAdapter(spec)
     const model = models.includes(spec.defaultModel) ? spec.defaultModel : models[0]
     try {
-      if (p) updatePersona(p, { providers: [spec.id], model })
+      // Looked up again: the bot may have been archived while its key was
+      // being checked.
+      if (p) updatePersona(this.bot(p.id, true)!, { providers: [spec.id], model })
     } finally {
       // The key is stored either way, and the page has to hear about it.
       this.changed(spec.id)
@@ -395,7 +397,9 @@ export class Setup {
       const ids = [...PROVIDERS.map((s) => s.id), 'ollama', 'claude'].join(', ')
       throw refuse(`${provider ? `${this.who(p)} cannot run on ${provider} from here` : 'name a provider'}: pick one of ${ids}`)
     }
-    updatePersona(p, { providers: [provider], model: model ?? null })
+    // Looked up again, as in saveKey: the checks above wait on Ollama or a
+    // vendor.
+    updatePersona(this.bot(p.id, true)!, { providers: [provider], model: model ?? null })
     this.changed(p.id)
     return { ok: true }
   }

@@ -886,6 +886,39 @@ describe('the bot the page has in view', () => {
     await h.close()
   })
 
+  // Another tab can archive the bot while the vendor is still looking at its
+  // key, or at the model it is to use.
+  it('refuses as gone a bot archived while its key or model was being checked, and keeps the key that checked out', async () => {
+    let held = 0
+    let release = () => {}
+    const gate =
+      (host: string): Handler =>
+      async (url, init) => {
+        held++
+        await new Promise<void>((r) => (release = r))
+        return VENDORS[host](url, init)
+      }
+    const h = await withDev({ vendors: { 'api.x.ai': gate('api.x.ai'), 'api.openai.com': gate('api.openai.com') } })
+    const gone = { status: 400, body: { error: 'there is no bot called dev any more: reload the page' } }
+    const saving = h.call('POST', '/api/setup/provider?bot=dev', { provider: 'xai-api', key: XAI_KEY })
+    await until(() => held === 1)
+    rmSync(join(h.botsDir, 'dev'), { recursive: true })
+    release()
+    expect(await saving).toEqual(gone)
+    expect(h.secrets.names()).toContain(providerSpec('xai-api')!.keyEnv)
+    expect(h.events).toContainEqual({ event: 'setup', data: { changed: 'xai-api' } })
+
+    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['openai-api'] })
+    h.secrets.set('OPENAI_API_KEY', KEY)
+    const using = h.call('POST', '/api/setup/use?bot=dev', { provider: 'openai-api', model: 'gpt-5.5' })
+    await until(() => held === 2)
+    rmSync(join(h.botsDir, 'dev'), { recursive: true })
+    release()
+    expect(await using).toEqual(gone)
+    expect(existsSync(join(h.botsDir, 'dev'))).toBe(false)
+    await h.close()
+  })
+
   it('names that bot in a refusal, and the default bot as the assistant, as before', async () => {
     const h = await withDev({ env: { OLLAMA_URL: `${OLLAMA_URL}/tools` } })
     expect((await h.call('POST', '/api/setup/use?bot=dev', { provider: 'ollama', model: 'gemma2:latest' })).body.error).toBe(

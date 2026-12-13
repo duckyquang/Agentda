@@ -3150,6 +3150,27 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect.poll(() => bots.find((b) => b.id === 'scout')?.provider).toBe('ollama')
     })
 
+    it('keeps a key it could not save yet for want of the chosen bot’s status, without calling it wrong', async () => {
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('scout').click()
+      await page.locator('#thread-failed').waitFor()
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const gemini = page.locator('#setup .row').filter({ hasText: /^Gemini/ })
+      await gemini.locator('.row-head').click()
+      const key = gemini.getByLabel('API key')
+      await key.fill('gemini-test')
+      await gemini.getByRole('button', { name: 'Check and save' }).click()
+      await gemini.getByText('The bot you chose has not loaded yet: wait a moment, or reload the page', { exact: true }).waitFor()
+      expect([await key.getAttribute('aria-invalid'), await key.inputValue()]).toEqual([null, 'gemini-test'])
+    })
+
     it('keeps the New bot form open when a switch begun before it lands', async () => {
       await add(persona('aria', 'Aria'))
       const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
@@ -3268,6 +3289,25 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect.poll(() => last.evaluate((el) => el.isConnected), { timeout: 20_000 }).toBe(false)
       expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
       await choose('dev')
+      expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('lands in the box when a thread whose note had focus is read on a reconnect', async () => {
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 2 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      await page.locator('#thread-failed button:focus').waitFor()
+      await api.close()
+      api = new ControlApi(deps)
+      expect(await api.listen(port)).toBe(port)
+      await page.locator('#input:focus').waitFor({ timeout: 20_000 })
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })
 

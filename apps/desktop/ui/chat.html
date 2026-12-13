@@ -2222,7 +2222,9 @@ function keyRow(id) {
     } catch (err) {
       if (err.status !== 401) {
         problem(error, err)
-        invalid(key, error)
+        // Only the daemon's answer can be about the key: a request that never
+        // reached it, or that waits for the chosen bot to load, is not.
+        if (err.status) invalid(key, error)
         key.focus()
       }
     } finally {
@@ -3381,6 +3383,9 @@ async function reload() {
     if (shown !== bot) return void (again = true)
     const to = switching
     switching = null
+    // Focus on the note of a failed read goes with it: read again on its own,
+    // as on a reconnect, the thread is landed in as a switch would be.
+    const lost = $('thread-failed')?.contains(document.activeElement)
     drawn = bot
     renderThread(data)
     if (!routed) {
@@ -3390,7 +3395,7 @@ async function reload() {
       if (status.assistant.ready || !status.assistant.default) openChat()
       else openSetup(1, { first: true })
     } else if (view === 'gate') openChat()
-    if (to) land(to)
+    if (to || lost) land(to ?? {})
   } catch (err) {
     // Read again next, for the bot in view: that read says how it went, and a
     // switch begun meanwhile lands with it.

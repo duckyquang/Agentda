@@ -1,6 +1,6 @@
 import { defaultPolicy, type Persona } from '@agentda/core'
 import { describe, expect, it } from 'vitest'
-import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from '../src/routing'
+import { handsOffFrom, planDispatch, routineChat, Serial, type Speaker, Speakers } from '../src/routing'
 
 const persona = (id: string, coordinator = false): Persona =>
   ({
@@ -88,6 +88,15 @@ describe('where a reply may hand work on', () => {
     expect(handsOffFrom('desktop:dev')).toBe(false)
     expect(handsOffFrom('42')).toBe(true)
     expect(handsOffFrom('room:war')).toBe(true)
+  })
+})
+
+describe('where a routine posts', () => {
+  it('the brief, which only reads, in the bot’s own thread even while a Telegram chat is its home, and any other routine at home', () => {
+    const home = () => '42'
+    expect(routineChat('dev', { readsOnly: true }, home)).toBe('desktop:dev')
+    expect(routineChat('dev', {}, home)).toBe('42')
+    expect(routineChat('dev', undefined, home)).toBe('42')
   })
 })
 

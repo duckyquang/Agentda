@@ -41,6 +41,12 @@ export function planDispatch(text: string, from: Persona, known: Persona[]): Dis
 // every bot speaks in the open, keep their handoffs.
 export const handsOffFrom = (chat: string): boolean => !chat.startsWith('desktop:')
 
+// Where a routine's run posts. A reads-only routine, the morning brief, posts
+// in the bot's own thread, where the chat page shows it, even while a bridge
+// is the bot's home. Every other routine keeps its home chat (FR-32).
+export const routineChat = (bot: string, routine: { readsOnly?: boolean } | undefined, home: () => string): string =>
+  routine?.readsOnly ? `desktop:${bot}` : home()
+
 // A bridge the daemon can speak through. Kept structural so this file does not
 // depend on any platform's SDK.
 export interface Speaker {

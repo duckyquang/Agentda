@@ -59,7 +59,7 @@ import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
-import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from './routing'
+import { handsOffFrom, planDispatch, routineChat, Serial, type Speaker, Speakers } from './routing'
 import { canRead, NOTHING_TO_READ, Schedule } from './schedule'
 import { ownServers } from './servers'
 import { Setup } from './setup'
@@ -1054,9 +1054,7 @@ const scheduler = new Scheduler(
   () => personas,
   async (persona, routineId, prompt, run) => {
     const routine = persona.routines.find((r) => r.id === routineId)
-    // A reads-only routine, the morning brief, posts where the chat page
-    // shows it. Every other routine keeps its home chat (FR-32).
-    const chat = routine?.readsOnly ? `desktop:${persona.id}` : homeChat(persona)
+    const chat = routineChat(persona.id, routine, () => homeChat(persona))
     const meta: RoutineMeta = {
       id: routineId,
       occurrence: run.occurrence,

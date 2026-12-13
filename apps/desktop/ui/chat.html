@@ -3356,9 +3356,12 @@ function handle(type, d) {
   if (type === 'chat' && d.bot === bot) {
     if (live) addMessage(d.message)
     else {
-      // That read draws it quietly, if it can: a reply is read out now, as one
-      // drawn would be, in the name of the bot chosen.
-      if (d.message?.role === 'bot') announce(`${botName(true, named)} said: ${d.message.text.slice(0, 600)}`)
+      // That read draws it quietly, if it can: what drawing it would read out
+      // is read out now, a reply in the name of the bot chosen.
+      const m = d.message
+      const kind = m?.meta?.kind
+      if (m?.role === 'bot') announce(`${botName(true, named)} said: ${m.text.slice(0, 600)}`)
+      else if (m?.role === 'note' && (kind === 'error' || kind === 'warning')) announce(note(m).querySelector('p').textContent, kind === 'error')
       reload()
     }
   } else if (type === 'chat-cleared' && d.bot === bot) clearThread()

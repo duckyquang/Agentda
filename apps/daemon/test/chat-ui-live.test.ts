@@ -3443,6 +3443,32 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect.poll(() => inOrder(page)).toEqual(['reply: Said meanwhile.'])
     })
 
+    it('reads out a warning or a failure that comes in a thread that could not be read, as drawing it would', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 3 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      // Each has the thread read again, which fails the same way and says nothing more.
+      for (const [text, meta] of [
+        ['(no reply)', { kind: 'warning' }],
+        ['error: The model could not be reached.', { kind: 'error', error: 'other' }],
+      ] as const) {
+        const reread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+        log('note', text, meta, 'dev')
+        await reread
+      }
+      await expect.poll(() => Promise.all([page.locator('#say').textContent(), page.locator('#shout').textContent()])).toEqual([
+        'No reply came back. Try again, or ask in other words.',
+        'The model could not be reached.',
+      ])
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
+    })
+
     it('shows words sent while a thread could not be read under its note, so they aren’t sent again, and once in the thread when it is read', async () => {
       await add(persona('dev', 'Dev'))
       await page.route(

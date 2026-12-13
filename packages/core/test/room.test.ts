@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -116,9 +116,40 @@ describe('room config (R1, R2)', () => {
     const root = tmp()
     writeRoom(root, 'good', WAR_ROOM)
     writeRoom(root, 'bad', 'id = "bad"\n')
-    const { rooms, errors } = loadRooms(root)
+    const { rooms, errors, broken } = loadRooms(root)
     expect(rooms.map((r) => r.id)).toEqual(['war'])
     expect(errors[0]).toMatch(/at least two/)
+    expect(broken).toEqual([{ id: 'bad', why: 'a room needs at least two members' }])
+  })
+
+  // The parser's words quote the file around where it stopped, and mean
+  // nothing on the page: the log keeps them, and why says the line.
+  it('lists a room.toml that is half edited with the line the edit has got to as why', () => {
+    const root = tmp()
+    writeRoom(root, 'torn', 'id = "torn"\nname = \n')
+    writeRoom(root, 'war', WAR_ROOM.replace('bot = "critic"', 'bot = "critic'))
+    const { errors, broken } = loadRooms(root)
+    expect(errors).toEqual(expect.arrayContaining([expect.stringContaining('\n2:  name = \n'), expect.stringContaining('\n18:  bot = "critic\n')]))
+    expect(broken).toEqual([
+      { id: 'torn', why: "room.toml can't be read at line 2" },
+      { id: 'war', why: "room.toml can't be read at line 18" },
+    ])
+  })
+
+  it('keeps the path out of why when a folder’s name has a line break in it', () => {
+    const root = tmp()
+    writeRoom(root, 'q3\nplan', 'id = "q3"\n')
+    expect(loadRooms(root).broken).toEqual([{ id: 'q3\nplan', why: 'a room needs at least two members' }])
+  })
+
+  // A file that won't parse says nothing of its id, so it has its folder's.
+  it('gives the id each room that can’t open will have once it does', () => {
+    const root = tmp()
+    writeRoom(root, 'copy', WAR_ROOM)
+    writeRoom(root, 'torn', 'id = "x"\nname = \n')
+    const { broken, taken } = loadRooms(root, ['chief'])
+    expect(broken.map((b) => b.id)).toEqual(['copy', 'torn'])
+    expect(taken.sort()).toEqual(['torn', 'war'])
   })
 
   it('createRoom writes a folder that loads back through the same validation', () => {
@@ -128,6 +159,19 @@ describe('room config (R1, R2)', () => {
     expect(loadRoom(join(root, 'r1')).members).toHaveLength(2)
     expect(() => createRoom(root, { id: 'r1', members: [] })).toThrow(/already exists/)
     expect(() => createRoom(root, { id: 'r2', members: [{ bot: 'a' }, { bot: 'zz' }] }, ['a'])).toThrow(/no bot called zz/)
+  })
+
+  it('createRoom writes nothing for a spec it refuses, so the same id can make a room after', () => {
+    const root = tmp()
+    expect(() => createRoom(root, { id: 'r1', members: [{ bot: 'a' }, { bot: 'zz' }] }, ['a'])).toThrow(/no bot called zz/)
+    expect(existsSync(join(root, 'r1'))).toBe(false)
+    mkdirSync(join(root, 'r2'))
+    writeFileSync(join(root, 'r2', 'notes.md'), 'kept')
+    expect(() => createRoom(root, { id: 'r2', members: [{ bot: 'a' }] }, ['a'])).toThrow(/at least two members/)
+    expect(readdirSync(join(root, 'r2'))).toEqual(['notes.md'])
+    expect(loadRooms(root, ['a', 'b'])).toEqual({ rooms: [], errors: [], broken: [], taken: [] })
+    for (const id of ['r1', 'r2']) expect(createRoom(root, { id, members: [{ bot: 'a' }, { bot: 'b' }] }, ['a', 'b']).id).toBe(id)
+    expect(loadRooms(root, ['a', 'b']).rooms.map((r) => r.id)).toEqual(['r1', 'r2'])
   })
 })
 

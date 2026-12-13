@@ -96,7 +96,12 @@ function asString(v: unknown, what: string, file: string): string {
 export function loadRoom(dir: string, knownBots?: string[]): Room {
   const file = join(dir, 'room.toml')
   if (!existsSync(file)) throw new Error(`no room.toml in ${dir}`)
-  const cfg = parseToml(readFileSync(file, 'utf8')) as Record<string, any>
+  return roomFrom(parseToml(readFileSync(file, 'utf8')) as Record<string, any>, dir, file, knownBots)
+}
+
+// A parsed room.toml, checked as loadRoom checks it, so createRoom can check a
+// spec before it writes anything.
+function roomFrom(cfg: Record<string, any>, dir: string, file: string, knownBots?: string[]): Room {
   const id = String(cfg.id ?? dir.split('/').pop())
   if (!/^[\w-]+$/.test(id)) throw new Error(`${file}: room id must be letters, digits, - or _`)
   const protocol = (cfg.protocol ?? 'moderated') as Protocol
@@ -149,20 +154,38 @@ export function loadRoom(dir: string, knownBots?: string[]): Room {
 }
 
 // Every valid room under `dir`, plus the reasons the invalid ones were skipped
-// — one broken room.toml must not take the others down with it.
-export function loadRooms(dir: string, knownBots?: string[]): { rooms: Room[]; errors: string[] } {
+// — one broken room.toml must not take the others down with it. broken has
+// the same reasons by folder, for a list of rooms that can't open, and taken
+// the ids those rooms will have once they open, for a new room to pass over.
+export function loadRooms(
+  dir: string,
+  knownBots?: string[],
+): { rooms: Room[]; errors: string[]; broken: { id: string; why: string }[]; taken: string[] } {
   const rooms: Room[] = []
   const errors: string[] = []
-  if (!existsSync(dir)) return { rooms, errors }
+  const broken: { id: string; why: string }[] = []
+  const taken: string[] = []
+  if (!existsSync(dir)) return { rooms, errors, broken, taken }
   for (const e of readdirSync(dir, { withFileTypes: true })) {
-    if (!e.isDirectory() || !existsSync(join(dir, e.name, 'room.toml'))) continue
+    const file = join(dir, e.name, 'room.toml')
+    if (!e.isDirectory() || !existsSync(file)) continue
+    let cfg: Record<string, any> = {}
     try {
-      rooms.push(loadRoom(join(dir, e.name), knownBots))
+      cfg = parseToml(readFileSync(file, 'utf8')) as Record<string, any>
+      rooms.push(roomFrom(cfg, join(dir, e.name), file, knownBots))
     } catch (err) {
-      errors.push((err as Error).message)
+      const { message, line } = err as Error & { line?: unknown }
+      errors.push(message)
+      // The page shows why on one line, between the room's name and what to
+      // do, and has no use for the file's path, which roomFrom puts first.
+      // The TOML parser's words quote the file around where it stopped, so
+      // the line is said instead, as it is of a bot.toml.
+      const why = message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message
+      broken.push({ id: e.name, why: typeof line === 'number' ? `room.toml can't be read at line ${line}` : why.split('\n')[0] })
+      taken.push(String(cfg.id ?? e.name))
     }
   }
-  return { rooms: rooms.sort((a, b) => a.id.localeCompare(b.id)), errors }
+  return { rooms: rooms.sort((a, b) => a.id.localeCompare(b.id)), errors, broken: broken.sort((a, b) => a.id.localeCompare(b.id)), taken }
 }
 
 const tomlString = (s: string) => JSON.stringify(s) // TOML basic strings share JSON's escapes
@@ -178,13 +201,14 @@ export interface RoomSpec {
   maxRounds?: number
 }
 
-// Writes a room folder from a spec, then loads it back through the same
-// validation a hand-written one gets.
+// Writes a room folder from a spec that passes the same validation a
+// hand-written one gets.
 export function createRoom(roomsDir: string, spec: RoomSpec, knownBots?: string[]): Room {
   if (!/^[\w-]+$/.test(spec.id)) throw new Error('room id must be letters, digits, - or _')
   const dir = join(roomsDir, spec.id)
-  if (existsSync(join(dir, 'room.toml'))) throw new Error(`a room called ${spec.id} already exists`)
-  const lines = [
+  const file = join(dir, 'room.toml')
+  if (existsSync(file)) throw new Error(`a room called ${spec.id} already exists`)
+  const text = [
     `id = ${tomlString(spec.id)}`,
     `name = ${tomlString(spec.name ?? spec.id)}`,
     ...(spec.topic ? [`topic = ${tomlString(spec.topic)}`] : []),
@@ -200,17 +224,13 @@ export function createRoom(roomsDir: string, spec: RoomSpec, knownBots?: string[
       ...(m.brief ? [`brief = ${tomlString(m.brief)}`] : []),
       '',
     ]),
-  ]
+  ].join('\n')
+  // Checked as it will load, before anything is written: a refused spec leaves
+  // nothing for the next create, or the next load, to trip on.
+  const room = roomFrom(parseToml(text) as Record<string, any>, dir, file, knownBots)
   mkdirSync(dir, { recursive: true })
-  const file = join(dir, 'room.toml')
-  writeFileSync(file, lines.join('\n'))
-  try {
-    return loadRoom(dir, knownBots)
-  } catch (err) {
-    // Don't leave a half-valid room behind for the next load to trip on.
-    writeFileSync(file, `# rejected: ${(err as Error).message}\n${lines.map((l) => `# ${l}`).join('\n')}`)
-    throw err
-  }
+  writeFileSync(file, text)
+  return room
 }
 
 // The board: a Markdown file in the room folder, so it is hand-editable like

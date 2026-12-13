@@ -243,6 +243,14 @@ describe('rooms in the daemon (R9, R10)', () => {
     expect(s.hub.status().map((r) => r.id)).toEqual(['launch', 'pair'])
     expect(() => s.hub.create({ id: 'bad', members: [{ bot: 'chief' }, { bot: 'ghost' }] })).toThrow(/no bot called ghost/)
   })
+
+  it('lists a room that names a bot that isn’t there by its folder, with why it can’t open', () => {
+    const s = setup()
+    mkdirSync(join(s.root, 'rooms', 'war-room'))
+    writeFileSync(join(s.root, 'rooms', 'war-room', 'room.toml'), '[[members]]\nbot = "chief"\n[[members]]\nbot = "dev"\n')
+    expect(s.hub.load().broken).toEqual([{ id: 'war-room', why: 'no bot called dev' }])
+    expect(s.hub.status().map((r) => r.id)).toEqual(['launch'])
+  })
 })
 
 // A member that never read anything still works on what one that did said:

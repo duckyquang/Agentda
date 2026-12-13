@@ -50,7 +50,7 @@ export class RoomHub {
   }
 
   // Read fresh each time: rooms are folders people edit by hand.
-  load(): { rooms: Room[]; errors: string[] } {
+  load(): { rooms: Room[]; errors: string[]; broken: { id: string; why: string }[] } {
     return loadRooms(this.deps.roomsDir, this.deps.personas().map((p) => p.id))
   }
 

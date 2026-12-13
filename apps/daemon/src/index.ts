@@ -540,8 +540,8 @@ const api = new ControlApi({
   updateBot: (botId, patch) => {
     const p = personas.find((x) => x.id === botId)
     if (!p) throw new Error(`no bot named ${botId}`)
-    // The panel sends the name with every save, so only a new one is checked:
-    // a bot named before these rules still saves its other settings.
+    // Only a new name is checked, so a bot named before these rules still
+    // saves its other settings when a page sends its name back as it was.
     const name = patch.name === undefined || patch.name === p.name ? patch.name : setup.checkName(patch.name, p.id)
     const next = updatePersona(p, { ...patch, name })
     personas = readPersonas()

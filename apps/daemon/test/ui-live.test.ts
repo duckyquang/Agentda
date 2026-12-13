@@ -1192,6 +1192,40 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(patched.at(-1)?.patch.packs).toEqual(['files'])
   })
 
+  // A name written in bot.toml by hand can hold what a text box can't: the
+  // box drops a line break and shows a NUL as U+FFFD. Sent back as shown, it
+  // is a name nobody typed, which the daemon checks as a rename and can
+  // refuse, along with the rest of the save.
+  it('sends a bot’s name only once the person changes it, never a stored one as the box shows it', async () => {
+    let stored = ''
+    const read = async (route: Route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...(await res.json()), name: stored } })
+    }
+    await page.route('**/api/bots/chief', read)
+    onTestFinished(() => page.unroute('**/api/bots/chief', read))
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    const names = [
+      ['Night\nDesk', 'NightDesk'],
+      ['Day\r\nDesk', 'DayDesk'],
+      ['Dusk\u{0}Desk', 'Dusk\u{FFFD}Desk'],
+      ['Chief', 'Chief'],
+    ]
+    for (const [name, shown] of names) {
+      stored = name
+      await page.click('[data-view="settings"]')
+      await expect.poll(() => page.inputValue('#e-name')).toBe(shown)
+      const saves = patched.length
+      await page.click('#e-save')
+      await expect.poll(() => patched.length, { timeout: 10_000 }).toBe(saves + 1)
+      expect(patched.at(-1)?.patch, JSON.stringify(name)).not.toHaveProperty('name')
+    }
+    await page.fill('#e-name', 'Night Desk')
+    await page.click('#e-save')
+    await expect.poll(() => patched.at(-1)?.patch.name, { timeout: 10_000 }).toBe('Night Desk')
+  })
+
   // Picked with Settings open, a bot's settings were read but not drawn, so it
   // said Pick a bot; picked with Routines open, they were not read at all, so
   // none of its routines showed.

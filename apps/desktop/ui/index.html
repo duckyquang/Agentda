@@ -650,8 +650,13 @@ function renderSettings() {
   const num = (id) => (el(id).value === '' ? null : Number(el(id).value))
 
   el('e-save').onclick = async () => {
+    // Only a name the person changed: one the box can't hold as stored comes
+    // back as another, which the daemon checks as a rename and can refuse,
+    // the whole save with it. The box drops a line break, which defaultValue
+    // keeps.
+    const name = el('e-name')
     const r = await api(`/api/bots/${encodeURIComponent(current)}`, { method: 'POST', body: JSON.stringify({
-      name: el('e-name').value,
+      ...(name.value !== name.defaultValue.replace(/[\r\n]/g, '') && { name: name.value }),
       prompt: el('e-prompt').value,
       providers: csv('e-providers'),
       model: el('e-model').value || null,

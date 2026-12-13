@@ -3059,7 +3059,9 @@ function paintElsewhere() {
     stored = localStorage.getItem(SEEN)
     upTo = JSON.parse(stored) ?? {}
   } catch {}
-  for (const b of chats) if (b.id === bot || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
+  // The bot in view's count once its thread is drawn: not while it is read,
+  // nor when that read failed.
+  for (const b of chats) if ((b.id === bot && drawn === bot) || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
   // Written only when it changed: each write repaints the other tabs.
   const marks = JSON.stringify(upTo)
   if (marks !== stored) {

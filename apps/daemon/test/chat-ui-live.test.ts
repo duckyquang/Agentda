@@ -3322,6 +3322,27 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })
 
+    it('keeps a reply new while the thread it is in could not be read', async () => {
+      await add(persona('dev', 'Dev'))
+      log('bot', 'Not seen yet.', undefined, 'dev')
+      const elsewhere = () => page.locator('#elsewhere').textContent()
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Dev')}.`)
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      // Its row says so with Dev in view, and the switch once it is not.
+      await page.locator('#bot-switch').click()
+      await expect.poll(() => row('dev').textContent()).toBe('Dev, New')
+      await page.keyboard.press('Escape')
+      await choose(BOT)
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Dev')}.`)
+    })
+
     it('keeps words that could not be sent marked so when the thread of the bot in view is read again', async () => {
       await add(persona('dev', 'Dev'))
       await page.route(

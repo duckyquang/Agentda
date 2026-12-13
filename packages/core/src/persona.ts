@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { parse as parseToml } from 'smol-toml'
 import { type BotPolicy, defaultPolicy, type Mode } from './gate'
 import { loadSkills, type Skill } from './skills'
@@ -436,7 +437,7 @@ export function archivePersona(botsDir: string, p: Persona, stamp = new Date().t
 // runs when the human says so and not before.
 export function appendRoutine(
   p: Persona,
-  routine: { id: string; cron: string; prompt: string; steps?: string; enabled?: boolean },
+  routine: { id: string; cron: string; prompt: string; steps?: string; enabled?: boolean; tz?: string; catchUpMinutes?: number; readsOnly?: boolean },
 ): Persona {
   if (!/^[\w-]+$/.test(routine.id)) throw new Error('routine id must be letters, digits, dashes or underscores')
   const cfgPath = join(p.dir, 'bot.toml')
@@ -449,12 +450,108 @@ export function appendRoutine(
     '[[routines]]',
     `id = ${JSON.stringify(routine.id)}`,
     `cron = ${JSON.stringify(routine.cron)}`,
+    ...(routine.tz ? [`tz = ${JSON.stringify(routine.tz)}`] : []),
     `prompt = ${JSON.stringify(routine.prompt)}`,
     ...(routine.steps ? [`steps = ${JSON.stringify(routine.steps)}`] : []),
+    ...(routine.catchUpMinutes ? [`catch_up_minutes = ${tomlValue(routine.catchUpMinutes)}`] : []),
+    ...(routine.readsOnly ? ['reads_only = true'] : []),
     `enabled = ${routine.enabled === true}`,
     '',
   ].join('\n')
   writeFileSync(cfgPath, before.endsWith('\n') ? before + block.slice(1) : before + block)
+  return loadPersona(p.dir)
+}
+
+// Which lines of a TOML file start inside a multi-line string. A line of a
+// prompt can read as a key, a comment or a table header, and is none of them.
+function insideStrings(src: string): boolean[] {
+  const inside = src.split('\n').map(() => false)
+  for (const m of src.matchAll(/"""(?:[^\\]|\\[\s\S])*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|#.*/g)) {
+    const from = src.slice(0, m.index).split('\n').length
+    for (let i = from; i < from + m[0].split('\n').length - 1; i++) inside[i] = true
+  }
+  return inside
+}
+
+// The one [[routines]] table in bot.toml with this id: its header, its id line,
+// and where it ends, at the next header or the end of the file. A routine in an
+// inline array has no table to edit, and of two with one id there is no
+// telling which the person meant, so both are left to them.
+function routineTable(p: Persona, id: string) {
+  const cfgPath = join(p.dir, 'bot.toml')
+  const src = readFileSync(cfgPath, 'utf8')
+  const cfg = parseToml(src) as Record<string, any>
+  const at = Array.isArray(cfg.routines) ? cfg.routines.findIndex((r: any) => r?.id === id) : -1
+  if (at < 0) throw new Error(`${p.id} has no routine called ${id}`)
+  const lines = src.split('\n')
+  const inside = insideStrings(src)
+  const tables: { header: number; idLine: number; end: number }[] = []
+  for (let header = 0; header < lines.length; header++) {
+    if (inside[header] || !/^\s*\[\[\s*routines\s*\]\]/.test(lines[header])) continue
+    let end = header + 1
+    while (end < lines.length && (inside[end] || !/^\s*\[/.test(lines[end]))) end++
+    const idLine = lines.findIndex((l, i) => i > header && i < end && !inside[i] && /^\s*id\s*=\s*(["'])(.*?)\1/.exec(l)?.[2] === id)
+    if (idLine >= 0) tables.push({ header, idLine, end })
+  }
+  if (tables.length !== 1) {
+    throw new Error(`${cfgPath} has ${tables.length ? 'more than one' : 'no'} [[routines]] table for ${id}, so nothing was written: make the change in that file by hand`)
+  }
+  return { cfgPath, cfg, at, lines, inside, ...tables[0] }
+}
+
+// The lines were found by matching, and a match can be wrong, so the file is
+// written only if it then reads as `want`: what it held, with this one change.
+function writeRoutines(cfgPath: string, lines: string[], want: unknown): void {
+  const next = lines.join('\n')
+  let same = false
+  try {
+    same = isDeepStrictEqual(parseToml(next), want)
+  } catch {
+    // A result that no longer parses is refused like any other.
+  }
+  if (!same) throw new Error(`${cfgPath} would change more than this routine, so nothing was written: make the change in that file by hand`)
+  writeFileSync(cfgPath, next)
+}
+
+// The chat page turns the morning brief on and off and moves it with this.
+// Each line is changed where it is, as setConfigValues does with the bot's own
+// keys, so the person's comments and layout stay theirs.
+export function setRoutine(p: Persona, id: string, change: { cron?: string; tz?: string; enabled?: boolean }): Persona {
+  const t = routineTable(p, id)
+  const missing: string[] = []
+  for (const key of ['cron', 'tz', 'enabled'] as const) {
+    const value = change[key]
+    if (value === undefined) continue
+    t.cfg.routines[t.at][key] = value
+    const at = t.lines.findIndex((l, i) => i > t.header && i < t.end && !t.inside[i] && new RegExp(`^\\s*${key}\\s*=`).test(l))
+    if (at < 0) missing.push(`${key} = ${tomlValue(value)}`)
+    // Only the value, so a comment after it stays.
+    else t.lines[at] = t.lines[at].replace(/^(\s*\w+\s*=\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s#]*)/, (_, lead) => lead + tomlValue(value))
+  }
+  t.lines.splice(t.idLine + 1, 0, ...missing)
+  writeRoutines(t.cfgPath, t.lines, t.cfg)
+  return loadPersona(p.dir)
+}
+
+// Takes a routine out with the comments right above its header and the blank
+// line above those. Comments right above the next header are that table's.
+export function removeRoutine(p: Persona, id: string): Persona {
+  const { cfgPath, cfg, at, lines, inside, header, end } = routineTable(p, id)
+  // Of a string's lines, only its last, with the closing quotes, can sit at the
+  // edge of a walk: it may start with #, but is never blank.
+  const comment = (i: number) => !inside[i] && /^\s*#/.test(lines[i])
+  const blank = (i: number) => !lines[i].trim()
+  let from = header
+  while (from > 0 && comment(from - 1)) from--
+  if (from > 0 && blank(from - 1)) from--
+  // The id line stops both walks: it is neither.
+  let to = end
+  while (comment(to - 1)) to--
+  while (blank(to - 1)) to--
+  lines.splice(from, to - from)
+  cfg.routines.splice(at, 1)
+  if (!cfg.routines.length) delete cfg.routines
+  writeRoutines(cfgPath, lines, cfg)
   return loadPersona(p.dir)
 }
 

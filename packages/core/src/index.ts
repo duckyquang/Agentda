@@ -30,7 +30,7 @@ export {
 } from './bridge'
 export { amendmentReason, type ApprovalReply, parseApprovalReply } from './reply'
 export { fetchAudio, transcribe, type VoiceBackend, type VoiceConfig, voiceConfigFromEnv, VoiceUnavailable } from './voice'
-export { type BudgetVerdict, checkBudget, type Guardrails, recordTurn } from './budget'
+export { type BudgetVerdict, checkBudget, type Guardrails, inQuietHours, recordTurn } from './budget'
 export {
   appendRoutine,
   archivePersona,
@@ -42,7 +42,9 @@ export {
   type Persona,
   type PersonaPatch,
   readMemory,
+  removeRoutine,
   setConfigValues,
+  setRoutine,
   updatePersona,
   setPersonaMode,
   writeMemory,

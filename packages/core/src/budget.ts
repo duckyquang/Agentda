@@ -21,13 +21,17 @@ export function recordTurn(db: Db, bot: string): void {
 const count = (db: Db, bot: string, since: string): number =>
   (db.prepare(`SELECT count(*) c FROM turn_ledger WHERE bot = ? AND ts > datetime('now', ?)`).get(bot, since) as { c: number }).c
 
+// Local hours, [start, end), wrapping midnight when start is the later one. The
+// chat page holds a brief's next runs to the same rule, by this machine's hour.
+export function inQuietHours(hour: number, { start, end }: { start: number; end: number }): boolean {
+  return start <= end ? hour >= start && hour < end : hour >= start || hour < end
+}
+
 // `now` is injectable so quiet-hours logic is testable without waiting for 2am.
 export function checkBudget(db: Db, bot: string, g: Guardrails, now = new Date()): BudgetVerdict {
   if (g.quietHours) {
     const { start, end } = g.quietHours
-    const h = now.getHours()
-    const inQuiet = start <= end ? h >= start && h < end : h >= start || h < end // wraps midnight
-    if (inQuiet) return { ok: false, reason: `quiet hours (${start}:00–${end}:00)` }
+    if (inQuietHours(now.getHours(), g.quietHours)) return { ok: false, reason: `quiet hours (${start}:00–${end}:00)` }
   }
   if (g.perWindow !== undefined && count(db, bot, '-5 hours') >= g.perWindow) {
     return { ok: false, reason: `soft budget reached: ${g.perWindow} turns per 5-hour window (estimate)` }

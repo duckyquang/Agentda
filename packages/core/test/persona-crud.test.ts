@@ -10,15 +10,19 @@ import {
   installPersona,
   loadPersona,
   loadPersonas,
+  type Persona,
   readMemory,
+  removeRoutine,
   setConfigValues,
   setPersonaMode,
+  setRoutine,
   updatePersona,
   writeMemory,
 } from '../src/index'
 
 // SYNTHETIC: every bot here is made up in a temp folder, its bot.toml written
-// by hand, apart from the shipped examples copied in from examples/bots.
+// by hand, apart from the shipped examples copied in from examples/bots and
+// the assistant from bots/assistant.
 
 const roots: string[] = []
 afterAll(() => roots.forEach((r) => rmSync(r, { recursive: true, force: true })))
@@ -402,6 +406,167 @@ describe('reading a routine’s schedule from bot.toml', () => {
     const r = routine('steps = "pay.toml"\nreads_only = true\n')
     expect(r.steps).toContain('pay.toml')
     expect(r.readsOnly).toBeUndefined()
+  })
+})
+
+describe('writing a routine’s schedule to bot.toml', () => {
+  const chief = (src: string) => {
+    const dir = join(botsDir(), 'chief')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'bot.toml'), src)
+    return { p: loadPersona(dir), cfg: join(dir, 'bot.toml') }
+  }
+
+  it('appends a routine with its zone, how late it may run and that it only reads, and none of them unless given', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief' })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    const before = readFileSync(cfg, 'utf8')
+    const brief = { id: 'morning-brief', cron: '0 8 * * 1-5', prompt: 'Write my\nmorning brief.', tz: 'Europe/London', catchUpMinutes: 180, readsOnly: true, enabled: true }
+    expect(appendRoutine(p, brief).routines).toEqual([brief])
+    appendRoutine(p, { id: 'pm', cron: '0 17 * * *', prompt: 'wrap up' })
+    expect(readFileSync(cfg, 'utf8')).toBe(
+      `${before}[[routines]]\nid = "morning-brief"\ncron = "0 8 * * 1-5"\ntz = "Europe/London"\nprompt = "Write my\\nmorning brief."\ncatch_up_minutes = 180\nreads_only = true\nenabled = true\n` +
+        '[[routines]]\nid = "pm"\ncron = "0 17 * * *"\nprompt = "wrap up"\nenabled = false\n',
+    )
+  })
+
+  it('changes a routine’s time, zone and whether it is on where they stand, and no other byte', () => {
+    const src = [
+      '# my chief',
+      'id = "chief"',
+      '',
+      '# first thing',
+      '[[routines]]',
+      'id = "inbox"',
+      'cron = "0 7 * * *"',
+      'prompt = "sort the inbox"',
+      '',
+      '# the brief, weekdays',
+      '[[routines]]',
+      "id = 'am'",
+      '  cron = "0 8 * * 1-5"',
+      "  tz = 'Europe/London'",
+      '  enabled = false # back on the 5th',
+      'prompt = "brief me"',
+      '',
+    ].join('\n')
+    const { p, cfg } = chief(src)
+    const after = setRoutine(p, 'am', { cron: '30 7 * * *', tz: 'America/New_York', enabled: true })
+    expect(readFileSync(cfg, 'utf8')).toBe(src.replace('"0 8 * * 1-5"', '"30 7 * * *"').replace("'Europe/London'", '"America/New_York"').replace('false #', 'true #'))
+    expect(after.routines.map((r) => [r.id, r.cron, r.tz, r.enabled])).toEqual([
+      ['inbox', '0 7 * * *', undefined, true],
+      ['am', '30 7 * * *', 'America/New_York', true],
+    ])
+  })
+
+  it('puts a line the routine lacks right after its id', () => {
+    const src = 'id = "chief"\n\n[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\n'
+    const { p, cfg } = chief(src)
+    setRoutine(p, 'am', { tz: 'Asia/Tokyo', enabled: false })
+    expect(readFileSync(cfg, 'utf8')).toBe(src.replace('id = "am"\n', 'id = "am"\ntz = "Asia/Tokyo"\nenabled = false\n'))
+  })
+
+  // A prompt is a multi-line string, and either kind may hold a line that
+  // reads as a key, a header or a comment: here one that reads as the very
+  // routine being changed.
+  it('finds the routine past prompts whose lines read as keys, tables and comments', () => {
+    const inbox = ['id = "chief"', '', '[[routines]]', 'id = "inbox"', 'cron = "0 7 * * *"', 'prompt = """', '[[routines]]', 'id = "am"', 'cron = "0 9 * * *"', '# step two"""', '']
+    const am = ['[[routines]]', "prompt = '''", '[[routines]]', 'enabled = true', '# step one', "[then] the rest'''", 'id = "am"', 'cron = "0 8 * * 1-5"', 'enabled = false', '']
+    const src = [...inbox.slice(0, -1), ...am].join('\n')
+    const { p, cfg } = chief(src)
+    setRoutine(p, 'am', { cron: '30 7 * * *', enabled: true })
+    expect(readFileSync(cfg, 'utf8')).toBe(src.replace('cron = "0 8 * * 1-5"\nenabled = false', 'cron = "30 7 * * *"\nenabled = true'))
+    expect(removeRoutine(p, 'am').routines.map((r) => r.id)).toEqual(['inbox'])
+    expect(readFileSync(cfg, 'utf8')).toBe(inbox.join('\n'))
+  })
+
+  it('takes a routine out with the comments above it, and leaves the next routine its own', () => {
+    const head = '# my chief\nid = "chief"\n'
+    const inbox = '# first thing\n[[routines]]\nid = "inbox"\ncron = "0 7 * * *"\nprompt = "sort the inbox"\n'
+    const am = '# the brief\n# on weekdays\n[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\n# enabled = true\n'
+    const weekly = '# fridays\n[[routines]]\nid = "weekly"\ncron = "0 17 * * 5"\nprompt = "review the week"\n# not in August\n'
+    const { p, cfg } = chief(`${head}\n${inbox}\n${am}\n${weekly}`)
+    expect(removeRoutine(p, 'am').routines.map((r) => r.id)).toEqual(['inbox', 'weekly'])
+    expect(readFileSync(cfg, 'utf8')).toBe(`${head}\n${inbox}\n${weekly}`)
+    expect(removeRoutine(p, 'weekly').routines.map((r) => r.id)).toEqual(['inbox'])
+    expect(readFileSync(cfg, 'utf8')).toBe(`${head}\n${inbox}`)
+  })
+
+  it('refuses a routine it cannot find as one table, or a result that reads back as more than the change, and writes nothing', () => {
+    const refused = (src: string, change: (p: Persona) => Persona, message: string) => {
+      const { p, cfg } = chief(src)
+      expect(() => change(p), src).toThrow(message.replace('<cfg>', cfg))
+      expect(readFileSync(cfg, 'utf8'), src).toBe(src)
+    }
+    const am = '[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\n'
+    const on = (p: Persona) => setRoutine(p, 'am', { enabled: true })
+    const off = (p: Persona) => removeRoutine(p, 'am')
+    for (const change of [on, off]) {
+      refused('id = "chief"\nroutines = [{ id = "am", cron = "0 8 * * 1-5", prompt = "brief me" }]\n', change, '<cfg> has no [[routines]] table for am, so nothing was written: make the change in that file by hand')
+      refused(`id = "chief"\n\n${am}\n${am}`, change, '<cfg> has more than one [[routines]] table for am, so nothing was written')
+      refused(`id = "chief"\n\n${am.replace('"am"', '"pm"')}`, change, 'chief has no routine called am')
+    }
+    // A key in quotes is not the line looked for, so a second enabled would be
+    // written. And a table of the routine's own would be left behind, to join
+    // the routine before it.
+    refused(`id = "chief"\n\n${am}"enabled" = false\n`, on, '<cfg> would change more than this routine, so nothing was written: make the change in that file by hand')
+    refused(`id = "chief"\n\n${am.replace('"am"', '"inbox"')}\n${am}[routines.env]\nquiet = true\n`, off, '<cfg> would change more than this routine')
+  })
+})
+
+describe('the morning brief the assistant ships with', () => {
+  const shipped = fileURLToPath(new URL('../../../bots/assistant', import.meta.url))
+  const copy = () => {
+    const dir = join(botsDir(), 'assistant')
+    cpSync(shipped, dir, { recursive: true })
+    return dir
+  }
+
+  it('is off, only reads, may run up to three hours late, and has no zone until the page sets one', () => {
+    expect(loadPersona(shipped).routines).toEqual([
+      { id: 'morning-brief', cron: '0 8 * * 1-5', prompt: expect.stringMatching(/^Write my morning brief\./), enabled: false, catchUpMinutes: 180, readsOnly: true },
+    ])
+  })
+
+  it('is turned on, moved and paused with only its own lines changing, and taken out to leave the file as it was before it', () => {
+    const dir = copy()
+    const cfg = join(dir, 'bot.toml')
+    const before = readFileSync(cfg, 'utf8')
+    const on = setRoutine(loadPersona(dir), 'morning-brief', { cron: '30 7 * * *', tz: 'Europe/London', enabled: true })
+    expect(readFileSync(cfg, 'utf8')).toBe(
+      before
+        .replace('id = "morning-brief"\n', 'id = "morning-brief"\ntz = "Europe/London"\n')
+        .replace('cron = "0 8 * * 1-5"', 'cron = "30 7 * * *"')
+        .replace('enabled = false', 'enabled = true'),
+    )
+    // Paused, it keeps its zone: that is how the page tells it from a brief
+    // never set up.
+    expect(setRoutine(on, 'morning-brief', { enabled: false }).routines).toEqual([expect.objectContaining({ tz: 'Europe/London', enabled: false, readsOnly: true })])
+    expect(removeRoutine(on, 'morning-brief').routines).toEqual([])
+    expect(readFileSync(cfg, 'utf8')).toBe(before.slice(0, before.indexOf('\n\n[[routines]]') + 1))
+  })
+
+  // The setup page saves a model as a new key, which goes just above the first
+  // table. Words above the brief's header would then sit over the model.
+  it('keeps its words with it when the setup page adds a key', () => {
+    const dir = copy()
+    const cfg = join(dir, 'bot.toml')
+    const before = readFileSync(cfg, 'utf8')
+    updatePersona(loadPersona(dir), { model: 'gemma4:latest' })
+    const after = readFileSync(cfg, 'utf8')
+    expect(after.replace('model = "gemma4:latest"\n', '')).toBe(before)
+    expect(after.indexOf('model = ')).toBeLessThan(after.indexOf('# The morning brief.'))
+  })
+
+  // setConfigValues and the panel's other edits match bot.toml line by line,
+  // with no idea of strings.
+  it('has a prompt no line of which reads as a key or a table', () => {
+    const [brief] = loadPersona(shipped).routines
+    for (const line of brief.prompt.split('\n')) {
+      expect(line).not.toMatch(/^\s*\w+\s*=/)
+      expect(line).not.toMatch(/^\s*\[/)
+    }
   })
 })
 

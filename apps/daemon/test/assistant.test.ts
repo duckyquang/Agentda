@@ -141,6 +141,16 @@ describe('the default assistant (bots/assistant)', () => {
     }
     for (const name of ['Google', ...SERVICES.map((id) => connector(id)!.name)]) expect(bare.prompt, name).not.toContain(name)
   })
+
+  // Its prompt does name its tool: the brief is a fixed task, and of all the
+  // tools here its run may call GitHub's issues_search alone. Asked for any
+  // other, the model would only be refused.
+  it('ships the morning brief off, asking for no tool but the one search a brief may make', () => {
+    const brief = bare.routines.find((r) => r.id === 'morning-brief')!
+    expect(brief).toMatchObject({ enabled: false, readsOnly: true })
+    const every = [...OWN_READS, ...OWN_WRITES, ...tools('read', 'write', 'outbound', 'destructive')]
+    expect(every.filter((t) => brief.prompt.includes(t.split('__').pop()!))).toEqual(['mcp__github__issues_search'])
+  })
 })
 
 describe('the requests the assistant is judged on', () => {

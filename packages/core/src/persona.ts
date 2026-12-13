@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -349,14 +349,23 @@ export function createPersona(botsDir: string, spec: { id: string; name?: string
   if (!VALID_ID.test(spec.id)) throw new Error('bot id must be lowercase letters, digits or dashes (max 32)')
   const dir = join(botsDir, spec.id)
   if (existsSync(join(dir, 'bot.toml'))) throw new Error(`a bot called ${spec.id} already exists`)
+  const fresh = !existsSync(dir)
   mkdirSync(join(dir, 'memory'), { recursive: true })
-  writeFileSync(
-    join(dir, 'bot.toml'),
-    [`id = "${spec.id}"`, `name = ${JSON.stringify(spec.name ?? spec.id)}`, 'mode = "ask"', ''].join('\n'),
-  )
-  writeFileSync(join(dir, 'prompt.md'), spec.prompt ?? `You are ${spec.name ?? spec.id}.\n`)
-  const { id, ...patch } = spec
-  return updatePersona(loadPersona(dir), patch)
+  try {
+    writeFileSync(
+      join(dir, 'bot.toml'),
+      [`id = "${spec.id}"`, `name = ${JSON.stringify(spec.name ?? spec.id)}`, 'mode = "ask"', ''].join('\n'),
+    )
+    writeFileSync(join(dir, 'prompt.md'), spec.prompt ?? `You are ${spec.name ?? spec.id}.\n`)
+    // Every bot starts in Ask. Auto is the panel's toggle, which says what it means first.
+    const { id, mode: _mode, ...patch } = spec
+    return updatePersona(loadPersona(dir), patch)
+  } catch (err) {
+    // Left behind, a bot.toml is a bot on the next reload, on claude.
+    if (fresh) rmSync(dir, { recursive: true, force: true })
+    else rmSync(join(dir, 'bot.toml'), { force: true })
+    throw err
+  }
 }
 
 // Gives the user a bot that was written ahead of time, as their own copy to
@@ -372,6 +381,9 @@ export function installPersona(templateDir: string, botsDir: string): Persona {
   for (const part of ['bot.toml', 'prompt.md', 'memory', 'skills']) {
     if (existsSync(join(templateDir, part))) cpSync(join(templateDir, part), join(dir, part), { recursive: true })
   }
+  const p = loadPersona(dir)
+  // Every bot starts in Ask, whatever the template it came from says.
+  if (p.policy.mode === 'auto') setPersonaMode(p, 'ask')
   return loadPersona(dir)
 }
 

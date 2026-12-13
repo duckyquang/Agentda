@@ -334,6 +334,32 @@ describe('creating and editing a bot from the app', () => {
     const one = appendRoutine(p, { id: 'pay', cron: '0 9 * * 1', prompt: 'pay' })
     expect(() => appendRoutine(one, { id: 'pay', cron: '0 10 * * 1', prompt: 'pay again' })).toThrow(/already has a routine/)
   })
+
+  // A crafted request to the panel's route can carry a mode. Auto is the
+  // panel's toggle, which says what it means first.
+  it('makes every bot in Ask, whatever mode it is handed', () => {
+    const bots = botsDir()
+    expect(createPersona(bots, { id: 'chief', mode: 'auto' }).policy.mode).toBe('ask')
+    const src = readFileSync(join(bots, 'chief', 'bot.toml'), 'utf8')
+    expect(src).toMatch(/^mode = "ask"$/m)
+    expect(src).not.toContain('auto')
+  })
+
+  // Its three-line bot.toml, left behind, is a bot on claude at the next
+  // reload, after the route that made it answered that it failed.
+  it('takes away what it made when a later step fails, and leaves what a folder already held', () => {
+    const bots = botsDir()
+    const bad = { autoApprove: [{}] as unknown as string[] }
+    expect(() => createPersona(bots, { id: 'chief', ...bad })).toThrow('cannot write object to bot.toml')
+    expect(existsSync(join(bots, 'chief'))).toBe(false)
+
+    mkdirSync(join(bots, 'scout', 'memory'), { recursive: true })
+    writeFileSync(join(bots, 'scout', 'memory', 'notes.md'), 'remember this')
+    expect(() => createPersona(bots, { id: 'scout', ...bad })).toThrow('cannot write object to bot.toml')
+    expect(existsSync(join(bots, 'scout', 'bot.toml'))).toBe(false)
+    expect(readFileSync(join(bots, 'scout', 'memory', 'notes.md'), 'utf8')).toBe('remember this')
+    expect(loadPersonas(bots)).toEqual([])
+  })
 })
 
 // A template as it looks after somebody has run a bot straight out of it: the
@@ -401,6 +427,14 @@ describe('installing a bot from a template', () => {
     const bots = join(botsDir(), 'bots')
     expect(() => installPersona(template('id = "../escaped"\n'), bots)).toThrow(/bot id must be/)
     expect(existsSync(join(bots, '..', 'escaped'))).toBe(false)
+  })
+
+  it('installs a template that says Auto in Ask, and leaves the template as it was', () => {
+    const tpl = template('id = "assistant"\nname = "Assistant"\nmode = "auto"\n')
+    const bots = botsDir()
+    expect(installPersona(tpl, bots).policy.mode).toBe('ask')
+    expect(readFileSync(join(bots, 'assistant', 'bot.toml'), 'utf8')).toBe('id = "assistant"\nname = "Assistant"\nmode = "ask"\n')
+    expect(readFileSync(join(tpl, 'bot.toml'), 'utf8')).toBe('id = "assistant"\nname = "Assistant"\nmode = "auto"\n')
   })
 })
 

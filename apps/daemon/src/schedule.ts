@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -9,12 +10,17 @@ import {
   LATE,
   loadPersona,
   type Persona,
+  refuseReplayOnCodex,
   removeRoutine,
   routineName,
+  type RoutineOutcome,
+  type RoutineRun,
   type Scheduler,
   setRoutine,
 } from '@agentda/core'
 import { CronExpressionParser } from 'cron-parser'
+import type { RoutineMeta } from './api'
+import { routineChat } from './routing'
 
 // Why a brief was skipped without a model turn: a turn spent saying that
 // nothing is connected would only use up the person's window.
@@ -28,6 +34,57 @@ export function canRead(p: Persona): boolean {
     const outcome = decide(tool, p.policy)
     return outcome.kind === 'allow' && outcome.source === 'auto-class'
   })
+}
+
+// The scheduler's run of a routine, come due or asked for: a turn in the chat
+// routineChat() picks, or a note there saying why there was none. Out here
+// rather than in index.ts, which can't be imported, so that where it posts is
+// tested with a bridge as the bot's home.
+export function routineRunner(d: {
+  home: (p: Persona) => string
+  note: (p: Persona, chat: string, text: string, meta: Record<string, unknown>) => void
+  turn: (
+    p: Persona,
+    chat: string,
+    prompt: string,
+    task: string,
+    opts: { scheduled: boolean; routine: RoutineMeta; readsOnly?: boolean; outcome: (o: RoutineOutcome) => void; replay?: unknown },
+  ) => Promise<unknown>
+  replay: (p: Persona, steps: string) => unknown
+}) {
+  return async (persona: Persona, routineId: string, prompt: string, run: RoutineRun): Promise<RoutineOutcome> => {
+    const routine = persona.routines.find((r) => r.id === routineId)
+    const chat = routineChat(persona.id, routine, () => d.home(persona))
+    const meta: RoutineMeta = {
+      id: routineId,
+      occurrence: run.occurrence,
+      ...(routine?.tz && { tz: routine.tz }),
+      ...(run.late && { late: run.late }),
+      ...(run.manual && { manual: true }),
+    }
+    const refusal = routine?.steps ? refuseReplayOnCodex(persona) : undefined
+    if (refusal) return { status: 'error', detail: refusal }
+    // With none of its reads let through, a turn would only say so.
+    if (routine?.readsOnly && !canRead(persona)) {
+      d.note(persona, chat, `(skipped: ${NOTHING_TO_READ})`, { kind: 'skipped', routine: meta })
+      return { status: 'skipped', detail: NOTHING_TO_READ }
+    }
+    // Kept only when a daemon on its way out starts nothing.
+    let outcome: RoutineOutcome = { status: 'skipped', detail: 'Agentda stopped before it ran' }
+    // Awaited, unlike a chat message's turn: the ledger row is how this run
+    // came out.
+    await d.turn(persona, chat, prompt, `${routineId}:${randomUUID()}`, {
+      // Run now isn't held to quiet hours: the person who asked is right there.
+      scheduled: !run.manual,
+      routine: meta,
+      readsOnly: routine?.readsOnly,
+      outcome: (o) => (outcome = o),
+      // A routine with a recorded script replays it; one without is a prompt,
+      // as routines have always been.
+      ...(routine?.steps ? { replay: d.replay(persona, routine.steps) } : {}),
+    })
+    return outcome
+  }
 }
 
 // The chat page's Scheduled view, behind /api/setup/schedule: every routine of

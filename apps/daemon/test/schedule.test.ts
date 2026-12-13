@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { decide, installPersona, LATE, loadPersona, loadPersonas, openDb, type Persona, RUN_NOW, Scheduler, withPacks } from '@agentda/core'
 import { connectorPacks } from '@agentda/mcp-connectors'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { canRead, Schedule } from '../src/schedule'
+import { canRead, NOTHING_TO_READ, routineRunner, Schedule } from '../src/schedule'
 
 // SYNTHETIC: the GitHub token, the ledger's rows and every bot are made up,
 // but for the shipped assistant and the chief example, which are copied in.
@@ -42,6 +42,32 @@ describe('whether a brief has anything to read', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+// As the daemon runs one, with a Telegram chat as the bot's home: a bridge
+// that speaks for the bot there is running. The daemon's live tests run no
+// bridge, so this is the one place a routine's home is anything but the
+// bot's own thread.
+describe('where a routine’s run posts', () => {
+  it('in the bot’s own thread for the brief, which only reads, while a bridge is the bot’s home, and at home for any other routine', async () => {
+    const said: string[] = []
+    const run = routineRunner({
+      home: () => '42',
+      note: (_p, chat, text) => void said.push(`${chat}: ${text}`),
+      turn: async (_p, chat, prompt, _task, opts) => {
+        said.push(`${chat}: ${prompt}${opts.readsOnly ? ' (reads only)' : ''}`)
+        opts.outcome({ status: 'done' })
+      },
+      replay: () => undefined,
+    })
+    const bot = { ...assistant, routines: [...assistant.routines, { id: 'digest', cron: '0 9 * * *', prompt: 'Write the digest.', enabled: true }] }
+    const slot = { occurrence: '2026-12-14T08:00:00.000Z' }
+    expect(await run(withPacks(bot, packs, { GITHUB_TOKEN: 'x' }), 'morning-brief', 'Write my morning brief.', slot)).toEqual({ status: 'done' })
+    expect(await run(withPacks(bot, packs, { GITHUB_TOKEN: 'x' }), 'digest', 'Write the digest.', slot)).toEqual({ status: 'done' })
+    // A brief with nothing to read is skipped where it would have posted.
+    expect(await run(withPacks(bot, packs, {}), 'morning-brief', 'Write my morning brief.', slot)).toEqual({ status: 'skipped', detail: NOTHING_TO_READ })
+    expect(said).toEqual(['desktop:assistant: Write my morning brief. (reads only)', '42: Write the digest.', `desktop:assistant: (skipped: ${NOTHING_TO_READ})`])
   })
 })
 

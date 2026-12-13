@@ -32,7 +32,6 @@ import {
   Owners,
   type Persona,
   type PersonaPatch,
-  refuseReplayOnCodex,
   type Resolution,
   routineName,
   type RoutineOutcome,
@@ -51,7 +50,7 @@ import {
 import { ClaudeAdapter } from '@agentda/provider-claude'
 import { CodexAdapter } from '@agentda/provider-codex'
 import { ApiAdapter, ollamaAdapter } from '@agentda/provider-api'
-import { ReplayAdapter } from '@agentda/watch'
+import { ReplayAdapter, type ReplayOptions } from '@agentda/watch'
 import { CONNECTORS, connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
 import { ControlApi, type RoutineMeta } from './api'
 import { briefing } from './briefing'
@@ -59,8 +58,8 @@ import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
-import { handsOffFrom, planDispatch, routineChat, Serial, type Speaker, Speakers } from './routing'
-import { briefState, canRead, NOTHING_TO_READ, Schedule } from './schedule'
+import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from './routing'
+import { briefState, routineRunner, Schedule } from './schedule'
 import { ownServers } from './servers'
 import { Setup } from './setup'
 import { createBridge } from './telegram'
@@ -1055,47 +1054,22 @@ function homeChat(p: Persona): string {
 const scheduler = new Scheduler(
   db,
   () => personas,
-  async (persona, routineId, prompt, run) => {
-    const routine = persona.routines.find((r) => r.id === routineId)
-    const chat = routineChat(persona.id, routine, () => homeChat(persona))
-    const meta: RoutineMeta = {
-      id: routineId,
-      occurrence: run.occurrence,
-      ...(routine?.tz && { tz: routine.tz }),
-      ...(run.late && { late: run.late }),
-      ...(run.manual && { manual: true }),
-    }
-    const refusal = routine?.steps ? refuseReplayOnCodex(persona) : undefined
-    if (refusal) return { status: 'error' as const, detail: refusal }
-    // With none of its reads let through, a turn would only say so.
-    if (routine?.readsOnly && !canRead(persona)) {
-      log(persona.id, chat, 'note', `(skipped: ${NOTHING_TO_READ})`, { kind: 'skipped', routine: meta })
-      return { status: 'skipped' as const, detail: NOTHING_TO_READ }
-    }
-
-    // Kept only when a daemon on its way out starts nothing.
-    let outcome: RoutineOutcome = { status: 'skipped', detail: 'Agentda stopped before it ran' }
+  routineRunner({
+    home: homeChat,
+    note: (p, chat, text, meta) => void log(p.id, chat, 'note', text, meta),
     // Same path as a chat message, so a routine gets the live checklist, the
     // activity stream and, outside a bot's own thread in the app, handoffs,
-    // and so chatFor is set for the approval card this run may raise. Awaited
-    // here — unlike a chat message — because the ledger row is the outcome of
-    // this run.
-    await enqueueTurn(persona, chat, prompt, `${routineId}:${randomUUID()}`, {
-      // Run now isn't held to quiet hours: the person who asked is right there.
-      scheduled: !run.manual,
-      // The thread as it is now. A message sent from here on waits behind
-      // this run for a turn of its own, and heard here too it would be acted
-      // on twice.
-      answering: (chatLog.list(persona.id, chat, 1)[0]?.id ?? 0) + 1,
-      routine: meta,
-      readsOnly: routine?.readsOnly,
-      outcome: (o) => (outcome = o),
-      // A routine with a recorded script replays it; one without is a prompt,
-      // as routines have always been.
-      ...(routine?.steps ? { replay: replayOptions(persona, routine.steps) } : {}),
-    })
-    return outcome
-  },
+    // and so chatFor is set for the approval card this run may raise.
+    turn: (p, chat, prompt, task, opts) =>
+      enqueueTurn(p, chat, prompt, task, {
+        ...opts,
+        // The thread as it is now. A message sent from here on waits behind
+        // this run for a turn of its own, and heard here too it would be
+        // acted on twice.
+        answering: (chatLog.list(p.id, chat, 1)[0]?.id ?? 0) + 1,
+      }),
+    replay: replayOptions,
+  }),
   {
     // Today's slot of a routine that didn't run, said once, in the bot's own
     // thread: the chat page offers Run now there, and no bridge hears it.
@@ -1110,7 +1084,7 @@ const scheduler = new Scheduler(
 )
 
 // What the replay provider needs to run one recorded routine for one bot.
-function replayOptions(persona: Persona, stepsPath: string) {
+function replayOptions(persona: Persona, stepsPath: string): ReplayOptions {
   return {
     routine: loadRoutine(stepsPath),
     profileDir: join(persona.dir, 'browser-profile'),

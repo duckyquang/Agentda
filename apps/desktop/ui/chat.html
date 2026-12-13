@@ -262,6 +262,17 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .who-text { min-width: 0; }
 .who-text h1 { font-size: var(--t-body); font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; }
 .who-text h1:focus { outline: none; }
+.switch {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px;
+  margin-left: -6px; padding: 0 6px; border: 0; border-radius: 8px;
+  background: none; text-align: left; cursor: pointer;
+}
+#bot-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.switch .chev { color: var(--ink-2); transform: rotate(90deg); transition: transform 200ms var(--ease-out); }
+.switch[aria-expanded="true"] .chev { transform: rotate(-90deg); }
+.dot.wait { color: var(--blue-ink); }
+.dot.new { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .switch:hover { background: var(--fill); } }
 .sub { font-size: var(--t-foot); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .net { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-foot); color: var(--ink-2); }
 .net .spin { width: 11px; height: 11px; border-width: 1.5px; }
@@ -283,6 +294,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 #empty-logo svg { display: block; margin-bottom: 22px; }
 .empty h2 { font-size: var(--t-large); line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; }
 .empty > p { font-size: var(--t-body); color: var(--ink-2); margin-top: 10px; max-width: 32rem; }
+.empty > .fine { font-size: var(--t-foot); }
 .ideas { display: grid; gap: 8px; margin-top: 26px; max-width: 32rem; }
 .idea {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -461,15 +473,46 @@ dialog::backdrop { background: var(--veil); }
 .sheet .error { margin-top: 12px; }
 .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
 
+/* The bot picker: under the switch here, a sheet from the bottom on a phone.
+   Its padding is on the inner box, so a click on the dialog itself is the backdrop. */
+.picker {
+  position: fixed; inset: auto; margin: 0; top: var(--at-top, 64px); left: var(--at-left, 16px);
+  width: min(320px, calc(100vw - 24px)); padding: 0; border-radius: 14px;
+  background: var(--raised); box-shadow: var(--shadow);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+.picker::backdrop { background: transparent; }
+@starting-style { .picker[open] { opacity: 0; transform: translateY(-4px); } }
+.picks-in { padding: 6px; }
+.picks-title { font-size: var(--t-foot); font-weight: 500; color: var(--ink-2); margin: 4px 10px 2px; }
+.picks { list-style: none; margin: 0; padding: 0; }
+.pick {
+  width: 100%; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px;
+  border: 0; border-radius: 10px; background: none; font-size: var(--t-sub); text-align: left; cursor: pointer;
+}
+.pick:focus-visible { outline-offset: -3px; }
+.pick .mark { width: 16px; flex: none; }
+.pick-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--t-foot); color: var(--ink-2); }
+.pick-state.wait { color: var(--blue-ink); font-weight: 600; }
+.pick-state.new { color: var(--ink); }
+.pick-state .spin { width: 11px; height: 11px; border-width: 1.5px; }
+@media (hover: hover) and (pointer: fine) { .pick:hover { background: var(--fill); } }
+.picks-foot { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); display: grid; justify-items: start; }
+.picks-foot .panel-link { margin: 0; white-space: normal; text-align: left; }
+
 @media (max-width: 600px), (pointer: coarse) {
   .btn, .out, .more > summary, .paste > summary { min-height: 44px; }
   .icon-btn, .send { width: 44px; height: 44px; }
   .composer textarea { min-height: 44px; padding: 10px 0; }
   .card-actions .btn { min-height: 44px; }
   .steps > summary, .done > summary { min-height: 44px; }
+  .switch { min-height: 44px; min-width: 44px; }
+  .pick { min-height: 44px; }
 }
 @media (max-width: 600px) {
-  .bar-in { padding: 8px 10px 8px 16px; gap: 8px; }
+  /* The switch's 44 px pads the name already, so the bar stays under 80 px. */
+  .bar-in { padding: 6px 10px 6px 16px; gap: 8px; }
   .bar-actions { gap: 4px; }
   .bar-actions .btn { width: 44px; padding: 0; }
   .bar-actions .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -488,12 +531,17 @@ dialog::backdrop { background: var(--veil); }
   .row-body { padding-left: 14px; padding-right: 14px; }
   .drawer-body { padding-left: 18px; padding-right: 18px; }
   .drawer-head { padding-left: 18px; }
+  .picker { inset: auto 0 0 0; width: 100%; max-width: 100%; border-radius: 20px 20px 0 0; }
+  .picker::backdrop { background: var(--veil); }
+  @starting-style { .picker[open] { transform: translateY(16px); } }
+  .picks-in { padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); }
+  .pick { min-height: 48px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn, .idea, .send, .card, .drawer, .sheet, .chev, .more > summary .icon { transition-property: opacity, background-color; }
+  .btn, .idea, .send, .card, .drawer, .sheet, .picker, .chev, .more > summary .icon { transition-property: opacity, background-color; }
   .btn:active:not(:disabled), .idea:active, .send:active:not(:disabled) { transform: none; }
-  @starting-style { .card { transform: none; } .drawer[open] { transform: none; } .sheet[open] { transform: none; } }
+  @starting-style { .card { transform: none; } .drawer[open] { transform: none; } .sheet[open] { transform: none; } .picker[open] { transform: none; } }
   .spin { animation-duration: 2400ms; }
   .waiting .dot { animation: none; }
 }
@@ -526,9 +574,10 @@ dialog::backdrop { background: var(--veil); }
       <div class="who-box">
         <span id="avatar"></span>
         <div class="who-text">
-          <h1 id="bot-name" tabindex="-1">Assistant</h1>
+          <h1 id="bot-name" tabindex="-1"><button id="bot-switch" class="switch" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="bots" aria-describedby="elsewhere"><span id="bot-label">Assistant</span><span id="bot-dot" class="dot" aria-hidden="true" hidden></span></button></h1>
           <p id="bot-model" class="sub"></p>
           <p class="sub net" hidden><span class="spin" aria-hidden="true"></span>Reconnecting…</p>
+          <p id="elsewhere" class="vh"></p>
         </div>
       </div>
       <div class="bar-actions">
@@ -547,6 +596,7 @@ dialog::backdrop { background: var(--veil); }
         <span id="empty-logo"></span>
         <h2 id="empty-title"></h2>
         <p id="empty-text"></p>
+        <p id="empty-untested" class="fine" hidden></p>
         <div id="ideas" class="ideas"></div>
         <div id="unlock" class="unlock" hidden>
           <p>Connect GitHub to ask about your pull requests and issues, or Google for your email, calendar and Drive.</p>
@@ -583,6 +633,16 @@ dialog::backdrop { background: var(--veil); }
   <div class="sheet-actions">
     <button id="confirm-cancel" class="btn" type="button">Cancel</button>
     <button id="confirm-go" class="btn strong" type="button"></button>
+  </div>
+</dialog>
+
+<dialog id="bots" class="picker" aria-labelledby="bots-title">
+  <div class="picks-in">
+    <h2 id="bots-title" class="picks-title">Bots</h2>
+    <ul id="bots-list" class="picks"></ul>
+    <div class="picks-foot">
+      <a id="bots-panel" class="btn plain panel-link" href="/advanced">Make, rename or remove bots in the full control panel</a>
+    </div>
   </div>
 </dialog>
 
@@ -771,13 +831,17 @@ function problem(el, err) {
 
 let view = null
 let st = null
-let bot = 'assistant'
+const BOT_KEY = 'agentda-bot'
+// This tab's, like the token: another tab can have another bot in view.
+let bot = (() => { try { return sessionStorage.getItem(BOT_KEY) } catch { return null } })() || 'assistant'
+const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
+const setupPath = (p = '') => `/api/setup${p}?bot=${encodeURIComponent(bot)}`
 let firstRun = false
 // In a sentence the default name reads as if a word were missing, as in
 // "Assistant only reaches what you connect here", so there it is your
 // assistant. A name the person chose is used as they wrote it.
-const botName = (start = false) => {
-  const name = st?.assistant?.name?.trim()
+const botName = (start = false, of = st?.assistant?.name) => {
+  const name = of?.trim()
   if (name && !/^assistant$/i.test(name)) return name
   return start ? 'Your assistant' : 'your assistant'
 }
@@ -1747,7 +1811,7 @@ function updateHint() {
   const newest = openCards().at(-1)
   hint.hidden = !newest
   hint.replaceChildren(...(newest ? ['Type yes or no to answer “', ...plainly(newest.title), '”, or use its buttons.'] : []))
-  document.title = newest ? 'Waiting for you · Agentda' : 'Agentda'
+  document.title = newest || waitingElsewhere ? 'Waiting for you · Agentda' : 'Agentda'
 }
 
 // ------------------------------------------------------- the whole thread
@@ -1825,11 +1889,20 @@ function grow() {
   sendButton.disabled = sending || !input.value.trim()
 }
 
+// The send under way, which a switch to another bot waits for.
+let inflight = null
+function send() {
+  if (sending) return
+  inflight = sendNow().finally(() => {
+    inflight = null
+  })
+}
+
 // The words stay in the box until Agentda has them. Refused as too long, or
 // lost with the connection, they are still there to shorten or send again.
-async function send() {
+async function sendNow() {
   const text = input.value
-  if (!text.trim() || !token || sending) return
+  if (!text.trim() || !token) return
   const clientId = newId()
   // The card in view: a yes or a no typed now is meant for it, and the
   // daemon answers that card or says why it can't. With none in view the
@@ -1899,11 +1972,14 @@ function ideas() {
 
 let shownIdeas = ''
 function updateEmpty() {
-  const blank = list.children.length === 1
+  const blank = list.children.length === 1 && !switching
   empty.hidden = !blank
   if (!blank || !st) return
   $('empty-title').textContent = 'Ask in plain words.'
   $('empty-text').textContent = `${botName(true)} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`
+  const untested = !!st.assistant && !st.assistant.default
+  $('empty-untested').hidden = !untested
+  $('empty-untested').textContent = untested ? `${st.assistant.name} hasn’t been tested the way the assistant has: look over its answers.` : ''
   const next = ideas()
   const s = st.services
   $('unlock').hidden = !!(s?.github?.connected || s?.google?.connected)
@@ -1929,9 +2005,7 @@ let soon = 0
 
 function applyStatus(next) {
   st = next
-  const a = st.assistant
-  if (a) bot = a.id
-  $('bot-name').textContent = a?.name || 'Assistant'
+  $('bot-label').textContent = st.assistant?.name || 'Assistant'
   $('bot-model').textContent = runsOn()
   input.placeholder = `Message ${botName()}`
   updateBanner()
@@ -1943,14 +2017,26 @@ function applyStatus(next) {
 
 async function refresh() {
   const n = ++statusSeq
-  const next = await call('GET', '/api/setup')
-  if (n === statusSeq) applyStatus(next)
-  return next
+  const asked = bot
+  const next = await call('GET', setupPath())
+  if (n !== statusSeq || asked !== bot) return
+  // About another bot than the one asked for: that one is gone, and reload()
+  // takes the one the daemon answered for.
+  if (next.assistant && next.assistant.id !== asked) return void reload()
+  applyStatus(next)
 }
 
 function refreshSoon() {
   clearTimeout(soon)
   soon = setTimeout(() => refresh().catch(() => {}), 120)
+}
+
+// A check can take 15 s, and answers for the bot it was asked about. If
+// another is in view by then, the read its own news sets off shows that one.
+function fromCheck(next) {
+  if (next.assistant?.id !== bot) return
+  statusSeq++
+  applyStatus(next)
 }
 
 function runsOn() {
@@ -2078,7 +2164,7 @@ function keyRow(id) {
     progress.lastChild.textContent = `Checking with ${p.label}. This can take up to 15 seconds.`
     progress.hidden = false
     try {
-      const res = await call('POST', '/api/setup/provider', { provider: id, key: key.value })
+      const res = await call('POST', setupPath('/provider'), { provider: id, key: key.value })
       key.value = ''
       replacing = false
       busy = false
@@ -2106,7 +2192,7 @@ function keyRow(id) {
     moreError.hidden = true
     done.textContent = ''
     try {
-      await call('POST', '/api/setup/use', { provider: id, model: chosen })
+      await call('POST', setupPath('/use'), { provider: id, model: chosen })
       done.textContent = `Saved. ${botName(true)} uses ${chosen} now.`
       await refresh().catch(() => {})
     } catch (err) {
@@ -2121,7 +2207,7 @@ function keyRow(id) {
     use.disabled = true
     moreError.hidden = true
     try {
-      await call('POST', '/api/setup/use', { provider: id })
+      await call('POST', setupPath('/use'), { provider: id })
       done.textContent = `Saved. ${botName(true)} uses ${spec().label} now.`
       await refresh().catch(() => {})
       r.head.focus()
@@ -2137,9 +2223,7 @@ function keyRow(id) {
     listModels.replaceChildren(spinner(), 'Checking…')
     moreError.hidden = true
     try {
-      const next = await call('POST', '/api/setup/check')
-      statusSeq++
-      applyStatus(next)
+      fromCheck(await call('POST', setupPath('/check')))
       if (!modelBox.hidden) model.focus()
     } catch (err) {
       if (err.status !== 401) problem(moreError, err)
@@ -2218,7 +2302,7 @@ function localRow() {
     error.hidden = true
     done.textContent = ''
     try {
-      await call('POST', '/api/setup/use', { provider: 'ollama', model })
+      await call('POST', setupPath('/use'), { provider: 'ollama', model })
       done.textContent = `Saved. ${botName(true)} uses ${model} now.`
       await refresh().catch(() => {})
     } catch (err) {
@@ -2281,7 +2365,7 @@ function claudeRow() {
     use.disabled = true
     error.hidden = true
     try {
-      await call('POST', '/api/setup/use', { provider: 'claude' })
+      await call('POST', setupPath('/use'), { provider: 'claude' })
       done.textContent = `Saved. ${botName(true)} uses your Claude login now.`
       await refresh().catch(() => {})
     } catch (err) {
@@ -2414,7 +2498,7 @@ function githubBlock(level) {
   disconnect.addEventListener('click', () =>
     confirmThen({
       title: 'Disconnect GitHub?',
-      text: `Agentda forgets the token, and ${botName()} can no longer reach GitHub. You can connect again with a token at any time.`,
+      text: `Agentda forgets the token, and ${chats.length > 1 ? 'none of your bots can reach' : `${botName()} can no longer reach`} GitHub. You can connect again with a token at any time.`,
       action: 'Disconnect',
       run: async () => {
         await call('DELETE', '/api/setup/github')
@@ -2530,7 +2614,7 @@ function googleBlock(level) {
   disconnect.addEventListener('click', () =>
     confirmThen({
       title: 'Disconnect Google?',
-      text: `Agentda forgets the sign-in, and ${botName()} can no longer reach Gmail, Calendar or Drive. The client stays, so connecting again takes one click.`,
+      text: `Agentda forgets the sign-in, and ${chats.length > 1 ? 'none of your bots can reach' : `${botName()} can no longer reach`} Gmail, Calendar or Drive. The client stays, so connecting again takes one click.`,
       action: 'Disconnect',
       run: async () => {
         await call('DELETE', '/api/setup/google')
@@ -2641,9 +2725,7 @@ const drawer = (() => {
     checkError.hidden = true
     checked.textContent = 'Checking every key and service. This can take up to 15 seconds.'
     try {
-      const next = await call('POST', '/api/setup/check')
-      statusSeq++
-      applyStatus(next)
+      fromCheck(await call('POST', setupPath('/check')))
     } catch (err) {
       if (err.status !== 401) problem(checkError, err)
       paintChecked()
@@ -2675,9 +2757,12 @@ const drawer = (() => {
     })
     remove.addEventListener('click', () => {
       const p = st.providers.find((x) => x.id === id)
+      // Every bot on it, or the bot in view alone when the list could not be read.
+      const on = chats.length ? chats.filter((b) => b.provider === id) : st.assistant?.provider === id ? [st.assistant] : []
+      const who = on.length > 1 ? `${listed(on)} run on ${p.label} now, so they` : on.length ? `${on[0].id === bot ? botName(true, on[0].name) : on[0].name} runs on ${p.label} now, so it` : ''
       confirmThen({
         title: `Remove the ${p.label} key?`,
-        text: `Agentda forgets it.${st.assistant?.provider === id ? ` ${botName(true)} runs on ${p.label} now, so it cannot answer until you add a key or choose another model.` : ''} API keys are shown only once, so keep a copy if you want it back.`,
+        text: `Agentda forgets it.${who && ` ${who} cannot answer until you add a key or choose another model.`} API keys are shown only once, so keep a copy if you want it back.`,
         action: 'Remove key',
         run: async () => {
           await call('DELETE', `/api/setup/provider/${encodeURIComponent(id)}`)
@@ -2798,19 +2883,178 @@ $('confirm-go').addEventListener('click', async () => {
   }
 })
 
-$('new-chat').addEventListener('click', () =>
+$('new-chat').addEventListener('click', () => {
+  // The bot this was opened for, whatever the page shows by the time it is answered.
+  const target = bot
+  // By the header's name: until a switch's status read is in, st is the last bot's.
+  const who = botName(false, $('bot-label').textContent)
+  const several = chats.length > 1
   confirmThen({
-    title: 'Start a new chat?',
-    text: `This clears the conversation here, and ${botName()} forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay.`,
+    title: several ? `Start a new chat with ${who}?` : 'Start a new chat?',
+    text: `This clears the conversation here, and ${who} forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay.${several ? ' Your other bots’ conversations stay as they are.' : ''}`,
     action: 'Start new chat',
     run: async () => {
-      await call('DELETE', `/api/chat/${encodeURIComponent(bot)}`)
-      clearThread()
+      await call('DELETE', `/api/chat/${encodeURIComponent(target)}`)
+      if (bot === target) clearThread()
     },
-  }))
+  })
+})
 $('open-connections').addEventListener('click', (e) => openDrawer(e.currentTarget))
 $('unlock-open').addEventListener('click', (e) => openDrawer(e.currentTarget))
 $('banner-fix').addEventListener('click', () => openSetup(1))
+
+// ---------------------------------------------------------------- the bots
+
+const typed = new Map() // the words in the box, per bot
+// Set while a switch waits for the new thread: where focus goes once it is
+// drawn. The empty state waits for it too.
+let switching = null
+
+async function switchTo(id, { name, toCard = false } = {}) {
+  // Words sent to one bot must not land in another's thread.
+  await inflight
+  if (id === bot) return
+  typed.set(bot, input.value)
+  bot = id
+  keepBot(id)
+  input.value = typed.get(id) ?? ''
+  notSent()
+  grow()
+  $('bot-label').textContent = name ?? chats.find((b) => b.id === id)?.name ?? id
+  input.placeholder = `Message ${botName(false, $('bot-label').textContent)}`
+  switching = { toCard }
+  // The old bot's thread, cards and turn leave the page now. clearThread()
+  // keeps open cards and the running turn, which here are the old bot's.
+  renderThread({})
+  chatsSoon()
+  await reload()
+}
+
+// Once the bot switched to is drawn: where openChat() puts focus, or that
+// bot's newest open card when its row said it was waiting.
+function land({ toCard }) {
+  openChat()
+  const card = toCard && openCards().at(-1)
+  if (!card) return
+  const title = card.el.querySelector('h2')
+  title.tabIndex = -1
+  title.focus()
+}
+
+const SEEN = 'agentda-seen'
+let chats = []
+let chatsSeq = 0
+let chatsTimer = 0
+let waitingElsewhere = false
+// Each bot's [waiting, new] as last painted, so only a change is spoken. Null
+// until the first paint: on load the switch's description says it already.
+let painted = null
+const chatsSoon = () => {
+  clearTimeout(chatsTimer)
+  chatsTimer = setTimeout(readChats, 150)
+}
+
+async function readChats() {
+  const n = ++chatsSeq
+  let bots
+  try {
+    bots = (await call('GET', '/api/chats')).bots
+  } catch {
+    return
+  }
+  if (n !== chatsSeq) return
+  chats = bots.sort((a, b) => Number(b.default) - Number(a.default) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  paintElsewhere()
+}
+
+const listed = (bots) => new Intl.ListFormat('en', { type: 'conjunction' }).format(bots.map((b) => b.name))
+const news = (waiting, fresh) =>
+  [waiting.length ? `${listed(waiting)} ${waiting.length > 1 ? 'are' : 'is'} waiting for you.` : '', fresh.length ? `New reply from ${listed(fresh)}.` : '']
+    .filter(Boolean)
+    .join(' ')
+
+function paintElsewhere() {
+  // The newest message of each bot that this browser counts as seen, read
+  // afresh so what another tab showed counts here too. A bot listed for the
+  // first time counts what it has as seen: a dot can be missing, never wrong.
+  let upTo = {}
+  try { upTo = JSON.parse(localStorage.getItem(SEEN)) ?? {} } catch {}
+  for (const b of chats) if (b.id === bot || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
+  try { localStorage.setItem(SEEN, JSON.stringify(upTo)) } catch {}
+  const was = painted
+  painted = new Map(chats.map((b) => [b.id, [b.waiting > 0, !b.waiting && (b.last ?? 0) > upTo[b.id]]]))
+  const others = chats.filter((b) => b.id !== bot)
+  const waiting = others.filter((b) => painted.get(b.id)[0])
+  const fresh = others.filter((b) => painted.get(b.id)[1])
+  $('elsewhere').textContent = news(waiting, fresh)
+  $('bot-dot').hidden = !waiting.length && !fresh.length
+  $('bot-dot').className = `dot ${waiting.length ? 'wait' : 'new'}`
+  waitingElsewhere = waiting.length > 0
+  updateHint()
+  if (was) {
+    const turned = news(waiting.filter((b) => !was.get(b.id)?.[0]), fresh.filter((b) => !was.get(b.id)?.[1]))
+    if (turned) announce(turned)
+  }
+  // The rows change in place. A bot made or removed meanwhile shows the next
+  // time the picker opens, so focus never jumps.
+  for (const b of chats) picks.get(b.id)?.(b)
+}
+
+const picker = $('bots')
+const picks = new Map()
+
+function pickRow(b) {
+  const here = b.id === bot
+  const state = h('span', { class: 'pick-state' })
+  // Heard between the name and the state, as in row().
+  const gap = h('span', { class: 'vh' })
+  const el = h('button', { class: 'pick', type: 'button', 'data-id': b.id, 'aria-current': here ? 'true' : null },
+    h('span', { class: 'mark' }, here ? icon('check') : null), h('span', { class: 'pick-name' }, b.name), gap, state)
+  let now = b
+  const paint = (next) => {
+    now = next
+    const wait = now.waiting > 0
+    const fresh = !wait && !now.busy && !!painted?.get(now.id)?.[1]
+    state.classList.toggle('wait', wait)
+    state.classList.toggle('new', fresh)
+    state.replaceChildren(...(wait ? [h('span', { class: 'dot' }), 'Waiting for you'] : now.busy ? [spinner(), 'Working…'] : fresh ? [h('span', { class: 'dot' }), 'New'] : []))
+    gap.textContent = state.textContent ? ', ' : ''
+  }
+  paint(b)
+  picks.set(b.id, paint)
+  el.addEventListener('click', () => {
+    picker.close()
+    switchTo(now.id, { name: now.name, toCard: now.waiting > 0 })
+  })
+  return h('li', {}, el)
+}
+
+function openPicker() {
+  picks.clear()
+  // From the last list read, or from the status alone when none could be.
+  $('bots-list').replaceChildren(...(chats.length ? chats : [{ ...st.assistant, waiting: 0, busy: false }]).map(pickRow))
+  // Below the bar, where it covers none of the model's line, and lined up
+  // with the switch. On a phone the sheet's own place wins over these.
+  const r = $('bot-switch').getBoundingClientRect()
+  const w = Math.min(320, innerWidth - 24)
+  picker.style.setProperty('--at-top', `${$('bot-switch').closest('.bar').getBoundingClientRect().bottom + 6}px`)
+  picker.style.setProperty('--at-left', `${Math.max(12, Math.min(r.left - 6, innerWidth - w - 12))}px`)
+  $('bot-switch').setAttribute('aria-expanded', 'true')
+  picker.showModal()
+  const current = $('bots-list').querySelector('[aria-current]') ?? $('bots-list').querySelector('button')
+  current?.focus()
+  readChats()
+}
+
+$('bot-switch').addEventListener('click', openPicker)
+picker.addEventListener('keydown', trap)
+picker.addEventListener('click', (e) => {
+  if (e.target === picker) picker.close()
+})
+picker.addEventListener('close', () => {
+  $('bot-switch').setAttribute('aria-expanded', 'false')
+  $('bot-switch').focus()
+})
 
 // ------------------------------------------------------------ live updates
 
@@ -2888,6 +3132,8 @@ function handle(type, d) {
     if (card) settle(card, d)
   } else if (type === 'setup' || type === 'bots') refreshSoon()
   if (pinned) toEnd()
+  // What the other bots are doing changes with these, and not with every word streamed.
+  if (type !== 'activity' || d.kind === 'start' || d.kind === 'end') chatsSoon()
 }
 
 // Events sent while the stream was down are gone, so every (re)connect reads
@@ -2896,17 +3142,36 @@ async function reload() {
   if (loading) return void (again = true)
   loading = true
   try {
-    const status = await call('GET', '/api/setup')
+    const asked = bot
+    const status = await call('GET', setupPath())
+    // Switched meanwhile: the bot now in view is read next.
+    if (asked !== bot) return void (again = true)
+    // About another bot than the one asked for: that one is gone, and the
+    // daemon answered for the default bot.
+    if (status.assistant && status.assistant.id !== bot) {
+      bot = status.assistant.id
+      keepBot(bot)
+      if (routed) announce(`The bot you had open was removed. This is ${status.assistant.name}.`)
+    }
     statusSeq++
     applyStatus(status)
     if (!status.assistant) return void showGate('nobot')
-    renderThread(await call('GET', `/api/chat/${encodeURIComponent(bot)}`))
+    const shown = bot
+    const data = await call('GET', `/api/chat/${encodeURIComponent(shown)}`)
+    if (shown !== bot) return void (again = true)
+    const to = switching
+    switching = null
+    renderThread(data)
     if (!routed) {
       routed = true
-      if (status.assistant.ready) openChat()
+      // The two-step first run is the default bot's. Any other that can't
+      // answer opens its chat, where the banner says why.
+      if (status.assistant.ready || !status.assistant.default) openChat()
       else openSetup(1, { first: true })
     } else if (view === 'gate') openChat()
+    if (to) land(to)
   } catch (err) {
+    switching = null
     if (err.status === 401) return
     if (!routed) showGate(err.offline ? 'offline' : 'error', err.message)
     else announce(err.message, true)
@@ -2915,6 +3180,7 @@ async function reload() {
     for (const [type, data] of backlog.splice(0)) handle(type, data)
     // Held back, a turn's activity repeats what was read. From here it is new.
     logged.clear()
+    chatsSoon()
     if (again) {
       again = false
       reload()
@@ -2932,6 +3198,8 @@ $('empty-logo').append(logo(44))
 $('send').append(icon('up'))
 $('open-connections').prepend(icon('sliders'))
 $('new-chat').prepend(icon('compose'))
+$('bot-switch').insertBefore(icon('chevron', 'icon chev'), $('bot-dot'))
+$('bots-panel').append(icon('chevron'))
 
 if (ticket) redeem()
 else if (token) listen()

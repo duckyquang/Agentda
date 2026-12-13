@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { amendmentReason, ApprovalQueue, ChatLog, defaultPolicy, OUTSIDE, openDb, type Persona } from '@agentda/core'
 import { PROVIDERS } from '@agentda/provider-api'
 import { type Browser, chromium, type Locator, type Page } from 'playwright'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { type ApiDeps, ControlApi } from '../src/api'
 import type { Setup } from '../src/setup'
 
@@ -43,10 +43,10 @@ let deps: ApiDeps
 let port: number
 let queue: ApprovalQueue
 let chatLog: ChatLog
-let busy = false
-// The turn under way in the desktop thread, kept as the daemon keeps it for a
-// page that opens during one.
-let running: { turn: string; steps: { name: string; input?: unknown; ok?: boolean; card?: string }[]; text: string; seq: number } | undefined
+// The bots replying, anywhere, and the turn under way in each one's desktop
+// thread, kept as the daemon keeps it for a page that opens during one.
+const busy = new Set<string>()
+const running = new Map<string, { turn: string; steps: { name: string; input?: unknown; ok?: boolean; card?: string }[]; text: string; seq: number }>()
 const token = randomBytes(24).toString('hex')
 const sent: { text: string; clientId?: string; card?: string; literal?: boolean }[] = []
 const said: string[] = []
@@ -66,11 +66,26 @@ const state = {
   // The models Ollama says can use tools; undefined when it can't tell.
   tools: undefined as string[] | undefined,
 }
+// Every bot the daemon has. The assistant's name and model are in `state`,
+// where the tests change them, and any other bot's in its persona.
+const bots: Persona[] = []
+const other = (id?: string) => (id === BOT ? undefined : bots.find((b) => b.id === id))
+const ready = (provider: string) => provider === 'ollama' || state.keys.has(provider)
+// The bot asked about moves, as Setup's updatePersona moves it.
+const move = (id: string | undefined, provider: string, model: string | null) => {
+  const b = other(id)
+  if (b) Object.assign(b, { provider, providers: [{ provider }], model: model ?? undefined })
+  else Object.assign(state, { provider, model })
+}
 const setup = {
   defaultId: () => BOT,
-  async status() {
+  // Asked about an id it has no bot for, it describes the default bot, as Setup does.
+  async status(id?: string) {
+    const b = other(id)
     return {
-      assistant: { id: BOT, name: state.name, provider: state.provider, model: state.model, ready: state.provider === 'ollama' || state.keys.has(state.provider) },
+      assistant: b
+        ? { id: b.id, name: b.name, provider: b.provider, model: b.model ?? null, ready: ready(b.provider), default: false }
+        : { id: BOT, name: state.name, provider: state.provider, model: state.model, ready: ready(state.provider), default: true },
       providers: PROVIDERS.map((s) => ({
         id: s.id,
         label: s.label,
@@ -88,12 +103,12 @@ const setup = {
       checkedAt: state.checkedAt,
     }
   },
-  async check() {
+  async check(id?: string) {
     state.checkedAt = Date.now()
     api.emit('setup', { changed: 'check' })
-    return setup.status()
+    return setup.status(id)
   },
-  async saveKey(provider: string, key: string) {
+  async saveKey(provider: string, key: string, id?: string) {
     const spec = PROVIDERS.find((s) => s.id === provider)!
     // Long enough for the page to show that it is checking.
     await new Promise((r) => setTimeout(r, 400))
@@ -102,14 +117,12 @@ const setup = {
       throw Object.assign(new Error(`${spec.label} refused that key: check you copied all of it, or create a new one at ${spec.keyUrl}`), { kind: 'auth' })
     }
     state.keys.set(provider, MODELS)
-    state.provider = provider
-    state.model = MODELS[0]
+    move(id, provider, MODELS[0])
     api.emit('setup', { changed: provider })
     return { ok: true as const, models: MODELS, model: MODELS[0] }
   },
-  async use(provider: string, model?: string) {
-    state.provider = provider
-    state.model = model ?? null
+  async use(provider: string, model?: string, id?: string) {
+    move(id, provider, model ?? null)
     api.emit('setup', { changed: 'assistant' })
     return { ok: true as const }
   },
@@ -140,14 +153,14 @@ const setup = {
   },
 }
 
-const persona = (): Persona =>
+const persona = (id = BOT, name = 'Assistant', provider = 'openai-api'): Persona =>
   ({
-    id: BOT,
-    dir: join(dir, BOT),
-    name: 'Assistant',
+    id,
+    dir: join(dir, id),
+    name,
     prompt: 'You help.',
-    provider: 'openai-api',
-    providers: [{ provider: 'openai-api' }],
+    provider,
+    providers: [{ provider }],
     allowMeteredFailover: false,
     policy: { ...defaultPolicy(), grants: ['*'] },
     tools: [],
@@ -167,17 +180,17 @@ const persona = (): Persona =>
 
 const origin = () => api.url().split('/?')[0]
 
-// Logged the way the daemon logs to the desktop thread: stored, then sent.
-function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, unknown>) {
-  const message = chatLog.add(BOT, CHAT, role, text, meta)
-  api.emit('chat', { bot: BOT, message })
+// Logged the way the daemon logs to a desktop thread: stored, then sent.
+function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, unknown>, bot = BOT) {
+  const message = chatLog.add(bot, `desktop:${bot}`, role, text, meta)
+  api.emit('chat', { bot, message })
   return message
 }
 
 // Numbered as the daemon numbers a turn's activity, and kept in what a read
 // returns in the same breath as it is sent. A step's end names its step: the
 // one given, or the newest of that tool still under way, as the daemon has it.
-function startTurn() {
+function startTurn(bot = BOT) {
   const id = randomUUID()
   const now = { turn: id, steps: [] as { name: string; input?: unknown; ok?: boolean; card?: string }[], text: '', seq: 0 }
   const act = (kind: string, extra: Record<string, unknown> = {}) => {
@@ -189,25 +202,25 @@ function startTurn() {
       now.steps[step].ok = extra.ok !== false
     }
     if (kind === 'text') now.text += String(extra.text)
-    api.emit('activity', { bot: BOT, chat: CHAT, turn: id, seq: ++now.seq, kind, ...extra, ...(step !== undefined && { step }) })
+    api.emit('activity', { bot, chat: `desktop:${bot}`, turn: id, seq: ++now.seq, kind, ...extra, ...(step !== undefined && { step }) })
   }
-  busy = true
-  running = now
+  busy.add(bot)
+  running.set(bot, now)
   act('start')
   return {
     id,
     act,
     end() {
-      busy = false
-      if (running === now) running = undefined
+      busy.delete(bot)
+      if (running.get(bot) === now) running.delete(bot)
       act('end')
     },
   }
 }
 
 // A card raised the way a gated tool call raises one.
-async function ask(tool: string, input: unknown) {
-  const decided = queue.request({ bot: BOT, chat: CHAT, tool, input }, { ...defaultPolicy(), grants: ['*'] })
+async function ask(tool: string, input: unknown, bot = BOT) {
+  const decided = queue.request({ bot, chat: `desktop:${bot}`, tool, input }, { ...defaultPolicy(), grants: ['*'] })
   await new Promise((r) => setImmediate(r))
   return { decided, id: queue.open()[0].id }
 }
@@ -270,6 +283,26 @@ const lowContrast = (p: Page) =>
     }
     return low
   })
+
+// Once what an element is doing has run its course, such as sliding in.
+const still = (l: Locator) => l.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+
+// How far a page scrolls sideways. The thread scrolls on its own, so it can
+// go sideways while the page does not.
+const overflow = (p: Page) =>
+  p.evaluate(() => Math.max(...[document.documentElement, document.getElementById('thread')!].map((el) => el.scrollWidth - el.clientWidth)))
+
+// The controls on a page under 44 px either way. A link inside a sentence is
+// exempt from target size (WCAG 2.5.8), and the file input is a hidden
+// stand-in for the 'Choose the JSON file' button.
+const tooSmall = (p: Page) =>
+  p.evaluate(() =>
+    [...document.querySelectorAll('button, a, select, input, textarea, summary')]
+      .filter((el) => el.getClientRects().length && !el.classList.contains('vh') && getComputedStyle(el).display !== 'inline')
+      .map((el) => ({ what: el.textContent?.trim() || el.getAttribute('aria-label'), box: el.getBoundingClientRect() }))
+      .filter(({ box }) => Math.min(box.width, box.height) < 44)
+      .map(({ what, box }) => `${what}: ${Math.round(box.width)}x${Math.round(box.height)}`),
+  )
 
 // Whether a control is inside the window, not scrolled out of it.
 const inView = async (p: Page, name: string) => {
@@ -355,9 +388,10 @@ beforeAll(async () => {
   queue = new ApprovalQueue(db, {
     timeoutMs: 30 * 60_000,
     ask: (req) => api.emit('approval', api.card(req)),
-    // As the daemon does it: one note in the thread for every card settled,
-    // however it was, then the event. The note's words are the daemon's, for
-    // other readers of the log; the page goes by its meta.
+    // As the daemon does it: one note in the desktop thread the card was
+    // raised in for every card settled, however it was, then the event. The
+    // note's words are the daemon's, for other readers of the log; the page
+    // goes by its meta.
     onResolved: (req, r) => {
       const how = { decision: r.decision, source: r.source, ...(r.by && { by: r.by }), ...(r.amendment && { amendment: r.amendment }) }
       const words = r.amendment
@@ -365,28 +399,33 @@ beforeAll(async () => {
         : r.source === 'withdrawn'
           ? `Withdrawn — ${req.tool}: ${r.reason}.`
           : `${r.decision === 'allow' ? 'Approved' : 'Denied'} — ${req.tool}${r.source === 'timeout' && r.reason ? `: ${r.reason}` : ''}.`
-      if (req.chat === CHAT) log('note', words, { kind: 'approval', approval: req.id, tool: req.tool, ...how })
+      const owner = req.chat?.match(/^desktop:(.+)$/)?.[1]
+      if (owner) log('note', words, { kind: 'approval', approval: req.id, tool: req.tool, ...how }, owner)
       api.emit('resolved', { id: req.id, ...how })
     },
   })
-  const bots = [persona()]
+  bots.push(persona())
   deps = {
     token,
     db,
     queue,
-    personas: () => bots,
+    personas: () => bots.map((p) => (p.id === BOT ? { ...p, name: state.name, provider: state.provider } : p)),
     // Oldest first, as the daemon keeps them.
     pending: () => queue.open().reverse(),
     setup: setup as unknown as Setup,
     chat: {
-      read: (bot) => ({ messages: chatLog.list(bot, `desktop:${bot}`), busy, ...(running && { running: structuredClone(running) }) }),
+      read: (bot) => {
+        const now = running.get(bot)
+        return { messages: chatLog.list(bot, `desktop:${bot}`), busy: busy.has(bot), ...(now && { running: structuredClone(now) }) }
+      },
       clear: (bot) => {
-        if (busy) throw new Error('a reply is still in progress: start a new conversation when it has finished')
+        if (busy.has(bot)) throw new Error('a reply is still in progress: start a new conversation when it has finished')
         const cleared = chatLog.clear(bot, `desktop:${bot}`)
         api.emit('chat-cleared', { bot, cleared })
         return cleared
       },
-      peek: (bot) => ({ busy, last: chatLog.newest(bot, `desktop:${bot}`) }),
+      // Working… is a turn in this thread, as the daemon's peek has it.
+      peek: (bot) => ({ busy: running.has(bot), last: chatLog.newest(bot, `desktop:${bot}`) }),
     },
     // What sendToBot does: offer the words to the card they were typed at (the
     // newest when none is named), log them, with that card's id if they
@@ -450,7 +489,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await page.getByRole('heading', { name: 'Choose a model' }).waitFor()
     expect(page.url()).toBe(`${origin()}/`)
     expect(await page.evaluate(() => sessionStorage.getItem('agentda-token'))).toBe(token)
-    expect(await page.evaluate(() => localStorage.length)).toBe(0)
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(token)
   })
 
   it('lists the local models that can use tools, and says in words why the others can’t be chosen', async () => {
@@ -704,7 +743,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
   it('says Working only for a turn in this thread, and draws nothing another chat is doing', async () => {
     // The bot is busy in another chat: a reason to refuse New chat, not to
     // say this thread is working.
-    busy = true
+    busy.add(BOT)
     const fresh = watch(await browser.newPage())
     await fresh.goto(api.url())
     await fresh.locator('#chat').waitFor()
@@ -722,7 +761,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await p.locator('.turn .steps > summary', { hasText: 'Working' }).count()).toBe(0)
     }
     there('end')
-    busy = false
+    busy.delete(BOT)
     await fresh.close()
   })
 
@@ -1166,12 +1205,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
   })
 
   it('refuses a new chat while a reply is running, in the daemon’s words, and starts one after', async () => {
-    busy = true
+    busy.add(BOT)
     await page.getByRole('button', { name: 'New chat' }).click()
     const sheet = page.getByRole('dialog', { name: 'Start a new chat?' })
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
     await sheet.getByText('A reply is still in progress: start a new conversation when it has finished', { exact: true }).waitFor()
-    busy = false
+    busy.delete(BOT)
     await sheet.getByRole('button', { name: 'Start new chat' }).click()
     await sheet.waitFor({ state: 'hidden' })
     await page.locator('#empty').waitFor()
@@ -1294,25 +1333,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await card.waitFor()
     // Measured once it has slid in: a 44 px button read 43.99998 px for a frame
     // or two of the slide in Chromium 151, and failed a CI run.
-    const still = (l: Locator) => l.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
     await still(card)
-    // The thread scrolls on its own, so it can go sideways while the page does not.
-    const overflow = () =>
-      small.evaluate(() => Math.max(...[document.documentElement, document.getElementById('thread')!].map((el) => el.scrollWidth - el.clientWidth)))
-    expect(await overflow()).toBe(0)
+    expect(await overflow(small)).toBe(0)
     expect(await lowContrast(small)).toEqual([])
     expect((await card.boundingBox())!.width).toBeGreaterThan(375 * 0.85)
-    // A link inside a sentence is exempt from target size (WCAG 2.5.8), and the
-    // file input is a hidden stand-in for the 'Choose the JSON file' button.
-    const tooSmall = () =>
-      small.evaluate(() =>
-        [...document.querySelectorAll('button, a, select, input, textarea, summary')]
-          .filter((el) => el.getClientRects().length && !el.classList.contains('vh') && getComputedStyle(el).display !== 'inline')
-          .map((el) => ({ what: el.textContent?.trim() || el.getAttribute('aria-label'), box: el.getBoundingClientRect() }))
-          .filter(({ box }) => Math.min(box.width, box.height) < 44)
-          .map(({ what, box }) => `${what}: ${Math.round(box.width)}x${Math.round(box.height)}`),
-      )
-    expect(await tooSmall()).toEqual([])
+    expect(await tooSmall(small)).toEqual([])
 
     // Blue for the one action that answers yes; the other filled buttons are
     // translucent, as on the site's dark demo, not white and brighter than it.
@@ -1342,8 +1367,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     const drawer = small.getByRole('dialog', { name: 'Connections' })
     await drawer.waitFor()
     await still(drawer)
-    expect(await overflow()).toBe(0)
-    expect(await tooSmall()).toEqual([])
+    expect(await overflow(small)).toBe(0)
+    expect(await tooSmall(small)).toEqual([])
     await phone.close()
   })
 
@@ -1452,7 +1477,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     const read = new Promise<void>((r) => (reading = r))
     let release!: () => void
     const held = new Promise<void>((r) => (release = r))
-    await fresh.route('**/api/setup', async (route) => {
+    // By its path: the page asks about the bot in view.
+    await fresh.route((url) => url.pathname === '/api/setup', async (route) => {
       reading()
       await held
       await route.continue()
@@ -1605,7 +1631,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     t.act('tool', { name: 'mcp__agentda__memory_write', input: { file: 'team.md', content: 'Mai runs the team.' } })
     // Denied, as the daemon keeps it on the step, and then the call's end,
     // as failed on the API loop.
-    running!.steps[0].card = 'denied'
+    running.get(BOT)!.steps[0].card = 'denied'
     t.act('tool-done', { name: 'mcp__agentda__memory_write', ok: false })
     t.act('text', { text: 'All right, I won’t save it.' })
     const fresh = watch(await browser.newPage())
@@ -1969,6 +1995,602 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     await other.goto(api.ticketUrl())
     await other.getByRole('heading', { name: 'Open Agentda from its link' }).waitFor()
     await other.close()
+  })
+
+  describe('more than one bot', () => {
+    const picker = (p = page) => p.getByRole('dialog', { name: 'Bots' })
+    const openai = PROVIDERS.find((s) => s.id === 'openai-api')!
+
+    // Listed by a page: a bot it lists for the first time counts as read.
+    const listed = (p: Page, ids: string[]) => p.waitForFunction((ids) => ids.every((id) => id in JSON.parse(localStorage.getItem('agentda-seen') ?? '{}')), ids)
+
+    // Made or removed as the control panel does it.
+    async function add(...made: Persona[]) {
+      bots.push(...made)
+      api.emit('bots', { changed: null })
+      await listed(page, made.map((b) => b.id))
+    }
+    function remove(id: string) {
+      bots.splice(bots.findIndex((b) => b.id === id), 1)
+      api.emit('bots', { changed: id })
+    }
+
+    // A bot's row in the picker. Its name and state are read out as one, with
+    // a hidden ", " between them.
+    const row = (id: string, p = page) => picker(p).locator(`.pick[data-id="${id}"]`)
+
+    // Chosen from the picker. Focus goes to the box once that bot's thread is drawn.
+    async function choose(id: string) {
+      await page.locator('#bot-switch').click()
+      await row(id).click()
+      await page.locator('#input:focus').waitFor()
+    }
+
+    // Holds the first request that matches until go() is called. The route
+    // stays after it: with none left, Playwright stops intercepting and lets
+    // through what another hold still has.
+    async function hold(match: (url: URL) => boolean) {
+      let asking!: () => void
+      const asked = new Promise<void>((r) => (asking = r))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      let used = false
+      await page.route(match, async (route) => {
+        if (used) return route.fallback()
+        used = true
+        asking()
+        await going
+        await route.continue()
+      })
+      return { asked, go }
+    }
+
+    // Each test makes the bots it needs, and leaves the assistant alone, in a
+    // new tab: what a page has read can't then count as read in the next test.
+    afterEach(async () => {
+      queue.denyAll('left open by a test')
+      for (const b of bots.splice(1)) chatLog.clear(b.id, `desktop:${b.id}`)
+      busy.clear()
+      running.clear()
+      await page.close()
+      page = watch(await browser.newPage({ viewport: { width: 1280, height: 860 } }))
+      await page.goto(api.url())
+      await page.locator('#input:focus').waitFor()
+    })
+
+    it('lists every bot, the default first, and keeps what was typed to each across switches', async () => {
+      // Said before the page listed Dev, so not new.
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      await add(persona('dev', 'Dev'), persona('aria', 'Aria'))
+      const input = page.locator('#input')
+      await input.fill('For the assistant.')
+      await page.locator('#bot-switch').click()
+      await picker().waitFor()
+      expect(await page.locator('#bot-switch').getAttribute('aria-expanded')).toBe('true')
+      expect(await picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Aria', 'Dev'])
+      // The bot in view is marked, and focus starts on it.
+      expect(await picker().locator('[aria-current="true"]').getAttribute('data-id')).toBe(BOT)
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-current'))).toBe('true')
+      expect(await picker().getByRole('link', { name: 'Make, rename or remove bots in the full control panel' }).getAttribute('href')).toBe('/advanced')
+
+      await row('dev').click()
+      await page.locator('#input:focus').waitFor()
+      expect(await page.locator('#bot-switch').getAttribute('aria-expanded')).toBe('false')
+      expect(await page.getByRole('heading', { name: 'Dev', exact: true }).count()).toBe(1)
+      expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+      expect(await input.inputValue()).toBe('')
+      expect(await input.getAttribute('placeholder')).toBe('Message Dev')
+      expect(await page.locator('#bot-model').textContent()).toBe(`${openai.defaultModel} · ${openai.label}`)
+      // This tab's, as the token is.
+      expect(await page.evaluate(() => sessionStorage.getItem('agentda-bot'))).toBe('dev')
+
+      await input.fill('For Dev.')
+      await choose('aria')
+      expect(await input.inputValue()).toBe('')
+      await choose('dev')
+      expect(await input.inputValue()).toBe('For Dev.')
+      await choose(BOT)
+      expect(await input.inputValue()).toBe('For the assistant.')
+      expect(await page.getByText('Dev’s own thread.').count()).toBe(0)
+      // Choosing the bot in view leaves it be, with focus back on the switch.
+      await page.locator('#bot-switch').click()
+      await row(BOT).click()
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
+
+      // A send under way ends in its own thread before a switch goes on, and a
+      // second Enter meanwhile sends nothing.
+      const posted: string[] = []
+      let release!: () => void
+      const held = new Promise<void>((r) => (release = r))
+      await page.route('**/api/send', async (route) => {
+        posted.push(route.request().postDataJSON().text)
+        await held
+        await route.continue()
+      })
+      await input.press('Enter')
+      await input.press('Enter')
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      const answered = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/send')
+      release()
+      await answered
+      await page.locator('#input:focus').waitFor()
+      await page.unroute('**/api/send')
+      expect(posted).toEqual(['For the assistant.'])
+      expect(await page.getByText('For the assistant.').count()).toBe(0)
+      expect(await input.inputValue()).toBe('For Dev.')
+      await choose(BOT)
+      expect(await input.inputValue()).toBe('')
+      expect(await page.locator('.me', { hasText: 'For the assistant.' }).count()).toBe(1)
+
+      // A status read about Dev changes what the header says, and leaves the switch in it.
+      await choose('dev')
+      await setup.use('openai-api', MODELS[0], 'dev')
+      await expect.poll(() => page.locator('#bot-model').textContent()).toBe(`${MODELS[0]} · ${openai.label}`)
+      expect(await page.locator('#bot-name > #bot-switch').count()).toBe(1)
+      expect(await page.getByRole('heading', { name: 'Dev', exact: true }).count()).toBe(1)
+      expect(state.model).toBe(MODELS[1])
+      await page.reload()
+      await page.locator('#input:focus').waitFor()
+      expect(await page.getByRole('heading', { name: 'Dev', exact: true }).count()).toBe(1)
+      expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('shows a card in another bot’s thread as a blue dot, in words, in the title and in its row, and opens on it', async () => {
+      await add(persona('dev', 'Dev'))
+      const dot = page.locator('#bot-dot')
+      const elsewhere = () => page.locator('#elsewhere').textContent()
+      expect(await page.title()).toBe('Agentda')
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes for Dev', body: 'Attached.' }, 'dev')
+      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      expect(await dot.isVisible()).toBe(true)
+      expect(await dot.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(28, 61, 124)')
+      expect(await page.title()).toBe('Waiting for you · Agentda')
+      await expect.poll(() => page.locator('#say').textContent()).toBe('Dev is waiting for you.')
+      // Heard with the switch, and nothing of it in this thread.
+      expect(await page.locator('#bot-switch').getAttribute('aria-describedby')).toBe('elsewhere')
+      expect(await page.getByText('Minutes for Dev').count()).toBe(0)
+
+      await page.locator('#bot-switch').click()
+      expect(await row('dev').textContent()).toBe('Dev, Waiting for you')
+      await row('dev').click()
+      // On the card it was waiting with, not in the box.
+      await page.locator('article.card h2:focus').waitFor()
+      expect(await page.locator('article.card:has(h2:focus)').textContent()).toContain('Minutes for Dev')
+      await expect.poll(elsewhere).toBe('')
+      expect(await dot.isVisible()).toBe(false)
+      expect(await page.title()).toBe('Waiting for you · Agentda')
+
+      await choose(BOT)
+      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      // Denied in another tab, where Dev is in view.
+      const other = watch(await browser.newPage())
+      await other.goto(api.url())
+      await other.locator('#input:focus').waitFor()
+      await listed(other, ['dev'])
+      await other.locator('#bot-switch').click()
+      await row('dev', other).click()
+      await other.locator('article.card', { hasText: 'Minutes for Dev' }).getByRole('button', { name: 'Deny' }).click()
+      await expect.poll(elsewhere).toBe('')
+      expect(await dot.isVisible()).toBe(false)
+      expect(await page.title()).toBe('Agentda')
+      await page.locator('#bot-switch').click()
+      expect(await row('dev').textContent()).toBe('Dev')
+      await page.keyboard.press('Escape')
+      await other.close()
+    })
+
+    it('shows a reply in another bot’s thread as new until that bot is opened, after a reload too, and nothing else as new', async () => {
+      // Said before this browser listed Coach, which counts as read.
+      log('user', 'What is on today?', undefined, 'coach')
+      log('bot', 'Two meetings.', undefined, 'coach')
+      await add(persona('coach', 'Coach'), persona('dev', 'Dev'))
+      // Neither the person's own words nor how a card ended is a reply.
+      log('user', 'Typed in another tab.', undefined, 'coach')
+      const { id } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Agenda', body: 'Attached.' }, 'coach')
+      queue.settle(id, { decision: 'deny', source: 'timeout', reason: 'no answer in time' })
+      // Logged after them: once Dev shows as new, the page has read them too.
+      log('bot', 'The review is done.', undefined, 'dev')
+      const elsewhere = () => page.locator('#elsewhere').textContent()
+      await expect.poll(elsewhere).toBe('New reply from Dev.')
+      // Not blue: nothing waits on the person.
+      expect(await page.locator('#bot-dot').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(29, 29, 31)')
+      expect(await page.title()).toBe('Agentda')
+
+      const reply = log('bot', 'Your week is clear.', undefined, 'coach')
+      await expect.poll(elsewhere).toBe('New reply from Coach and Dev.')
+      await expect.poll(() => page.locator('#say').textContent()).toBe('New reply from Coach.')
+      // Kept by this browser, not by the page, and not spoken on load: the
+      // switch's description says it.
+      await page.reload()
+      await page.locator('#input:focus').waitFor()
+      await expect.poll(elsewhere).toBe('New reply from Coach and Dev.')
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#say').textContent()).toBe('')
+
+      await page.locator('#bot-switch').click()
+      expect(await row('coach').textContent()).toBe('Coach, New')
+      await row('coach').click()
+      await page.locator('#input:focus').waitFor()
+      expect(await page.locator(`[data-id="${reply.id}"]`).count()).toBe(1)
+      // Read once the page has listed the bots with Coach in view.
+      await page.waitForFunction(([id, upTo]) => JSON.parse(localStorage.getItem('agentda-seen') ?? '{}')[id] >= upTo, ['coach', reply.id] as const)
+      await choose(BOT)
+      await page.reload()
+      await page.locator('#input:focus').waitFor()
+      await expect.poll(elsewhere).toBe('New reply from Dev.')
+      await page.locator('#bot-switch').click()
+      expect(await picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Coach', 'Dev, New'])
+      await page.keyboard.press('Escape')
+    })
+
+    it('shows the bot chosen last, however late what was read for the one before comes in', async () => {
+      // Said before the page listed them, so neither row says New.
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      log('bot', 'Aria’s own thread.', undefined, 'aria')
+      await add(persona('dev', 'Dev'), persona('aria', 'Aria'))
+      // Dev's status, then in a second round Dev's thread, comes in after Aria
+      // was chosen, while Aria's thread is still on its way.
+      const late = [(url: URL) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev', (url: URL) => url.pathname === '/api/chat/dev']
+      for (const match of late) {
+        const dev = await hold(match)
+        const aria = await hold((url) => url.pathname === '/api/chat/aria')
+        await page.locator('#bot-switch').click()
+        await row('dev').click()
+        await dev.asked
+        // No "Ask in plain words." before there is a thread to say it about.
+        expect(await page.locator('#empty').isVisible()).toBe(false)
+        await page.locator('#bot-switch').click()
+        await row('aria').click()
+        dev.go()
+        await aria.asked
+        expect([await page.locator('#bot-label').textContent(), await inOrder(page), await page.locator('#empty').isVisible()]).toEqual(['Aria', [], false])
+        aria.go()
+        await page.locator('#input:focus').waitFor()
+        expect(await inOrder(page)).toEqual(['reply: Aria’s own thread.'])
+        await choose(BOT)
+      }
+
+      // A read of Dev's status that news from the daemon set off, answered
+      // after Aria was chosen and before Aria's own status is in.
+      await choose('dev')
+      const dev = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev')
+      const aria = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      api.emit('setup', { changed: 'dev' })
+      await dev.asked
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await aria.asked
+      const answered = page.waitForResponse((r) => new URL(r.url()).searchParams.get('bot') === 'dev')
+      dev.go()
+      await answered
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#bot-label').textContent()).toBe('Aria')
+      aria.go()
+      await page.locator('#input:focus').waitFor()
+
+      // A check asked with Dev in view, answered once Aria is, while the read
+      // its news sets off is still on its way.
+      await choose('dev')
+      const check = await hold((url) => url.pathname === '/api/setup/check')
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      const drawer = page.getByRole('dialog', { name: 'Connections' })
+      await drawer.getByRole('button', { name: 'Check all now' }).click()
+      await check.asked
+      await page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      await choose('aria')
+      const reread = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      const checked = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/check')
+      check.go()
+      await checked
+      await reread.asked
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#bot-label').textContent()).toBe('Aria')
+      reread.go()
+    })
+
+    it('shows what the newest list of the bots says, however late an older one comes in', async () => {
+      await add(persona('dev', 'Dev'))
+      const elsewhere = () => page.locator('#elsewhere').textContent()
+      const { id } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
+      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      // Read while the card waits, and let in after the read made once it was answered.
+      let took!: () => void
+      const taken = new Promise<void>((r) => (took = r))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await page.route(
+        (url) => url.pathname === '/api/chats',
+        async (route) => {
+          const stale = await route.fetch()
+          took()
+          await going
+          await route.fulfill({ response: stale })
+        },
+        { times: 1 },
+      )
+      api.emit('bots', { changed: null })
+      await taken
+      queue.settle(id, { decision: 'deny', source: 'human-tap', by: 'desktop' })
+      await expect.poll(elsewhere).toBe('')
+      const late = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chats')
+      go()
+      await late
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await elsewhere(), await page.locator('#bot-dot').isVisible()]).toEqual(['', false])
+    })
+
+    it('reads the list of bots again when a turn starts or ends, not for every word it streams', async () => {
+      // Counted once the page has read them as it loaded.
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 300)))
+      const reads: string[] = []
+      page.on('request', (r) => {
+        if (new URL(r.url()).pathname === '/api/chats') reads.push(r.url())
+      })
+      const t = startTurn()
+      await expect.poll(() => reads.length).toBe(1)
+      // Further apart than the page waits to read once for a burst of news.
+      for (const word of ['One', ' two', ' three']) {
+        t.act('text', { text: word })
+        await page.evaluate(() => new Promise((r) => setTimeout(r, 200)))
+      }
+      expect(reads.length).toBe(1)
+      t.end()
+      await expect.poll(() => reads.length).toBe(2)
+    })
+
+    it('starts a new chat with the bot in view only, and says the others keep theirs', async () => {
+      await add(persona('dev', 'Dev'))
+      const kept = log('bot', 'The assistant’s own thread.')
+      log('user', 'Review my pull request.', undefined, 'dev')
+      log('bot', 'It looks good.', undefined, 'dev')
+      const before = chatLog.list(BOT, CHAT)
+      await choose('dev')
+      await page.getByRole('button', { name: 'New chat' }).click()
+      const sheet = page.getByRole('dialog', { name: 'Start a new chat with Dev?' })
+      await sheet.waitFor()
+      expect(await page.locator('#confirm-text').textContent()).toBe(
+        'This clears the conversation here, and Dev forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay. Your other bots’ conversations stay as they are.',
+      )
+      await sheet.getByRole('button', { name: 'Start new chat' }).click()
+      await sheet.waitFor({ state: 'hidden' })
+      await page.locator('#empty').waitFor()
+      expect(chatLog.list('dev', 'desktop:dev')).toEqual([])
+      expect(chatLog.list(BOT, CHAT)).toEqual(before)
+      // Dev was never measured the way the assistant was.
+      expect(await page.locator('#empty-untested').textContent()).toBe('Dev hasn’t been tested the way the assistant has: look over its answers.')
+
+      // Removed in the control panel while the question is open: the page goes
+      // back to the assistant, and the answer is still for Dev's thread.
+      log('bot', 'Anything else?', undefined, 'dev')
+      await page.getByRole('button', { name: 'New chat' }).click()
+      await sheet.waitFor()
+      remove('dev')
+      await expect.poll(() => page.locator('#bot-label').textContent()).toBe('Assistant')
+      const cleared = page.waitForRequest((r) => r.method() === 'DELETE')
+      await sheet.getByRole('button', { name: 'Start new chat' }).click()
+      expect(new URL((await cleared).url()).pathname).toBe('/api/chat/dev')
+      await sheet.getByText('No bot called dev', { exact: true }).waitFor()
+      await sheet.getByRole('button', { name: 'Cancel' }).click()
+      expect(chatLog.list(BOT, CHAT)).toEqual(before)
+      expect(await page.locator(`[data-id="${kept.id}"]`).count()).toBe(1)
+
+      // Removed after its thread was cleared and before the page heard back:
+      // the assistant's thread, in view by then, stays.
+      await add(persona('coach', 'Coach'))
+      log('bot', 'Coach’s own thread.', undefined, 'coach')
+      await choose('coach')
+      let gone!: () => void
+      const emptied = new Promise<void>((r) => (gone = r))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await page.route(
+        (url) => url.pathname === '/api/chat/coach',
+        async (route) => {
+          if (route.request().method() !== 'DELETE') return route.continue()
+          const res = await route.fetch()
+          gone()
+          await going
+          await route.fulfill({ response: res })
+        },
+      )
+      await page.getByRole('button', { name: 'New chat' }).click()
+      await page.getByRole('dialog', { name: 'Start a new chat with Coach?' }).getByRole('button', { name: 'Start new chat' }).click()
+      await emptied
+      remove('coach')
+      await page.locator(`[data-id="${kept.id}"]`).waitFor()
+      go()
+      await page.locator('#confirm').waitFor({ state: 'hidden' })
+      expect(chatLog.list('coach', 'desktop:coach')).toEqual([])
+      expect(await page.locator(`[data-id="${kept.id}"]`).count()).toBe(1)
+
+      // Chosen, and its status still on its way: the question and the box
+      // name the bot they are for.
+      await add(persona('aria', 'Aria'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await status.asked
+      expect(await page.locator('#input').getAttribute('placeholder')).toBe('Message Aria')
+      await page.getByRole('button', { name: 'New chat' }).click()
+      expect(await page.locator('#confirm-title').textContent()).toBe('Start a new chat with Aria?')
+      await page.locator('#confirm-cancel').click()
+      status.go()
+      await page.locator('#input:focus').waitFor()
+    })
+
+    it('goes back to the default bot when the one in view is removed, and opens a bot that can’t answer at its chat', async () => {
+      await add(persona('dev', 'Dev'))
+      const kept = log('bot', 'The assistant’s own thread.')
+      await choose('dev')
+      remove('dev')
+      await page.locator(`[data-id="${kept.id}"]`).waitFor()
+      expect(await page.locator('#bot-label').textContent()).toBe('Assistant')
+      await expect.poll(() => page.locator('#say').textContent()).toBe('The bot you had open was removed. This is Assistant.')
+      expect(await page.evaluate(() => sessionStorage.getItem('agentda-bot'))).toBe(BOT)
+      // Removed while the tab was away: it opens on the default bot, quietly.
+      await page.evaluate(() => sessionStorage.setItem('agentda-bot', 'dev'))
+      await page.reload()
+      await page.locator(`[data-id="${kept.id}"]`).waitFor()
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await page.locator('#say').textContent(), await page.evaluate(() => sessionStorage.getItem('agentda-bot'))]).toEqual(['', BOT])
+
+      // With no Anthropic key Scout can't answer. Its thread can't be read the
+      // first time: the person goes on to choose it a model, and the next read,
+      // once the daemon is back, leaves them there.
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('scout').click()
+      await expect.poll(() => page.locator('#shout').textContent()).toBe('The thread could not be read.')
+      await page.getByRole('button', { name: 'Choose a model' }).click()
+      const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/scout', { timeout: 20_000 })
+      await api.close()
+      api = new ControlApi(deps)
+      expect(await api.listen(port)).toBe(port)
+      await read
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#setup').isVisible()).toBe(true)
+
+      // On load it opens at its chat: the first run's two steps are the default bot's.
+      await page.reload()
+      await page.locator('#input:focus').waitFor()
+      expect(await page.locator('#setup').isVisible()).toBe(false)
+      expect(await page.locator('#banner-text').textContent()).toBe('Scout cannot answer yet: there is no Anthropic key. Add one, or choose another model.')
+      expect(await page.locator('#empty-untested').textContent()).toBe('Scout hasn’t been tested the way the assistant has: look over its answers.')
+      await page.getByRole('button', { name: 'Choose a model' }).click()
+      expect(await page.locator('#setup-count').textContent()).toBe('')
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      await local.getByText('Saved. Scout uses gemma4:latest now.').waitFor()
+      // Scout moved, and the assistant stayed where it was.
+      expect(bots.find((b) => b.id === 'scout')).toMatchObject({ provider: 'ollama', model: 'gemma4:latest' })
+      expect(state).toMatchObject({ provider: 'openai-api', model: MODELS[1] })
+      await local.locator('.row-head').click()
+    })
+
+    it('names every bot on a key it would remove, and says none of them can reach GitHub without it', async () => {
+      await add(persona('dev', 'Dev'), persona('coach', 'Coach', 'anthropic-api'))
+      state.keys.set('anthropic-api', MODELS)
+      api.emit('setup', { changed: 'anthropic-api' })
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      const drawer = page.getByRole('dialog', { name: 'Connections' })
+      // What the question says, answered with Cancel.
+      const asked = async (button: string) => {
+        await drawer.getByRole('button', { name: button, exact: true }).click()
+        const text = await page.locator('#confirm-text').textContent()
+        await page.locator('#confirm').getByRole('button', { name: 'Cancel' }).click()
+        return text
+      }
+      expect(await asked(`Remove the ${openai.label} key`)).toBe(
+        `Agentda forgets it. Assistant and Dev run on ${openai.label} now, so they cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+      )
+      expect(await asked('Remove the Anthropic key')).toBe(
+        'Agentda forgets it. Coach runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.',
+      )
+      expect(await asked('Disconnect GitHub')).toBe('Agentda forgets the token, and none of your bots can reach GitHub. You can connect again with a token at any time.')
+
+      // With the assistant alone, it is the one named.
+      remove('dev')
+      remove('coach')
+      state.keys.delete('anthropic-api')
+      await expect
+        .poll(() => asked('Disconnect GitHub'))
+        .toBe('Agentda forgets the token, and your assistant can no longer reach GitHub. You can connect again with a token at any time.')
+      expect(await asked(`Remove the ${openai.label} key`)).toBe(
+        `Agentda forgets it. Your assistant runs on ${openai.label} now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+      )
+      await page.keyboard.press('Escape')
+
+      // On a page that could not read the bots, the bot in view is named, from its status.
+      const unread = watch(await browser.newPage())
+      await unread.route((url) => url.pathname === '/api/chats', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }))
+      await unread.goto(api.url())
+      await unread.locator('#input:focus').waitFor()
+      await unread.getByRole('button', { name: 'Connections', exact: true }).click()
+      await unread.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: `Remove the ${openai.label} key`, exact: true }).click()
+      expect(await unread.locator('#confirm-text').textContent()).toBe(
+        `Agentda forgets it. Your assistant runs on ${openai.label} now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+      )
+      await unread.close()
+
+      // Chosen, and its status still on its way: the bot named is the one chosen.
+      state.keys.set('anthropic-api', MODELS)
+      await add(persona('mentor', 'Mentor', 'anthropic-api'))
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await drawer.getByRole('button', { name: 'Remove the Anthropic key', exact: true }).waitFor()
+      await page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'mentor')
+      await page.locator('#bot-switch').click()
+      await row('mentor').click()
+      await status.asked
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      expect(await asked('Remove the Anthropic key')).toBe(
+        'Agentda forgets it. Mentor runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.',
+      )
+      await page.keyboard.press('Escape')
+      await drawer.waitFor({ state: 'hidden' })
+      status.go()
+      await page.locator('#input:focus').waitFor()
+      state.keys.delete('anthropic-api')
+    })
+
+    it('fits the picker to a 375 px phone in the dark, as a sheet from the bottom, and keeps it still when motion is reduced', async () => {
+      await add(persona('dev', 'Dev'), persona('coach', 'Coach'))
+      const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
+      const small = watch(await phone.newPage())
+      await small.goto(api.url())
+      await small.locator('#chat').waitFor()
+      await listed(small, ['dev', 'coach'])
+      // Each state a row can be in, against the sheet.
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
+      log('bot', 'Your week is clear.', undefined, 'coach')
+      await expect.poll(() => small.locator('#elsewhere').textContent()).toBe('Dev is waiting for you. New reply from Coach.')
+      const t = startTurn()
+      // Short enough for the 44 px a finger needs, and no more.
+      expect((await small.locator('header.bar').boundingBox())!.height).toBeLessThanOrEqual(80)
+
+      await small.locator('#bot-switch').focus()
+      await small.keyboard.press('Enter')
+      const sheet = picker(small)
+      await sheet.waitFor()
+      await still(sheet)
+      await expect.poll(() => sheet.locator('.pick').allTextContents()).toEqual(['Assistant, Working…', 'Coach, New', 'Dev, Waiting for you'])
+      expect(await overflow(small)).toBe(0)
+      expect(await tooSmall(small)).toEqual([])
+      // Across the bottom of the window.
+      const box = (await sheet.boundingBox())!
+      expect([box.x, box.width, box.y + box.height].map(Math.round)).toEqual([0, 375, 740])
+      // The ring shows on the row focus went to.
+      expect(await small.evaluate(() => [document.activeElement?.textContent, document.activeElement?.matches(':focus-visible'), getComputedStyle(document.activeElement!).outlineStyle])).toEqual(['Assistant, Working…', true, 'solid'])
+      expect(await lowContrast(small)).toEqual([])
+      await small.keyboard.press('Escape')
+      await sheet.waitFor({ state: 'hidden' })
+      expect(await small.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
+      t.end()
+
+      // It slides up as it opens, and only fades when motion is reduced.
+      const moves = () =>
+        small.evaluate(() => {
+          const opened = document.getElementById('bots') as HTMLDialogElement
+          document.getElementById('bot-switch')!.click()
+          const props = opened.getAnimations().map((a) => (a as CSSTransition).transitionProperty)
+          opened.close()
+          return props
+        })
+      expect(await moves()).toContain('transform')
+      await small.emulateMedia({ reducedMotion: 'reduce' })
+      expect(await moves()).toEqual(['opacity'])
+      await phone.close()
+    })
   })
 
   it('shows the open-the-link screen when the token stops working mid-session', async () => {

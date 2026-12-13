@@ -14,13 +14,14 @@ describe('what a vendor CLI is handed', () => {
       'TOKEN', 'APIKEY', 'MYSQL_PASSWD', 'SMTP_PASS', 'GCP_CREDENTIAL',
       'AWS_BEARER_TOKEN_BEDROCK', 'TF_TOKEN_app_terraform_io', 'npm_config__authToken',
     ]
-    // The last six look close to a secret and are not one: git's password
+    // The last seven look close to a secret and are not one: git's password
     // helper, git's own config, Claude's thinking budget, the token files of
-    // Codex's and AWS's workload identity, and npm's registry.
+    // Codex's and AWS's workload identity, npm's registry, and Terraform's log
+    // level (of Terraform's names, only TF_TOKEN_* are secrets).
     const keep = [
       'PATH', 'HOME', 'TMPDIR', 'LANG', 'HTTPS_PROXY', 'https_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE',
       'SSH_AUTH_SOCK', 'DOCKER_HOST', 'DISPLAY', 'GIT_ASKPASS', 'GIT_CONFIG_KEY_0', 'MAX_THINKING_TOKENS',
-      'OPENAI_IDENTITY_TOKEN_FILE', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'npm_config_registry',
+      'OPENAI_IDENTITY_TOKEN_FILE', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'npm_config_registry', 'TF_LOG',
     ]
     const env = Object.fromEntries([...strip, ...keep].map((k) => [k, `made-up-${k}`]))
     // Only names are compared, so a failure prints no value.

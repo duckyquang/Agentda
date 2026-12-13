@@ -3698,6 +3698,234 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await page.locator(`[data-id="${m.id}"]`).evaluate((el) => el.previousElementSibling?.className)).toBe('routine-mark')
     })
 
+    it('counts nothing as seen in a thread whose read failed on a reconnect, and says so where the thread goes', async () => {
+      await add(persona('dev', 'Dev'))
+      const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+      try {
+        const here = watch(await tabs.newPage())
+        const there = watch(await tabs.newPage())
+        for (const p of [here, there]) {
+          await p.goto(api.url())
+          await p.locator('#input:focus').waitFor()
+          await listed(p, ['dev'])
+        }
+        await here.locator('#bot-switch').click()
+        await row('dev', here).click()
+        await here.locator('#input:focus').waitFor()
+        const seen = () => here.evaluate(() => JSON.parse(localStorage.getItem('agentda-seen') ?? '{}').dev ?? null)
+        const before = await seen()
+        await api.close()
+        await here.locator('.bar .net').waitFor()
+        const m = chatLog.add('dev', 'desktop:dev', 'bot', 'Said while away.')
+        await here.route(
+          (url) => url.pathname === '/api/chat/dev',
+          (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+          { times: 1 },
+        )
+        api = new ControlApi(deps)
+        expect(await api.listen(port)).toBe(port)
+        await here.locator('#thread-failed').waitFor({ timeout: 25_000 })
+        // Seen nowhere, it is new in the tab on the assistant.
+        await expect.poll(() => there.locator('#elsewhere').textContent(), { timeout: 25_000 }).toBe(`New reply from ${iso('Dev')}.`)
+        expect([await seen(), await here.getByText('Said while away.').count()]).toEqual([before, 0])
+        await here.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+        await here.getByText('Said while away.').waitFor()
+        await expect.poll(seen).toBe(m.id)
+        await expect.poll(() => there.locator('#elsewhere').textContent()).toBe('')
+      } finally {
+        await tabs.close()
+      }
+    })
+
+    it('counts a reply drawn in a tab out of sight as new until that tab is in sight', async () => {
+      await add(persona('dev', 'Dev'))
+      const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+      try {
+        const here = watch(await tabs.newPage())
+        const there = watch(await tabs.newPage())
+        // Behind another window, say, till the test brings it forward.
+        await there.addInitScript(() => {
+          const w = window as unknown as { away: boolean }
+          w.away = true
+          Object.defineProperty(document, 'visibilityState', { get: () => (w.away ? 'hidden' : 'visible') })
+          Object.defineProperty(document, 'hidden', { get: () => w.away })
+        })
+        for (const p of [here, there]) {
+          await p.goto(api.url())
+          await p.locator('#input:focus').waitFor()
+          await listed(p, ['dev'])
+        }
+        await there.locator('#bot-switch').click()
+        await row('dev', there).click()
+        await there.locator('#input:focus').waitFor()
+        log('bot', 'Dev has news.', undefined, 'dev')
+        await there.getByText('Dev has news.').waitFor()
+        await expect.poll(() => here.locator('#elsewhere').textContent()).toBe(`New reply from ${iso('Dev')}.`)
+        await there.evaluate(() => {
+          ;(window as unknown as { away: boolean }).away = false
+          document.dispatchEvent(new Event('visibilitychange'))
+        })
+        await expect.poll(() => here.locator('#elsewhere').textContent()).toBe('')
+      } finally {
+        await tabs.close()
+      }
+    })
+
+    it('says a model was saved for the bot it was chosen for, though another is in view when the answer comes', async () => {
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      const using = await hold((url) => url.pathname === '/api/setup/use')
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      await using.asked
+      await page.getByRole('button', { name: 'Back to chat' }).click()
+      await choose(BOT)
+      using.go()
+      await expect.poll(() => local.locator('.said').textContent()).toBe(`Saved. ${iso('Dev')} uses gemma4:latest now.`)
+      expect([bots.find((b) => b.id === 'dev')?.provider, state.provider]).toEqual(['ollama', 'openai-api'])
+    })
+
+    it('gives focus back to the button pressed when what it asked for failed', async () => {
+      const { decided } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' })
+      const card = page.locator('article.card', { hasText: 'anna@example.com' })
+      await page.route((url) => url.pathname === '/api/approve', (route) => route.abort('connectionrefused'), { times: 1 })
+      const approve = card.getByRole('button', { name: 'Approve' })
+      await approve.focus()
+      await page.keyboard.press('Enter')
+      await card.locator('.error:not([hidden])').waitFor()
+      await expect.poll(() => approve.evaluate((el) => el === document.activeElement)).toBe(true)
+      await card.getByRole('button', { name: 'Deny' }).click()
+      await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+
+      const refuse = () =>
+        page.route((url) => url.pathname === '/api/setup/use', (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'That model is not there any more.' }) }), { times: 1 })
+      await refuse()
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      const use = local.getByRole('button', { name: 'Use this model' })
+      await use.focus()
+      await page.keyboard.press('Enter')
+      await local.locator('.error:not([hidden])').waitFor()
+      await expect.poll(() => use.evaluate((el) => el === document.activeElement)).toBe(true)
+
+      // A key's Use, too.
+      state.keys.set('anthropic-api', MODELS)
+      api.emit('setup', { changed: 'anthropic-api' })
+      try {
+        const anthropic = page.locator('#setup .row').filter({ hasText: /^Anthropic/ })
+        await anthropic.locator('.row-head').click()
+        const useKey = anthropic.getByRole('button', { name: 'Use Anthropic' })
+        await refuse()
+        await useKey.focus()
+        await page.keyboard.press('Enter')
+        await anthropic.locator('.error:not([hidden])').waitFor()
+        await expect.poll(() => useKey.evaluate((el) => el === document.activeElement)).toBe(true)
+      } finally {
+        state.keys.delete('anthropic-api')
+      }
+
+      // And the model chosen for the key in use, which goes back to the one it uses.
+      const inUse = page.locator('#setup .row').filter({ hasText: /^OpenAI/ })
+      await inUse.locator('.row-head').click()
+      const model = inUse.getByLabel('Model')
+      const was = await model.inputValue()
+      await refuse()
+      await model.focus()
+      await model.selectOption(MODELS.find((m) => m !== was)!)
+      await inUse.locator('.error:not([hidden])').waitFor()
+      await expect.poll(() => model.evaluate((el) => el === document.activeElement)).toBe(true)
+      expect(await model.inputValue()).toBe(was)
+    })
+
+    it('gives focus back to Show the other models, Use Claude, Check all now and Connect Google when what they asked for failed', async () => {
+      // Claude Code on this computer and a Google client saved, which the stub
+      // has neither of, and no models listed for the key in use.
+      await page.route(
+        (url) => url.pathname === '/api/setup',
+        async (route) => {
+          const res = await route.fetch()
+          const s = await res.json()
+          s.local.claude.installed = true
+          s.services.google.client = true
+          await route.fulfill({ response: res, json: s })
+        },
+      )
+      const models = state.keys.get('openai-api')!
+      state.keys.set('openai-api', [])
+      api.emit('setup', { changed: 'openai-api' })
+      const failed = async (path: string, button: Locator, at: Locator) => {
+        await page.route((url) => url.pathname === path, (route) => route.abort('connectionrefused'), { times: 1 })
+        await button.focus()
+        await page.keyboard.press('Enter')
+        await at.locator('.error:not([hidden])').waitFor()
+        await expect.poll(() => button.evaluate((el) => el === document.activeElement)).toBe(true)
+      }
+      try {
+        await page.getByRole('button', { name: 'Connections', exact: true }).click()
+        const drawer = page.getByRole('dialog', { name: 'Connections' })
+        const section = (name: string) => drawer.locator('section', { has: page.getByRole('heading', { name, exact: true }) })
+        await failed('/api/setup/check', drawer.getByRole('button', { name: 'Check all now' }), section('Check'))
+        await failed('/api/setup/google/connect', drawer.getByRole('button', { name: 'Connect Google' }), section('Google'))
+
+        await drawer.getByRole('button', { name: 'Change model' }).click()
+        const openai = page.locator('#setup .row').filter({ hasText: /^OpenAI/ })
+        await openai.locator('.row-head').click()
+        await failed('/api/setup/check', openai.getByRole('button', { name: 'Show the other models' }), openai)
+        const claude = page.locator('#setup .row').filter({ hasText: /^Your Claude login/ })
+        await claude.locator('.row-head').click()
+        await failed('/api/setup/use', claude.getByRole('button', { name: 'Use Claude' }), claude)
+      } finally {
+        state.keys.set('openai-api', models)
+      }
+    })
+
+    it('keeps the words after a bot’s name in a refusal in their order, though the name has a direction mark', async () => {
+      const name = 'Dev\u202e'
+      await add(persona('dev', name))
+      await choose('dev')
+      // Whether each letter of words sits right of the one before, as drawn.
+      const ltr = (l: Locator, words: string) =>
+        l.evaluate((el, words) => {
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+            const at = n.data.indexOf(words)
+            if (at < 0) continue
+            const xs = [...words].map((_, i) => {
+              const r = document.createRange()
+              r.setStart(n!, at + i)
+              r.setEnd(n!, at + i + 1)
+              return r.getBoundingClientRect().left
+            })
+            return xs.every((x, i) => i === 0 || x > xs[i - 1])
+          }
+          return null
+        }, words)
+      const error = await useLocal(name)
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('code').count(), await ltr(error, 'needs them')]).toEqual([toolless(name), 1, true])
+      await page.getByRole('button', { name: 'Back to chat' }).click()
+
+      // On the New bot form, as Setup refuses a name in use.
+      await page.route(
+        (url) => url.pathname === '/api/setup/bot',
+        (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: `you already have a bot called ${name}: pick another name`, kind: 'invalid', field: 'name' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByLabel('Name', { exact: true }).fill('dev')
+      await form.getByRole('button', { name: 'Create bot' }).click()
+      const refusal = form.locator('.error:not([hidden])')
+      await refusal.waitFor()
+      expect([await refusal.textContent(), await ltr(refusal, 'pick another')]).toEqual([`You already have a bot called ${name}: pick another name`, true])
+    })
+
     it('takes the question whether to remove a brief away with the bot it is about', async () => {
       plans.set('dev', { state: 'on', canRead: true, routines: [briefRow()] })
       await add(persona('dev', 'Dev'))
@@ -4497,8 +4725,14 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#list .note.bad').waitFor()
       expect([await page.locator('#bot-label').textContent(), await page.locator('#bot-model').textContent()]).toEqual(['Scout', ''])
       await page.getByRole('button', { name: 'Connections', exact: true }).click()
-      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Check all now' }).click()
+      // Sent, not refused for want of the status: a status read again on its
+      // own would bring the same line.
+      const checked = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/setup/check' && r.method() === 'POST', { timeout: 5000 })
+      const drawer = page.getByRole('dialog', { name: 'Connections' })
+      await drawer.getByRole('button', { name: 'Check all now' }).click()
+      await checked
       await expect.poll(() => page.locator('#bot-model').textContent()).toBe('Not set up yet')
+      expect(await drawer.locator('.error:not([hidden])').count()).toBe(0)
     })
 
     it('reads a bot’s status again when a change is refused for want of it, so the change can be made a moment later', async () => {

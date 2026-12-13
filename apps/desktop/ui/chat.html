@@ -910,7 +910,31 @@ function problem(el, err, name = '') {
   const message = err.message ?? String(err)
   const shown = name.includes('`') && message.includes(name) ? cap(message) : inline(cap(name ? message.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : message))
   el.replaceChildren(icon('alert'), h('span', {}, shown))
+  isolate(el, [name])
   el.hidden = false
+}
+
+// Each place a bot's name is in what el says goes in a bdi of its own, so a
+// direction mark in the name can't turn the words after it round. Unlike the
+// marks isolated() puts round a name, it adds nothing to the text: a command
+// in a refusal copies as it is. The longest name first, as one can hold
+// another; and as a refusal's first letter is made a capital, so is a name's.
+function isolate(el, names) {
+  const words = [...new Set(names.filter(Boolean).flatMap((n) => [n, cap(n)]))].sort((a, b) => b.length - a.length)
+  if (!words.length) return
+  const find = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g')
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const texts = []
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) texts.push(n)
+  for (const t of texts) {
+    const parts = []
+    let from = 0
+    for (const m of t.data.matchAll(find)) {
+      parts.push(t.data.slice(from, m.index), h('bdi', {}, m[0]))
+      from = m.index + m[0].length
+    }
+    if (parts.length) t.replaceWith(...parts, t.data.slice(from))
+  }
 }
 
 // ------------------------------------------------------------------ views
@@ -1992,6 +2016,8 @@ async function answer(card, decision, instruction) {
   if (card.done || card.busy) return
   card.busy = true
   card.err.hidden = true
+  // Disabled while it is asked, what was pressed loses focus to the page.
+  const at = document.activeElement
   for (const b of card.buttons) b.disabled = true
   try {
     const r = await call('POST', '/api/approve', decision === 'amend' ? { id: card.id, decision, instruction } : { id: card.id, decision })
@@ -2003,7 +2029,10 @@ async function answer(card, decision, instruction) {
     if (err.status !== 401) problem(card.err, err)
   } finally {
     card.busy = false
-    if (!card.done) for (const b of card.buttons) b.disabled = false
+    if (!card.done) {
+      for (const b of card.buttons) b.disabled = false
+      if (document.activeElement === document.body && card.buttons.includes(at)) at.focus()
+    }
   }
 }
 
@@ -2433,12 +2462,14 @@ function keyRow(id) {
     done.textContent = ''
     progress.lastChild.textContent = `Checking with ${p.label}. This can take up to 15 seconds.`
     progress.hidden = false
+    // Said of the bot it was saved for, though another may be in view by then.
+    const name = botName(true)
     try {
       const res = await call('POST', setupPath('/provider'), { provider: id, key: key.value })
       key.value = ''
       replacing = false
       busy = false
-      done.textContent = `Saved. ${botName(true)} uses ${res.model} now.`
+      done.textContent = `Saved. ${name} uses ${res.model} now.`
       await refresh().catch(() => {})
       const next = visible(model) ? model : r.head
       next.focus()
@@ -2460,33 +2491,38 @@ function keyRow(id) {
 
   model.addEventListener('change', async () => {
     const chosen = model.value
+    const name = botName(true)
     model.disabled = true
     moreError.hidden = true
     done.textContent = ''
     try {
       await call('POST', setupPath('/use'), { provider: id, model: chosen })
-      done.textContent = `Saved. ${botName(true)} uses ${chosen} now.`
+      done.textContent = `Saved. ${name} uses ${chosen} now.`
       await refresh().catch(() => {})
     } catch (err) {
       if (err.status !== 401) problem(moreError, err)
       r.update()
     } finally {
       model.disabled = false
+      if (document.activeElement === document.body) model.focus()
     }
   })
 
   use.addEventListener('click', async () => {
+    const name = botName(true)
     use.disabled = true
     moreError.hidden = true
     try {
       await call('POST', setupPath('/use'), { provider: id })
-      done.textContent = `Saved. ${botName(true)} uses ${spec().label} now.`
+      done.textContent = `Saved. ${name} uses ${spec().label} now.`
       await refresh().catch(() => {})
       r.head.focus()
     } catch (err) {
       if (err.status !== 401) problem(moreError, err)
     } finally {
       use.disabled = false
+      // Disabled while it was asked, the button lost focus to the page.
+      if (document.activeElement === document.body) use.focus()
     }
   })
 
@@ -2502,6 +2538,7 @@ function keyRow(id) {
     } finally {
       listModels.disabled = false
       listModels.replaceChildren('Show the other models')
+      if (document.activeElement === document.body) listModels.focus()
     }
   })
 
@@ -2571,23 +2608,26 @@ function localRow() {
     const model = pick.value
     const had = document.activeElement === use
     // A model that can't use tools is refused in words that name the bot
-    // asked about, though another may be in view when they come: read now.
-    // Any but the default one, which they call the assistant.
+    // asked about, though another may be in view when they come: read now,
+    // as is what is said once it is saved. Any but the default one, which
+    // they call the assistant.
     const who = st.assistant?.default ? '' : st.assistant?.name
+    const name = botName(true)
     use.disabled = true
     error.hidden = true
     done.textContent = ''
     try {
       await call('POST', setupPath('/use'), { provider: 'ollama', model })
-      done.textContent = `Saved. ${botName(true)} uses ${model} now.`
+      done.textContent = `Saved. ${name} uses ${model} now.`
       await refresh().catch(() => {})
     } catch (err) {
       if (err.status !== 401) problem(error, err, who)
     } finally {
       use.disabled = false
       sync()
-      // The button pressed is gone now, so focus stays with the choice.
-      if (had && actions.hidden) pick.focus()
+      // Disabled while it was asked, the button lost focus to the page. Gone
+      // now, focus stays with the choice.
+      if (had && document.activeElement === document.body) (actions.hidden ? pick : use).focus()
     }
   })
   r.update = () => {
@@ -2640,14 +2680,16 @@ function claudeRow() {
   use.addEventListener('click', async () => {
     use.disabled = true
     error.hidden = true
+    const name = botName(true)
     try {
       await call('POST', setupPath('/use'), { provider: 'claude' })
-      done.textContent = `Saved. ${botName(true)} uses your Claude login now.`
+      done.textContent = `Saved. ${name} uses your Claude login now.`
       await refresh().catch(() => {})
     } catch (err) {
       if (err.status !== 401) problem(error, err)
     } finally {
       use.disabled = st.assistant?.provider === 'claude'
+      if (document.activeElement === document.body) use.focus()
     }
   })
   r.update = () => {
@@ -2885,6 +2927,7 @@ function googleBlock(level) {
       if (err.status !== 401) problem(error, err)
     } finally {
       connect.disabled = false
+      if (document.activeElement === document.body) connect.focus()
     }
   })
   disconnect.addEventListener('click', () =>
@@ -3008,6 +3051,7 @@ const drawer = (() => {
     } finally {
       check.disabled = false
       check.replaceChildren('Check all now')
+      if (document.activeElement === document.body) check.focus()
     }
   })
   function paintChecked() {
@@ -3287,8 +3331,9 @@ function paintElsewhere() {
     upTo = JSON.parse(stored) ?? {}
   } catch {}
   // The bot in view's count once its thread is drawn: not while it is read,
-  // nor when that read failed.
-  for (const b of chats) if ((b.id === bot && drawn === bot) || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
+  // nor when that read failed, nor while the stream is down and what came
+  // meanwhile is not in it, nor while the tab is out of sight.
+  for (const b of chats) if ((b.id === bot && drawn === bot && !down && !document.hidden) || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
   // Written only when it changed: each write repaints the other tabs.
   const marks = JSON.stringify(upTo)
   if (marks !== stored) {
@@ -3316,6 +3361,10 @@ function paintElsewhere() {
 // A reply another tab of this browser has on screen is not new here either.
 addEventListener('storage', (e) => {
   if (e.key === SEEN && chats.length) paintElsewhere()
+})
+// Brought into sight, what its thread shows has been seen.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) chatsSoon()
 })
 
 const picker = $('bots')
@@ -3415,10 +3464,12 @@ const newBotView = (() => {
   // The field the daemon refused, marked, described by the refusal alone and
   // focused: every refusal of the words already says what to do, and the
   // hint comes back with the next try. A refusal can repeat a name, typed
-  // here or another bot's, and has no markup of its own: it is shown as text.
+  // here or another bot's, and has no markup of its own: it is shown as text,
+  // with any bot's name in it isolated.
   function refused(field, err) {
     const [box, line] = field === 'name' ? [name, nameError] : [words, wordsError]
     line.replaceChildren(icon('alert'), h('span', {}, cap(err.message)))
+    isolate(line, chats.map(nameOf))
     line.hidden = false
     invalid(box, line)
     box.focus()
@@ -4181,19 +4232,20 @@ async function reload() {
     const shown = $('thread-failed')
     if (!to && shown?.querySelector('p').textContent === cap(err.message)) return
     announce(err.message, true)
-    // A switch whose thread could not be read says so where the thread goes,
-    // once: failed again, the new note takes the last one's place, above what
-    // was sent or raised under it.
-    if (drawn !== bot) {
-      const fix = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
-      const note = h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix))
-      if (shown) shown.replaceWith(note)
-      else list.append(note)
-      // Begun from the New bot form, the switch shows the chat, as land() would.
-      if (to && view !== 'chat') openChat()
-      // Tried again from here, focus went with the note it replaced.
-      if (document.activeElement === document.body) fix.focus()
-    }
+    // A thread drawn already, read again on a reconnect, may be missing what
+    // came while the stream was down: it counts as not drawn till it is read,
+    // so nothing comes into it and nothing new in it counts as seen.
+    drawn = null
+    // Its read failed says so where the thread goes, once: failed again, the
+    // new note takes the last one's place, above what was sent or raised under it.
+    const fix = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
+    const note = h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix))
+    if (shown) shown.replaceWith(note)
+    else list.append(note)
+    // Begun from the New bot form, the switch shows the chat, as land() would.
+    if (to && view !== 'chat') openChat()
+    // Tried again from here, focus went with the note it replaced.
+    if (document.activeElement === document.body) fix.focus()
   } finally {
     loading = false
     for (const [type, data] of backlog.splice(0)) handle(type, data)

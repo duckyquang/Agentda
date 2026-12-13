@@ -623,6 +623,15 @@ describe('writes after outside content', () => {
       expect((await s.turn(s.persona, 'elsewhere', ['mcp__agentda__memory_write'])).res.memoryNotice).toBeUndefined()
     })
 
+    it('flags memory written in a conversation from before the marks were kept, and says outside content may have reached it rather than claim a read (FR-26)', async () => {
+      const s = carried([], AUTO.replace('auto_approve = [', 'auto_approve = ["mcp__agentda__memory_write", '))
+      s.sessions.set('bot', 'c', 'openai-api', 'api')
+      s.db.exec('DROP TABLE tainted_chats')
+      new SessionStore(s.db.name).close()
+      const { res } = await s.turn(s.persona, 'c', ['mcp__agentda__memory_write'])
+      expect(res.memoryNotice).toMatch(/in a run that outside content may have reached\./)
+    })
+
     it('asks for the writes of work handed on from a turn that read, in whatever chat, and not for other work', async () => {
       const asked: string[] = []
       const s = carried(asked)

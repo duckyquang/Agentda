@@ -22,10 +22,10 @@ export interface TurnResult {
   provider?: string
   skipped?: string // set when a guardrail refused the turn
   error?: { kind: string; message: string; hint?: string }
-  // Set when the run wrote memory after outside content had reached it, in
-  // this run or one it carries on from (FR-26). Memory is how a prompt
-  // injection survives past the session that carried it, so those writes are
-  // surfaced to the human instead of happening quietly.
+  // Set when the run wrote memory after outside content had reached it, or
+  // may have, in this run or one it carries on from (FR-26). Memory is how a
+  // prompt injection survives past the session that carried it, so those
+  // writes are surfaced to the human instead of happening quietly.
   memoryNotice?: string
   // Things the human should see about the run itself, e.g. a provider switch.
   notices?: string[]
@@ -271,6 +271,9 @@ export class TurnRunner {
       }
 
       const memoryWrites = toolCalls.filter((t) => /memory_write/.test(t))
+      // Nobody knows what a conversation from before the marks read, and its
+      // card does not say it read anything either.
+      const reached = own.cause === OUTSIDE.untracked ? 'may have reached' : 'had reached'
       return {
         text: text.join(''),
         toolCalls,
@@ -278,7 +281,7 @@ export class TurnRunner {
         provider: providerName,
         memoryNotice:
           own.cause && memoryWrites.length
-            ? `⚠︎ ${persona.id} updated its memory in a run that outside content had reached. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
+            ? `⚠︎ ${persona.id} updated its memory in a run that outside content ${reached}. Memory shapes every future run, so check it: ${join(persona.dir, 'memory')}`
             : undefined,
       }
     } finally {

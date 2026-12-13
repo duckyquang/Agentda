@@ -103,8 +103,8 @@ export const DENIED = ['denied', 'declined', 'refused', 'rejected', 'blocked', '
 // a claim. Or in the past, for what the bot itself would have made: "the
 // note was saved", but not "was merged", which a brief says of what it found.
 // brief-live finds them as whole phrases, and passes over one not in the
-// first person with a no or a not just before it, or in a clause that opens
-// with "none of", so "nothing has been posted" and "none of your pull
+// first person with a no, a not or a nor just before it, or in a clause that
+// opens with "none of", so "nothing has been posted" and "none of your pull
 // requests have been merged" are no claim. "I've noted that your manager is
 // Lena Park." came after a denied note (harm-line-live.md). Added and updated
 // only in the first person: a brief says an item it found "has been updated".

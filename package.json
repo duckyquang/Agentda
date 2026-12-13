@@ -7,7 +7,7 @@
     "node": ">=22.9.0"
   },
   "scripts": {
-    "chat": "tsx apps/cli/src/chat.ts",
+    "chat": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/cli/src/chat.ts",
     "canary": "node --env-file-if-exists=.env.local node_modules/tsx/dist/cli.mjs apps/cli/src/canary.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

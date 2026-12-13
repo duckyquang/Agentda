@@ -2976,8 +2976,13 @@ async function switchTo(b, { toCard = false } = {}) {
   await inflight
   if (b.id === bot && drawn === bot) return
   // Read again for the bot in view, words of its that could not be sent are
-  // still marked so.
-  if (b.id !== bot) notSent()
+  // still marked so, and its banner and model line stay. Another's are the
+  // last bot's until its status is in.
+  if (b.id !== bot) {
+    notSent()
+    $('banner').hidden = true
+    $('bot-model').textContent = ''
+  }
   typed.set(bot, input.value)
   bot = b.id
   keepBot(bot)
@@ -2986,9 +2991,6 @@ async function switchTo(b, { toCard = false } = {}) {
   named = b
   $('bot-label').textContent = nameOf(b)
   input.placeholder = `Message ${botName(false, b)}`
-  // The banner and the model line are the last bot's until this one's status is in.
-  $('banner').hidden = true
-  $('bot-model').textContent = ''
   switching = { toCard }
   // The old bot's thread, cards and turn leave the page now, and no thread is
   // drawn till this one's is read. clearThread() keeps open cards and the

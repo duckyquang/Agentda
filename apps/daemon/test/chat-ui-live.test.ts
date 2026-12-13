@@ -3363,6 +3363,29 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await page.locator('#unsent').isVisible(), await input.inputValue(), await input.getAttribute('aria-invalid')]).toEqual([true, 'Still here.', 'true'])
     })
 
+    it('keeps the banner and model line of the bot in view when its thread is read again and its status can’t be', async () => {
+      // With no Anthropic key, Scout's banner and model line say it can't answer.
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('scout').click()
+      await page.locator('#thread-failed').waitFor()
+      const header = () => Promise.all([page.locator('#banner').isVisible(), page.locator('#bot-model').textContent()])
+      expect(await header()).toEqual([true, 'Not set up yet'])
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      await expect.poll(() => page.locator('#thread-failed').textContent()).toBe('The status could not be read.Try again')
+      expect(await header()).toEqual([true, 'Not set up yet'])
+    })
+
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {
       await add(persona('dev', 'Dev'))
       log('bot', 'Dev’s own thread.', undefined, 'dev')

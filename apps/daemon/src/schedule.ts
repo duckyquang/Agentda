@@ -182,9 +182,10 @@ export class Schedule {
   constructor(
     private deps: {
       personas: () => Persona[]
-      // Re-reads the bots once a bot.toml has changed, by the page or by
-      // hand, so the scheduler runs what the file has.
-      reload: (bot: string) => void
+      // Re-reads the bots once a bot.toml has changed, so the scheduler runs
+      // what the file has: after the page's own change, or one by hand, which
+      // may have more in it than the routine.
+      reload: (bot: string, byHand?: boolean) => void
       // The repo's bots/assistant, whose brief is the one a bot without one gets.
       shipped: string
       db: Db
@@ -209,16 +210,23 @@ export class Schedule {
   // The bot as bot.toml has it now. One whose routines were added, changed or
   // taken out by hand since the bots were last read is read again first, so
   // the page shows the file and changes what is in it, and the scheduler runs
-  // that too, armed as the page's changes are. While a bot.toml is half
-  // edited and doesn't read, the bots stay as last read, as the scheduler
-  // still runs them.
+  // that too, armed as the page's changes are. While its bot.toml is half
+  // edited and doesn't read, the bot is as last read, as the scheduler still
+  // runs it; while another bot's doesn't, no bot can be read again, and this
+  // one's routines are its file's.
   private current(bot: string | undefined): Persona {
     const p = this.bot(bot)
+    let routines: Routine[]
     try {
-      if (isDeepStrictEqual(loadPersona(p.dir).routines, p.routines)) return p
-      this.deps.reload(p.id)
+      routines = loadPersona(p.dir).routines
     } catch {
       return p
+    }
+    if (isDeepStrictEqual(routines, p.routines)) return p
+    try {
+      this.deps.reload(p.id, true)
+    } catch {
+      return { ...p, routines }
     }
     this.deps.scheduler.arm(this.now)
     return this.bot(p.id)

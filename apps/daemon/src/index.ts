@@ -323,10 +323,12 @@ function makeBot(spec: { id: string; name?: string } & PersonaPatch): Persona {
 
 const schedule = new Schedule({
   personas: () => personas,
-  // As /reload does: a bot.toml changed by hand may have more in it than the
-  // routine the page found changed.
-  reload: (bot) => {
-    reloadBots()
+  // A change by hand is read as /reload reads it, watches and bridges too.
+  // The page's own, which every brief set or paused is, restarts no watch: a
+  // restart drops the files a watch was still waiting out.
+  reload: (bot, byHand) => {
+    if (byHand) reloadBots()
+    else personas = readPersonas()
     api.emit('bots', { changed: bot })
   },
   shipped: join(repoRoot, 'bots/assistant'),

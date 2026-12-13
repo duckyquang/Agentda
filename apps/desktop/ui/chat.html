@@ -1975,6 +1975,9 @@ async function sendNow() {
   // Steps fold away here rather than as the reply lands, where folding them
   // would pull the text up under the reader.
   for (const t of turns.values()) if (t.ended) t.details.open = false
+  // Shown under the note of a thread that could not be read too: words that
+  // went and can't be seen would be sent again. The read their logged copy
+  // brings puts them in their place.
   if (drafts.get(clientId) === el) list.append(el)
   updateEmpty()
   toEnd()
@@ -3334,11 +3337,11 @@ async function recheck() {
 
 function handle(type, d) {
   const pinned = nearBottom()
-  // Nothing said goes in a thread that is not drawn: under the note that its
-  // read failed, a reply would look like all of it, and with the bot's status
-  // not in, be said in the last bot's name. A message has the thread read
-  // again instead, and a turn's steps come with that read. A card still goes
-  // in, as the bot waits on it.
+  // Nothing that comes in goes in a thread that is not drawn: under the note
+  // that its read failed, a reply would look like all of it, and with the
+  // bot's status not in, be said in the last bot's name. A message has the
+  // thread read again instead, and a turn's steps come with that read. A card
+  // still goes in, as the bot waits on it.
   const live = drawn === bot
   if (type === 'chat' && d.bot === bot) {
     if (live) addMessage(d.message)

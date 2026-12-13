@@ -3421,6 +3421,28 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await expect.poll(() => inOrder(page)).toEqual(['reply: Said meanwhile.'])
     })
 
+    it('shows words sent while a thread could not be read under its note, so they aren’t sent again, and once in the thread when it is read', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 2 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      // Read again once the words are logged, and failed the same way.
+      const reread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      const input = page.locator('#input')
+      await input.fill('Still here.')
+      await input.press('Enter')
+      await reread
+      await expect.poll(() => input.inputValue()).toBe('')
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again', 'you: Still here.'])
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      await expect.poll(() => inOrder(page)).toEqual(['you: Still here.'])
+    })
+
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {
       await add(persona('dev', 'Dev'))
       log('bot', 'Dev’s own thread.', undefined, 'dev')

@@ -907,11 +907,10 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     // in the app.
     const [botId, ...rest] = args.split(/\s+/)
     const p = personas.find((x) => x.id === botId)
-    if (!p) return reply('usage: /record <bot> <url>  ·  /record stop <bot> <name>')
-    if (botId === 'stop') return reply('usage: /record stop <bot> <name>')
+    if (!p) return reply('usage: /record <bot> <url>  ·  /stop-recording <bot> <name>')
     try {
       await recordings.start(p, rest[0])
-      return reply(`Recording ${p.id}. A browser window is open on this machine — do the task once, then send /record stop ${p.id} <name>.`)
+      return reply(`Recording ${p.id}. A browser window is open on this machine — do the task once, then send /stop-recording ${p.id} <name>.`)
     } catch (err) {
       return reply(`Could not start recording: ${(err as Error).message}`)
     }

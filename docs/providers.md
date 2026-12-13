@@ -1,6 +1,6 @@
 # Provider matrix
 
-What each provider can do, and how Agentda talks to it. Last updated 2026-12-12.
+What each provider can do, and how Agentda talks to it. Last updated 2026-12-13.
 
 - Claude Code and Codex: verified by running them on 2026-08-13, against `claude` 2.1.206
   and `codex-cli` 0.146.1. Since 2026-12-10 both start without the daemon's secrets
@@ -124,24 +124,28 @@ How the loop behaves, the same for all five:
   Any other calls in the same reply are not run, and get
   `Not run: an earlier call in this step was denied.`
 - A tool call gets 11 minutes, or as many milliseconds as `MCP_TOOL_TIMEOUT` says when
-  the daemon's environment (`.env.local` or the shell) sets it to a whole number above 0
-  in digits, up to 2^31 - 1, the longest timer Node keeps. Any other value, such as
-  `30m`, `1.5` or `1e6`, gets 11 minutes. That outlasts every shipped tool with a limit
-  of its own: the code server's `bash` takes 120 s unless asked for more, up to 600 s,
-  and then kills what it started and says so. A call still going at the limit comes back
-  to the model with the limit in it: `Tool failed: no answer within 11 minutes; what it
-  started may still be running, so check before you run it again.` The limit used to be
-  the MCP SDK's 60 s, and a call past it came back as `Tool failed: MCP error -32001:
-  Request timed out` while what it started ran on: on 2026-12-10, with a real code server
-  and a scripted model, `sleep 70 && touch marker` was reported failed after 60.29 s, and
-  the marker was there at 76.0 s.
+  the daemon's environment (`.env.local` or the shell) sets it to a whole number above 0,
+  in digits or with an exponent such as `1e6`, up to 2^31 - 1, the longest timer Node
+  keeps. Any other value, such as `30m`, `1.5`, `1.8e6` or `0x10`, gets 11 minutes. That
+  outlasts every shipped tool with a limit of its own: the code server's `bash` takes
+  120 s unless asked for more, up to 600 s, and then kills what it started and says so.
+  A call still going at the limit comes back to the model with the limit in it:
+  `Tool failed: no answer within 11 minutes; what it started may still be running, so
+  check before you run it again.` The limit used to be the MCP SDK's 60 s, and a call
+  past it came back as `Tool failed: MCP error -32001: Request timed out` while what it
+  started ran on: on 2026-12-10, with a real code server and a scripted model,
+  `sleep 70 && touch marker` was reported failed after 60.29 s, and the marker was there
+  at 76.0 s.
 - A server that hangs holds its bot's turn, and the messages queued behind it, for the
   whole limit on every call. Nothing ends the turn sooner but stopping the daemon. The
   desktop server sets no limit of its own, and the connectors and mail give up only on a
   connection that goes quiet, so a call to one of those can still be running when the
   model is told. On the `claude` provider the same variable is the CLI's tool limit, so
   it has to stay above the approval window, 30 minutes by default, or the CLI drops a
-  card someone is still deciding on.
+  card someone is still deciding on. Claude's docs say it reads any scientific notation,
+  such as `1.8e6`, and digit separators, such as `64_000`. This loop takes an exponent
+  only after a whole number, as in `1e6`, and no separators, so a value in plain digits
+  is the one both read the same.
 - Text streams as the model writes it. In a bot's own thread on the chat page, the last 40
   messages, up to 24,000 characters (6,000 for Ollama), are sent again with each turn,
   since these providers keep no session. A turn from a chat bridge or a webhook gets none.

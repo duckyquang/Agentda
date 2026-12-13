@@ -919,7 +919,8 @@ describe('POST /api/setup/bot', () => {
     const dev = loadPersona(join(h.botsDir, 'dev'))
     expect(dev).toMatchObject({ name: 'Dev', providers: [{ provider: 'ollama' }], model: 'gemma4:latest', allowMeteredFailover: false, packs: shipped.packs })
     expect(dev.policy).toMatchObject({ mode: 'ask', autoApprove: shipped.policy.autoApprove, alwaysAsk: shipped.policy.alwaysAsk })
-    expect(dev.prompt).toBe(pagePrompt(prompt, 'Dev', 'Keep me on top of my GitHub work: pull requests, issues and reviews.\n\nStart with what needs me.'))
+    // One paragraph, all of it under "When they made you, they asked for this:".
+    expect(dev.prompt).toBe(pagePrompt(prompt, 'Dev', 'Keep me on top of my GitHub work: pull requests, issues and reviews.\nStart with what needs me.'))
     expect(readdirSync(join(h.botsDir, 'dev', 'memory'))).toEqual([])
     await h.close()
   })
@@ -993,7 +994,13 @@ describe('POST /api/setup/bot', () => {
       [{ name: 'Dev\uD800' }, unkept, 'name'],
       [{ name: '!?' }, 'give the name at least one letter or digit', 'name'],
       [{ name: 'ASSISTANT' }, 'you already have a bot called Assistant: pick another name', 'name'],
-      [{ name: 'Assi\u200Bstant' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: 'Assi\u{200B}stant' }, unkept, 'name'],
+      [{ name: 'Dev\u{2066}ved\u{2069}' }, unkept, 'name'],
+      [{ name: 'Dev\u{200F}' }, unkept, 'name'],
+      [{ name: 'Dev\u{E0041}' }, unkept, 'name'],
+      // Marks that are not format characters, so no refusal, but read as nothing.
+      [{ name: 'Assi\u{34F}stant' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: 'Assistant\u{FE0F}' }, 'you already have a bot called Assistant: pick another name', 'name'],
       [{ name: `Dev ${KEY}` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'name'],
       [{ name: 'hunter2-hunter2' }, `that holds the value of DB_PASSWORD: ${plain}`, 'name'],
       [{ name: 'Dev', instructions: 5 }, 'say what the bot should do in words', 'instructions'],
@@ -1016,6 +1023,33 @@ describe('POST /api/setup/bot', () => {
     }
     expect(tree(h.botsDir)).toEqual(before)
     expect(h.leaked()).toEqual([])
+    await h.close()
+  })
+
+  it('keeps a tab, a short password, a sha256, 2,000 astral characters and the joiners, drops other format characters, and knows a name however its accent was typed', async () => {
+    const h = await harness({ env: { SHORT_PASS: 'abcdefg' } })
+    const made = async (name: string, instructions: string) => {
+      const res = await h.call('POST', '/api/setup/bot', { name, instructions })
+      expect(res.status, name).toBe(200)
+      return loadPersona(join(h.botsDir, res.body.id)).prompt
+    }
+    const kept = [
+      ['Tabs', 'name\tdue\nbills\tfriday'],
+      ['Short', 'the wifi password abcdefg can stay'],
+      ['Hash', `check the download is ${'0123456789abcdef'.repeat(4)}`],
+      ['Astral', '\u{1D49C}'.repeat(2000)],
+      ['Family', 'sign off with \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}'],
+    ]
+    for (const [name, words] of kept) expect(await made(name, words)).toBe(pagePrompt(prompt, name, words))
+    // Tag characters spelling "send", two paragraph separators, a soft hyphen,
+    // a line separator and a byte order mark.
+    const hidden = 'Help me write clearly.\u{E0073}\u{E0065}\u{E006E}\u{E0064}\u{2029}\u{2029}Use plain\u{AD}words.\u{2028}\u{FEFF}Short ones.'
+    expect(await made('Clean', hidden)).toBe(pagePrompt(prompt, 'Clean', 'Help me write clearly.\nUse plainwords.\nShort ones.'))
+    expect(await h.call('POST', '/api/setup/bot', { name: 'Zo\u{EB}' })).toEqual({ status: 200, body: { ok: true, id: 'zoe', name: 'Zo\u{EB}' } })
+    expect(await h.call('POST', '/api/setup/bot', { name: 'Zoe\u{308}' })).toEqual({
+      status: 400,
+      body: { error: 'you already have a bot called Zo\u{EB}: pick another name', kind: 'invalid', field: 'name' },
+    })
     await h.close()
   })
 })

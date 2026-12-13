@@ -435,14 +435,17 @@ export class Setup {
     if (!name) throw bad('name the bot first')
     if ([...name].length > 40) throw bad('keep the name to 40 characters')
     // A lone surrogate is a \uD8xx escape that TOML cannot read, and a
-    // direction mark makes the name read one way and be another.
-    if (/\p{Cs}|\p{Cc}|[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(name)) {
+    // direction mark makes the name read one way and be another. No other
+    // format character can be seen at all, and only the joiners some scripts
+    // and emoji need are let through.
+    if (/\p{Cs}|\p{Cc}|(?![\u{200C}\u{200D}])\p{Cf}/u.test(name)) {
       throw bad('the name has a character it cannot keep, such as a direction mark: type it again')
     }
     if (!/[\p{L}\p{N}]/u.test(name)) throw bad('give the name at least one letter or digit')
-    // Compared as read: "Assistant" with a zero-width space in it is still
+    // Compared as read: "Assistant" with a zero-width space or a variation
+    // selector in it, or an accent typed as a separate mark, is still
     // Assistant on the page.
-    const plain = (s: string) => s.replace(/\p{Cf}/gu, '').toLowerCase()
+    const plain = (s: string) => s.normalize('NFC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').toLowerCase()
     const same = this.deps.personas().find((p) => plain(p.name) === plain(name))
     if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
     this.noSecret(name, 'name')
@@ -452,7 +455,16 @@ export class Setup {
   private checkWords(raw: unknown): string {
     const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'instructions' })
     if (raw !== undefined && typeof raw !== 'string') throw bad('say what the bot should do in words')
-    const words = (raw ?? '').replace(/\r\n/g, '\n').trim().replace(/\n{3,}/g, '\n\n')
+    // One paragraph, so all of it sits under "When they made you, they asked
+    // for this:" and none of it reads as the prompt's own rules. And with no
+    // format characters but the joiners some scripts and emoji need: nobody
+    // sees the others, and they can spell out a whole sentence the model
+    // still reads.
+    const words = (raw ?? '')
+      .replace(/\r\n?|\p{Zl}|\p{Zp}/gu, '\n')
+      .replace(/(?![\u{200C}\u{200D}])\p{Cf}/gu, '')
+      .trim()
+      .replace(/\n\s*\n/g, '\n')
     if ([...words].length > 2000) throw bad('keep what it should do to 2,000 characters')
     if (/\p{Cs}|(?![\n\t])\p{Cc}/u.test(words)) throw bad('what it should do has a character it cannot keep: type it again')
     this.noSecret(words, 'instructions')

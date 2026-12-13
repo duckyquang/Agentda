@@ -3291,14 +3291,27 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#list .note.bad button:focus').waitFor()
       expect(await failed.count()).toBe(1)
 
-      // Read again on the reconnect, and failed again: one note still, the new
-      // one, with focus on its button.
+      // Read again on the reconnect, and failed the same way: the note stays as
+      // it is, with focus on its button, and nothing more is read out. What
+      // was is swapped for a mark, to see that nothing replaces it, once both
+      // failures are read out: the page does that 60 ms after each, so a wait
+      // of its own begun after both ends after them.
       const last = await failed.elementHandle()
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#shout').textContent()).toBe('The thread could not be read.')
+      await page.locator('#shout').evaluate((el) => (el.textContent = 'Read out before.'))
+      const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev', { timeout: 20_000 })
       await api.close()
       api = new ControlApi(deps)
       expect(await api.listen(port)).toBe(port)
-      await expect.poll(() => last.evaluate((el) => el.isConnected), { timeout: 20_000 }).toBe(false)
-      expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
+      await read
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([
+        await last.evaluate((el) => el.isConnected),
+        await failed.count(),
+        await page.locator('#list .note.bad button:focus').count(),
+        await page.locator('#shout').textContent(),
+      ]).toEqual([true, 1, 1, 'Read out before.'])
       await choose('dev')
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })

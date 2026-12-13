@@ -3420,12 +3420,17 @@ async function reload() {
     switching = null
     if (err.status === 401) return
     if (!routed) return void showGate(err.offline ? 'offline' : 'error', err.message)
+    // Read again on its own, as on a reconnect or for a message in it, and
+    // failed the same way: the note in the thread says so already, so it stays
+    // as it is, and nothing is read out again.
+    const shown = $('thread-failed')
+    if (shown?.querySelector('p').textContent === cap(err.message)) return
     announce(err.message, true)
     // A switch whose thread could not be read says so where the thread goes,
-    // once: read again on a reconnect and failed again, it replaces the last.
+    // once: read again and failed another way, the new note replaces the last.
     if (drawn !== bot) {
       const fix = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
-      $('thread-failed')?.remove()
+      shown?.remove()
       list.append(h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix)))
       // Begun from the New bot form, the switch shows the chat, as land() would.
       if (to && view !== 'chat') openChat()

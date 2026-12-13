@@ -576,6 +576,14 @@ describe('the morning brief the assistant ships with', () => {
     expect(after.indexOf('model = ')).toBeLessThan(after.indexOf('# The morning brief.'))
   })
 
+  // For a person editing the file by hand: the brief is the chat page's to
+  // turn on, and a setting added at the end of the file is read as the brief's.
+  it('says to leave it off for the chat page to turn on, and where a setting of the bot’s own goes', () => {
+    const lines = readFileSync(join(shipped, 'bot.toml'), 'utf8').trimEnd().split('\n')
+    expect(lines.find((l) => l.startsWith('# The morning brief.'))).toBe('# The morning brief. Leave it off here: the chat page will turn it on, and')
+    expect(lines.slice(-2)).toEqual(["# A setting of the bot's own goes above [[routines]]: added below here, it", '# would be read as part of the brief, and ignored.'])
+  })
+
   // setConfigValues and the panel's other edits match bot.toml line by line,
   // with no idea of strings.
   it('has a prompt no line of which reads as a key or a table', () => {

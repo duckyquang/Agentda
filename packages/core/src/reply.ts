@@ -14,7 +14,11 @@ export type ApprovalReply =
   | { kind: 'deny' }
   | { kind: 'amend'; instruction: string }
 
-const YES = /^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|ok with me|okay with me|(?:y|yes|yeah|yep|yup|ok|okay|sure|approved?)[\s,]+(?:thanks|thank you|thx|cheers)|👍|✅)$/
+// One spelling of thanks for after a yes and after an and, so the two can't drift.
+const THANKS = '(thanks|thank you|thx|cheers)( a lot| so much| very much)?'
+
+// Thanks after any yes leaves it a yes: "yes, thanks a lot", "go ahead, cheers".
+const YES = new RegExp(`^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|ok with me|okay with me|👍|✅)([\\s,]+${THANKS})?$`)
 const NO = /^(n|no|nope|nah|stop|don'?t|deny|denied|reject(ed)?|cancel|abort|👎|❌|🛑)$/
 
 // A refusal with something after it. Imperatives are unambiguous whatever
@@ -30,7 +34,7 @@ const AMEND = /^(?:y|yes|yeah|yep|yup|ok|okay|sure|approved?|allow(?:ed)?)\b[\s,
 // "Approved, with thanks", "Yes, and thank you so much": manners, not a change.
 // Never a name or a person, though: "Yes, and Ty." on a mail card copies Ty in,
 // and "yes, with me" adds me. "OK with me" is a yes of its own, in YES.
-const COURTESY = /^(with thanks|and (thanks|thank you|thx|cheers)( a lot| so much| very much)?)$/
+const COURTESY = new RegExp(`^(with thanks|and ${THANKS})$`)
 
 // An answer to a card is a word or a sentence. Anything longer is a message,
 // and the patterns here needn't stay fast on a megabyte of brackets.

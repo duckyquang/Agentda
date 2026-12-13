@@ -10,6 +10,7 @@ import {
   GatewayIntentBits,
   type Interaction,
   type Message,
+  MessageReferenceType,
   Partials,
 } from 'discord.js'
 
@@ -81,7 +82,11 @@ export function createDiscordBridge(deps: DiscordDeps) {
       for (let i = 0; i < text.length; i += CHUNK) await transport.send(message.channelId, text.slice(i, i + CHUNK))
     }
     if (!(await bridge.authenticate(message.author.id, message.content, reply))) return
-    await bridge.inbound(message.content, message.channelId, message.channel.type === ChannelType.DM, reply, message.author.id)
+    // A forward points back at the message it passes on. Its text sits in a
+    // snapshot rather than in content, so one with no words of its own never
+    // gets this far.
+    const forwarded = message.reference?.type === MessageReferenceType.Forward
+    await bridge.inbound(message.content, message.channelId, message.channel.type === ChannelType.DM, reply, message.author.id, forwarded)
   })
 
   client.on(Events.InteractionCreate, async (interaction: Interaction) => {

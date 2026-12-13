@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, openDb, Owners, type Persona, type Sender } from '../src/index'
+import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, OUTSIDE, openDb, Owners, type Persona, type Sender } from '../src/index'
 
 // The rules every platform has to enforce identically (FR-18). They are tested
 // once, here, against a transport that is only a recorder — Telegram, Slack and
@@ -45,6 +45,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
   const queue = new ApprovalQueue(db, { timeoutMs: 5000 })
   const t = fakeTransport()
   const turns: { bot: string; text: string }[] = []
+  const senders: Sender[] = []
   const commands: string[] = []
   const calls: { cmd: string; args: string; from: Sender }[] = []
   const dropped: string[] = []
@@ -55,7 +56,10 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
     queue,
     personas: () => bots,
     bound: opts.bound ? () => bots.find((p) => p.id === opts.bound) : undefined,
-    onMessage: async (p, _chat, text) => void turns.push({ bot: p.id, text }),
+    onMessage: async (p, _chat, text, _reply, from) => {
+      turns.push({ bot: p.id, text })
+      senders.push(from)
+    },
     onCommand: async (cmd, args, _chat, _reply, from) => {
       commands.push(cmd)
       calls.push({ cmd, args, from })
@@ -63,7 +67,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
     logDropped: (id, why) => dropped.push(`${id}:${why}`),
   })
   const reply = async (s: string) => void replies.push(s)
-  return { bridge, queue, owners, turns, commands, calls, dropped, replies, reply, ...t }
+  return { bridge, queue, owners, turns, senders, commands, calls, dropped, replies, reply, ...t }
 }
 
 // Someone else on the same platform, once the first person has paired.
@@ -205,6 +209,40 @@ describe('a team, where being paired is not the same as being allowed to approve
     await new Promise((r) => setImmediate(r))
     expect(h.bridge.decide('U2', `ok:${h.queue.open()[0].id}`).ok).toBe(true)
     await expect(pending).resolves.toMatchObject({ decision: 'allow', by: 'testchat:U2' })
+  })
+})
+
+// SYNTHETIC: made-up people, messages and forwards, and a host that only records.
+describe('words nobody who may approve stands behind count as outside content', () => {
+  it('a member’s message reaches the bot as outside content, and an owner’s or an approver’s does not', async () => {
+    const h = harness({ paired: 'U1' })
+    pair(h, 'U2', 'approver')
+    pair(h, 'U3', 'member')
+    for (const id of ['U1', 'U2', 'U3']) await h.bridge.inbound('chief: tidy the notes', 'C1', false, h.reply, id)
+    expect(h.senders.map((s) => [s.id, s.role, s.outside])).toEqual([
+      ['U1', 'owner', undefined],
+      ['U2', 'approver', undefined],
+      ['U3', 'member', OUTSIDE.member],
+    ])
+    // The reason is what the card shows, and what the chat page looks for.
+    expect(OUTSIDE.member).toMatch(/outside content.*until a new conversation starts/)
+  })
+
+  it('a forwarded message is outside content whoever forwards it, and never a command or an answer to a card', async () => {
+    const h = harness({ paired: 'U1' })
+    pair(h, 'U3', 'member')
+    void h.queue.request({ bot: 'chief', chat: 'C1', tool: 'Write', input: {} }, { ...defaultPolicy(), grants: ['*'] })
+    await new Promise((r) => setImmediate(r))
+
+    await h.bridge.inbound('yes', 'C1', true, h.reply, 'U1', true)
+    await h.bridge.inbound('/invite owner', 'C1', true, h.reply, 'U1', true)
+    await h.bridge.inbound('chief: read this', 'C1', false, h.reply, 'U3', true)
+    expect(h.queue.pendingCount()).toBe(1)
+    expect(h.calls).toEqual([])
+    expect(h.turns.map((t) => t.text)).toEqual(['yes', '/invite owner', 'chief: read this'])
+    expect(h.senders.map((s) => s.outside)).toEqual(Array(3).fill(OUTSIDE.forwarded))
+    expect(OUTSIDE.forwarded).toMatch(/outside content.*until a new conversation starts/)
+    h.queue.denyAll()
   })
 })
 

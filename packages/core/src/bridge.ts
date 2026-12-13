@@ -1,4 +1,5 @@
 import type { ApprovalQueue, ApprovalRequest } from './approvals'
+import { OUTSIDE } from './gate'
 import type { Owners, Role } from './owners'
 import type { Persona } from './persona'
 
@@ -20,19 +21,22 @@ export interface BridgeTransport {
   closeCard(ref: OutboundRef, outcome: string): Promise<void>
 }
 
-// Who sent a command, on which platform: /invite mints a code for the platform
-// it was asked on.
+// Who sent a message or a command, on which platform: /invite mints a code for
+// the platform it was asked on. outside is set when what they sent counts as
+// outside content (OUTSIDE.member, OUTSIDE.forwarded): it is the reason a turn
+// it reaches asks for its writes, Auto or not.
 export interface Sender {
   platform: string
   id: string
   role: Role
+  outside?: string
 }
 
 export interface BridgeHost {
   owners: Owners
   queue: ApprovalQueue
   personas: () => Persona[]
-  onMessage: (persona: Persona, chat: string, text: string, reply: (s: string) => Promise<void>) => Promise<void>
+  onMessage: (persona: Persona, chat: string, text: string, reply: (s: string) => Promise<void>, from: Sender) => Promise<void>
   onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: Sender) => Promise<void>
   logDropped: (userId: string, why: string) => void
   // Set when this bridge speaks for exactly one persona (its own bot token, its
@@ -81,7 +85,8 @@ const COMMANDS = new Map<string, 'anyone' | 'approver' | 'owner'>([
 const JOINED: Record<Role, string> = {
   owner: 'Paired as an owner: you can talk to these bots, answer their approvals, and run every command.',
   approver: 'Paired as an approver: you can talk to these bots and answer their approvals. Every decision is recorded under your name.',
-  member: 'Paired as a member: you can talk to these bots, but your taps do not count as approvals.',
+  member:
+    'Paired as a member: you can talk to these bots, but your taps do not count as approvals, and what you write counts as outside content, so their writes after it ask someone who can approve, even in Auto.',
 }
 
 // The rules that must be identical on every platform (FR-18): who may talk,
@@ -128,32 +133,36 @@ export class Bridge {
   // One route for every inbound message, whatever carried it: typed, pasted, or
   // transcribed from a voice note. from is the sender's id on this platform,
   // and what they may do here goes by the role they were paired with.
+  // forwarded is set for a message passed on from somewhere else.
   async inbound(
     text: string,
     chat: string,
     isPrivate: boolean,
     reply: (s: string) => Promise<void>,
     from: string,
+    forwarded = false,
   ): Promise<void> {
     const role = this.host.owners.role(this.platform, from)
     if (!role) {
       this.host.logDropped(from || 'unknown', `not a paired owner on ${this.platform}`)
       return
     }
+    const mayApprove = this.host.owners.canApprove(this.platform, from)
+    // Words nobody who may approve stands behind: a member's, and anything
+    // forwarded, whoever forwards it. A turn they reach asks for its writes,
+    // Auto or not, and so does the conversation after it until it starts over.
+    const sender: Sender = { platform: this.platform, id: from, role, outside: forwarded ? OUTSIDE.forwarded : mayApprove ? undefined : OUTSIDE.member }
 
-    if (text.startsWith('/')) {
+    // A forwarded message is someone else's words, so it is never a command,
+    // and never an answer to a card either.
+    if (text.startsWith('/') && !forwarded) {
       const [word, ...rest] = text.slice(1).split(/\s+/)
       const name = word.split('@')[0]
       const cmd = COMMANDS.has(name) ? name : 'help'
       // Auto runs gated actions without asking anyone.
       const auto = cmd === 'mode' && rest[1] === 'auto'
       const needs = auto ? 'owner' : COMMANDS.get(cmd)
-      const allowed =
-        needs === 'owner'
-          ? this.host.owners.canAdmin(this.platform, from)
-          : needs === 'approver'
-            ? this.host.owners.canApprove(this.platform, from)
-            : true
+      const allowed = needs === 'owner' ? this.host.owners.canAdmin(this.platform, from) : needs === 'approver' ? mayApprove : true
       if (!allowed) {
         this.host.logDropped(from, `/${cmd} refused: ${role} on ${this.platform}`)
         await reply(
@@ -161,7 +170,7 @@ export class Bridge {
         )
         return
       }
-      await this.host.onCommand(cmd, rest.join(' '), chat, reply, { platform: this.platform, id: from, role })
+      await this.host.onCommand(cmd, rest.join(' '), chat, reply, sender)
       return
     }
 
@@ -169,8 +178,7 @@ export class Bridge {
     // than starting a turn (FR-21). Only text the parser is sure about counts.
     // Typing "yes" is answering a card, so it needs the same permission a tap
     // does — otherwise the button is guarded and the keyboard is not.
-    const mayApprove = this.host.owners.canApprove(this.platform, from)
-    const answered = mayApprove ? this.host.queue.answerByText(text, { chat }, `${this.platform}:${from}`) : undefined
+    const answered = mayApprove && !forwarded ? this.host.queue.answerByText(text, { chat }, `${this.platform}:${from}`) : undefined
     if (answered) {
       await reply(
         answered.amendment
@@ -196,7 +204,7 @@ export class Bridge {
     // next update is the Approve press the turn is blocked on. Awaiting here
     // meant every gated action timed out to deny while the human looked at a
     // card whose buttons did nothing.
-    void this.host.onMessage(persona, chat, text, reply).catch(async (err: Error) => {
+    void this.host.onMessage(persona, chat, text, reply, sender).catch(async (err: Error) => {
       await reply(`${persona.id} failed: ${err.message}`).catch(() => {})
     })
   }

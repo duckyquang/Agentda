@@ -74,6 +74,10 @@ export const OUTSIDE = {
   untracked: 'this conversation started before Agentda kept track of outside content, so writes ask in Auto too until a new conversation starts',
   task: 'this work came from a turn that read outside content, so its writes ask in Auto too',
   board: "the room's board holds a note marked (outside content), so writes ask in Auto too until a person removes the mark and starts this conversation over",
+  // From a chat bridge: words from someone paired whose taps do not count, and
+  // a message passed on from somewhere else, whoever passed it on.
+  member: 'a message from someone who may not approve counts as outside content, so writes ask in Auto too until a new conversation starts',
+  forwarded: 'a forwarded message counts as outside content, so writes ask in Auto too until a new conversation starts',
 }
 
 // forceAsk drops this one call back to Ask whatever the bot's stored mode says.

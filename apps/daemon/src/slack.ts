@@ -17,6 +17,11 @@ export interface SlackDeps extends Omit<BridgeHost, 'owners' | 'queue'> {
 
 const CHUNK = 3000 // Slack's block text limit is 3000 characters
 
+// A message shared or forwarded into the chat brings the one it passes on as an
+// attachment marked is_msg_unfurl (@slack/web-api's types have the field;
+// Bolt's message event type leaves it out).
+export const forwarded = (m: { attachments?: { is_msg_unfurl?: boolean }[] }) => !!m.attachments?.some((a) => a.is_msg_unfurl)
+
 export function createSlackBridge(deps: SlackDeps) {
   const app = new App({ token: deps.botToken, appToken: deps.appToken, socketMode: true })
 
@@ -64,11 +69,18 @@ export function createSlackBridge(deps: SlackDeps) {
   app.message(async ({ message }) => {
     // Only plain user messages: edits, joins, and the bot's own posts are not
     // instructions.
-    const m = message as { subtype?: string; user?: string; text?: string; channel: string; channel_type?: string }
+    const m = message as {
+      subtype?: string
+      user?: string
+      text?: string
+      channel: string
+      channel_type?: string
+      attachments?: { is_msg_unfurl?: boolean }[]
+    }
     if (m.subtype || !m.user || !m.text) return
     const reply = replyTo(m.channel)
     if (!(await bridge.authenticate(m.user, m.text, reply))) return
-    await bridge.inbound(m.text, m.channel, m.channel_type === 'im', reply, m.user)
+    await bridge.inbound(m.text, m.channel, m.channel_type === 'im', reply, m.user, forwarded(m))
   })
 
   for (const action of ['agentda_approve', 'agentda_deny']) {

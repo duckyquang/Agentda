@@ -14,6 +14,10 @@ export interface TelegramDeps extends Omit<BridgeHost, 'owners' | 'queue'> {
 
 const CHUNK = 4000 // Telegram caps messages at 4096
 
+// Someone else's message, passed on. Bot API 7 says so with forward_origin;
+// servers before it sent forward_date, which grammY's types no longer carry.
+const forwarded = (m: { forward_origin?: unknown; forward_date?: number }) => !!(m.forward_origin || m.forward_date)
+
 export function createBridge(deps: TelegramDeps) {
   const bot = new Bot(deps.token)
 
@@ -63,7 +67,7 @@ export function createBridge(deps: TelegramDeps) {
   bot.on('message:text', async (ctx) => {
     const reply = replyTo(ctx)
     if (!(await bridge.authenticate(ctx.from?.id === undefined ? undefined : String(ctx.from.id), ctx.message.text, reply))) return
-    await bridge.inbound(ctx.message.text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''))
+    await bridge.inbound(ctx.message.text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''), forwarded(ctx.message))
   })
 
   // Voice notes (ADR 0004). The transcript is echoed before it does anything:
@@ -79,7 +83,7 @@ export function createBridge(deps: TelegramDeps) {
       const text = await transcribe(audio, deps.voice)
       if (!text) return await reply("I didn't hear anything in that voice note.")
       await reply(`🎤 "${text}"`)
-      await bridge.inbound(text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''))
+      await bridge.inbound(text, String(ctx.chat.id), ctx.chat.type === 'private', reply, String(ctx.from?.id ?? ''), forwarded(ctx.message))
     } catch (err) {
       await reply(
         err instanceof VoiceUnavailable

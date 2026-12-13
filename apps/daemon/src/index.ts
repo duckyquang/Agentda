@@ -664,28 +664,44 @@ function bridgeHost(bound?: string) {
     // at a time: while its handler waits for a turn, it cannot deliver the
     // Approve tap that same turn is waiting for, so every gated action would
     // time out to deny with the human staring at a card that does nothing.
-    onMessage: async (persona: Persona, chat: string, text: string) => {
+    onMessage: async (persona: Persona, chat: string, text: string, reply: (s: string) => Promise<void>, from: ChatSender) => {
       // A chat bound to a room talks to the whole room, unless the message
       // opens by addressing one bot by name.
       const room = roomHub.log.boundRoom(chat)
       if (room && !new RegExp(`^\\s*@?${persona.id}\\b`, 'i').test(text)) {
         try {
+          const busy = from.outside && outsideToRoom(room, chat)
+          if (busy) return await reply(busy)
           roomHub.post(room, chat, text)
           return
         } catch (err) {
           console.warn(`room ${room}: ${(err as Error).message}`)
         }
       }
-      void enqueueTurn(persona, chat, stripAddress(text, persona), randomUUID())
+      // from.outside is why the turn's writes ask, if what was sent counts as
+      // outside content: the runner marks the conversation after it too.
+      void enqueueTurn(persona, chat, stripAddress(text, persona), randomUUID(), { outside: from.outside })
     },
     // Core's Bridge has checked the sender's role against the command already.
-    onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: CommandSender) =>
+    onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: ChatSender) =>
       handleCommand(cmd, args, chat, reply, from),
   }
 }
 
-// Who a command came from, as handleCommand uses it.
-type CommandSender = { platform: string; id: string }
+// Who a message or a command came from, as the daemon uses it. outside is
+// set when what they sent counts as outside content.
+type ChatSender = { platform: string; id: string; outside?: string }
+
+// Outside content said to a room reaches every member's turn in the chat its
+// discussion runs in, so their conversations there are marked before it is
+// posted. A discussion going on in another chat cannot be marked from here,
+// so it is not joined from here either: what comes back says so.
+function outsideToRoom(id: string, chat: string): string | undefined {
+  const room = roomHub.get(id)
+  if (!room) return
+  if (roomHub.isRunning(id) && !roomHub.talkingIn(chat)) return `${id} is discussing in another chat right now: send this when it has finished.`
+  for (const m of room.members) sessions.taint(m.bot, chat)
+}
 
 // Remembers which bridge a chat belongs to, so replies and approval cards go
 // back the way they came. The holder exists because the host has to be built
@@ -696,9 +712,9 @@ function withRoute(holder: { speaker?: Bridged }, host: ReturnType<typeof bridge
   }
   return {
     ...host,
-    onMessage: async (persona, chat, text) => {
+    onMessage: async (persona, chat, text, reply, from) => {
       note(chat)
-      await host.onMessage(persona, chat, text)
+      await host.onMessage(persona, chat, text, reply, from)
     },
     onCommand: async (cmd, args, chat, reply, from) => {
       note(chat)
@@ -816,8 +832,14 @@ async function say(persona: Persona, chat: string, text: string): Promise<void> 
   await speaker.send(chat, text).catch((e: Error) => console.warn(`${speaker.platform} send failed: ${e.message}`))
 }
 
-async function handleCommand(cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: CommandSender): Promise<void> {
-  if (cmd === 'room' || cmd === 'rooms') return roomHub.command(args, chat, reply)
+async function handleCommand(cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: ChatSender): Promise<void> {
+  if (cmd === 'room' || cmd === 'rooms') {
+    // `/room <id> <message>` posts to the room like a message in a bound chat.
+    const [id, ...words] = args.trim().split(/\s+/)
+    const busy = from.outside && words.length > 0 && outsideToRoom(id, chat)
+    if (busy) return reply(busy)
+    return roomHub.command(args, chat, reply)
+  }
   if (cmd === 'mode') {
     const [botId, mode] = args.split(/\s+/)
     const p = personas.find((x) => x.id === botId)

@@ -334,8 +334,11 @@ export class Schedule {
     if (on && quiet) {
       const hit = upcoming(cron ?? base.cron, zone, this.now, 7).find((d) => inQuietHours(d.toDate().getHours(), quiet))
       if (hit) {
+        // Said by both clocks when this computer's reads another time.
+        const said = `${pad(hit.getHours())}:${pad(hit.getMinutes())}`
+        const local = `${pad(hit.toDate().getHours())}:${pad(hit.toDate().getMinutes())}`
         throw refuse(
-          `${pad(hit.getHours())}:${pad(hit.getMinutes())} falls inside quiet hours on this computer (${quiet.start}:00–${quiet.end}:00), when ${p.name} runs nothing on a schedule. Pick another time.`,
+          `${said === local ? `${said} falls inside quiet hours on this computer` : `${said} is ${local} on this computer, inside its quiet hours`} (${quiet.start}:00–${quiet.end}:00), when ${p.name} runs nothing on a schedule. Pick another time.`,
           { field: 'time' },
         )
       }

@@ -605,7 +605,8 @@ describe('what the Scheduled view refuses', () => {
 
   // The runner skips a scheduled run in quiet hours by this computer's hour,
   // whatever zone the brief's time is in. 08:00 in Tokyo is 23:00 UTC, and in
-  // New York 13:00 UTC: on this computer one of them isn't 8 o'clock.
+  // New York 13:00 UTC: on this computer one of them isn't 8 o'clock, and the
+  // refusal says what it is there.
   it('refuses a time that a run in the next week would make at an hour quiet on this computer, whatever the brief’s zone says', () => {
     const [tz, at] = (
       [
@@ -616,13 +617,18 @@ describe('what the Scheduled view refuses', () => {
     const hour = new Date(at).getHours()
     const h = harness()
     h.bot('night', `name = "Night"\npacks = ["github"]\nquiet_hours = { start = ${hour}, end = ${(hour + 1) % 24} }\n`)
-    h.bot('eight', 'packs = ["github"]\nquiet_hours = { start = 8, end = 9 }\n')
+    h.bot('eight', 'name = "Eight"\npacks = ["github"]\nquiet_hours = { start = 8, end = 9 }\n')
     const daily = { time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz, enabled: true }
     const refused = {
-      error: `08:00 falls inside quiet hours on this computer (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
+      error: `08:00 is ${new Date(at).toTimeString().slice(0, 5)} on this computer, inside its quiet hours (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
       field: 'time',
     }
     expect(refusal(() => h.schedule.set('night', 'morning-brief', daily))).toEqual(refused)
+    // In this computer's zone, one clock says it.
+    expect(refusal(() => h.schedule.set('eight', 'morning-brief', { ...daily, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }))).toEqual({
+      error: '08:00 falls inside quiet hours on this computer (8:00–9:00), when Eight runs nothing on a schedule. Pick another time.',
+      field: 'time',
+    })
     expect(h.schedule.set('eight', 'morning-brief', daily).brief.state).toBe('on')
     // Off, it runs at no hour at all; turned back on as it is, it would.
     expect(h.schedule.set('night', 'morning-brief', { ...daily, enabled: false }).brief.state).toBe('paused')

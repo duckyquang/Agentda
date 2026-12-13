@@ -493,6 +493,15 @@ describe('writing a routine’s schedule to bot.toml', () => {
     expect(readFileSync(cfg, 'utf8')).toBe(`${head}\n${inbox}`)
   })
 
+  it('leaves a note at the end of the file, past a blank line, whether or not the file ends with a newline', () => {
+    const am = '[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\n# back on the 5th\n'
+    for (const end of ['', '\n']) {
+      const { p, cfg } = chief(`id = "chief"\n\n${am}\n# call Sam about the budget${end}`)
+      removeRoutine(p, 'am')
+      expect(readFileSync(cfg, 'utf8'), JSON.stringify(end)).toBe(`id = "chief"\n\n# call Sam about the budget${end}`)
+    }
+  })
+
   it('refuses a routine it cannot find as one table, or a result that reads back as more than the change or not at all, and writes nothing', () => {
     const refused = (src: string, change: (p: Persona) => Persona, message: string) => {
       const { p, cfg } = chief(src)
@@ -512,6 +521,9 @@ describe('writing a routine’s schedule to bot.toml', () => {
     // the routine before it.
     refused(`id = "chief"\n\n${am}"enabled" = false\n`, on, '<cfg> would change more than this routine, so nothing was written: make the change in that file by hand')
     refused(`id = "chief"\n\n${am.replace('"am"', '"inbox"')}\n${am}[routines.env]\nquiet = true\n`, off, '<cfg> would change more than this routine')
+    // A setting added at the end of the file is read as the last routine's,
+    // and would go with it.
+    refused(`id = "chief"\n\n${am}daily_turn_cap = 20\n`, off, '<cfg> would change more than this routine, so nothing was written: make the change in that file by hand')
     // A table can't follow routines written inline.
     const add = (p: Persona) => appendRoutine(p, { id: 'pm', cron: '0 17 * * *', prompt: 'wrap up' })
     for (const inline of ['routines = []', 'routines = [{ id = "am", cron = "0 8 * * 1-5", prompt = "brief me" }]']) {

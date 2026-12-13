@@ -432,6 +432,11 @@ export function archivePersona(botsDir: string, p: Persona, stamp = new Date().t
   return dest
 }
 
+// What loadPersona reads of a routine.
+const ROUTINE_KEYS = ['id', 'cron', 'prompt', 'enabled', 'steps', 'tz', 'catch_up_minutes', 'reads_only']
+
+const byHand = (cfgPath: string) => new Error(`${cfgPath} would change more than this routine, so nothing was written: make the change in that file by hand`)
+
 // Adds a routine to the end of bot.toml, leaving every byte before it alone.
 // A recorded routine arrives disabled: it has a schedule and a script, and it
 // runs when the human says so and not before.
@@ -464,7 +469,7 @@ export function appendRoutine(
   try {
     parseToml(next)
   } catch {
-    throw new Error(`${cfgPath} would change more than this routine, so nothing was written: make the change in that file by hand`)
+    throw byHand(cfgPath)
   }
   writeFileSync(cfgPath, next)
   return loadPersona(p.dir)
@@ -517,7 +522,7 @@ function writeRoutines(cfgPath: string, lines: string[], want: unknown): void {
   } catch {
     // A result that no longer parses is refused like any other.
   }
-  if (!same) throw new Error(`${cfgPath} would change more than this routine, so nothing was written: make the change in that file by hand`)
+  if (!same) throw byHand(cfgPath)
   writeFileSync(cfgPath, next)
 }
 
@@ -542,9 +547,14 @@ export function setRoutine(p: Persona, id: string, change: { cron?: string; tz?:
 }
 
 // Takes a routine out with the comments right above its header and the blank
-// line above those. Comments right above the next header are that table's.
+// line above those, and the comments right after its last line. Comments
+// right above the next header are that table's, and a note further down, past
+// a blank line, is the person's.
 export function removeRoutine(p: Persona, id: string): Persona {
   const { cfgPath, cfg, at, lines, inside, header, end } = routineTable(p, id)
+  // A key no routine reads is most likely a setting of the bot's own, added at
+  // the end of the file and so read as the last routine's: it would go too.
+  if (Object.keys(cfg.routines[at]).some((k) => !ROUTINE_KEYS.includes(k))) throw byHand(cfgPath)
   // Of a string's lines, only its last, with the closing quotes, can sit at the
   // edge of a walk: it may start with #, but is never blank.
   const comment = (i: number) => !inside[i] && /^\s*#/.test(lines[i])
@@ -552,10 +562,12 @@ export function removeRoutine(p: Persona, id: string): Persona {
   let from = header
   while (from > 0 && comment(from - 1)) from--
   if (from > 0 && blank(from - 1)) from--
-  // The id line stops both walks: it is neither.
-  let to = end
-  while (comment(to - 1)) to--
-  while (blank(to - 1)) to--
+  // The id line is neither, so the table's last line is found at worst there.
+  let last = end - 1
+  while (comment(last) || blank(last)) last--
+  let to = last + 1
+  while (to < end && comment(to)) to++
+  if (to === end && end < lines.length) to = last + 1
   lines.splice(from, to - from)
   cfg.routines.splice(at, 1)
   if (!cfg.routines.length) delete cfg.routines

@@ -50,9 +50,11 @@ Then ask in plain words. The assistant looks things up on its own. Anything that
 
 More bots come from the name at the top of the chat: it opens a list of your bots, and New bot at its foot makes one. A new bot starts in Ask mode, with the assistant's rules and services, on the model of the bot you have open. It hasn't been tested the way the assistant has, and the page says so.
 
+Scheduled, also at the top of the chat, turns on a morning brief for the bot you have open, if that bot can use GitHub. At the time and on the days you pick, that bot searches GitHub for reviews you've been asked for, issues assigned to you and your open pull requests, and writes a short brief with links in its conversation. The brief only reads: anything else its run tries is refused, with no card. If the computer is asleep or Agentda isn't running at that time, the brief runs once both are back, up to 3 hours late.
+
 Keys and tokens saved on the page go to `~/.agentda/secrets.json`, a file only your user account can read, and never into the repo. The walkthrough, screen by screen, is in [docs/quickstart.md](docs/quickstart.md).
 
-**What this path has proven, and what it hasn't.** It has run for real on a local model (gemma4 on Ollama) with GitHub reads, connected from the page with a `gh` OAuth token. OpenAI, Anthropic and Gemini keys, Google, GitHub's write tools and a fine-grained GitHub token have never met the real service. The bot list and the New bot form have run on that local model too, clicked by a script ([evidence](docs/evidence/new-bots-live.md#7-the-page-on-a-real-model)). The dated runs are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
+**What this path has proven, and what it hasn't.** It has run for real on a local model (gemma4 on Ollama) with GitHub reads, connected from the page with a `gh` OAuth token. OpenAI, Anthropic and Gemini keys, Google, GitHub's write tools and a fine-grained GitHub token have never met the real service. The bot list and the New bot form have run on that local model too, clicked by a script ([evidence](docs/evidence/new-bots-live.md#7-the-page-on-a-real-model)). The morning brief has run only against stand-ins, a stand-in model behind the real daemon and a stubbed daemon behind the page: not yet on a real model or real GitHub, and not across a real sleep. The dated runs are in [docs/evidence/mvp-live-2026-12-10.md](docs/evidence/mvp-live-2026-12-10.md).
 
 ### The rest of Agentda
 
@@ -83,7 +85,7 @@ To reach your bots from chat, set `TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN` + `SLA
 | **Use your tools** | 50 services and 284 tools: 164 read, 25 write, 79 outbound, 16 destructive. Reads are auto-approved. Tools classed as reaching other people, and deletes, keep asking even in Auto. So does every write once a conversation has read mail, an issue or a page, until it starts over. | [connectors](docs/connectors.md) |
 | **Write code** | `code = true` gives a bot read, edit, glob, grep, bash, git and todos on any provider. An edit is refused unless the file was read first and hasn't changed since, and every write is checkpointed so `undo` puts it back. | [coding](docs/coding.md) |
 | **Work in rooms** | A group chat for bots. Post once and the members discuss in one shared transcript, each in a role. Moderated, round-robin or parallel, with decisions pinned to a shared board. Room turns go through the same gate. | [rooms](docs/rooms.md) |
-| **Run on a schedule** | Cron routines per bot, with quiet hours, daily turn caps and token budgets. Webhooks and directory watches start a bot when something happens. | [triggers](docs/triggers.md) |
+| **Run on a schedule** | Cron routines per bot, with quiet hours, daily turn caps and token budgets. The chat page sets up a morning brief that only reads GitHub, and catches up once after sleep or a restart. Webhooks and directory watches start a bot when something happens. | [triggers](docs/triggers.md), [the brief](docs/quickstart.md#6-a-morning-brief) |
 | **Learn by watching** | Record yourself doing a task once. The bot writes it down as a script you read before it ever runs, then replays it and stops at every step that matters. | [watch-and-learn](docs/watch-and-learn.md) |
 | **Remember** | Session continuity from the provider, plus durable notes as plain Markdown in the bot's folder. Edit them like any other file. | [PRD](PRD.md) |
 
@@ -150,7 +152,7 @@ Bot work draws down the same plan limits as your own usage. A busy bot is you be
 
 | Interface | Notes | Status |
 |---|---|---|
-| Web chat (`/`) | one assistant, setup in the browser, approval cards inline, tool steps while a turn runs | **working** on a local model with GitHub reads, live-verified 2026-12-10. Hosted keys and Google never run |
+| Web chat (`/`) | one assistant, setup in the browser, approval cards inline, tool steps while a turn runs, a morning brief under Scheduled | **working** on a local model with GitHub reads, live-verified 2026-12-10. Hosted keys and Google never run. The morning brief has run only against stand-ins |
 | Control panel (`/advanced`) | roster, rooms, chat with a live checklist, approvals inbox, audit log, routine history, persona editor, bot-screen preview with take-over, mic, and a link back to the chat. The desktop app opens the printed link in a window | **working**, live-verified |
 | Telegram | long polling, inline-keyboard approvals, owner pairing, voice notes | built, needs your token for a live run |
 | Slack | Socket Mode, so no public URL. [App manifest](examples/slack/app-manifest.yaml) checked in | built, needs a workspace for a live run |

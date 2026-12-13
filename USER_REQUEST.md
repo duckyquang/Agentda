@@ -4,10 +4,11 @@ This file is my standing request list. I rewrite it whenever I need something on
 provide — credentials, an account, a decision, a device. If it says "nothing right now,"
 you're not blocking anything.
 
-**Last updated:** 2026-12-10 · **Status:** 8 open items, all of them credentials, accounts or
-installs. Items 1 to 3 are what the MVP in [CONTEXT.md](CONTEXT.md) is waiting on; the rest
-are none urgent, none blocking. You handed me items 4 to 7 and 14 on 2026-12-10, and they
-are decided: under each is what I chose and how to reverse it.
+**Last updated:** 2026-12-13 · **Status:** 9 open items. Eight are credentials, accounts or
+installs, and item 15 is a few runs that need someone at this Mac. Items 1 to 3 are what the
+MVP in [CONTEXT.md](CONTEXT.md) is waiting on; the rest are none urgent, none blocking. You
+handed me items 4 to 7 and 14 on 2026-12-10, and they are decided: under each is what I
+chose and how to reverse it.
 
 | # | What | Why it's blocked on you | Time |
 |---|---|---|---|
@@ -25,12 +26,13 @@ are decided: under each is what I chose and how to reverse it.
 | 12 | `brew install ffmpeg whisper-cpp` + a model file | Installs software on your machine — your call, not mine | ~5 min |
 | 13 | ~~`gh auth refresh -s workflow`~~ | Done 2026-12-08: both CI jobs landed | — |
 | 14 | ~~Smaller decisions, such as the token on `--open`'s command line~~ | Decided 2026-12-10: ten fixed, two left as they are. The cloud image was built and run on 2026-12-12 | — |
+| 15 | The morning brief across a real sleep | Only someone at this Mac can put it to sleep and wake it | ~30 min |
 
 The MVP is built: a web chat with one assistant, set up in the browser. It has run for real
 only on a local Ollama model, with GitHub reads on your account
 ([evidence](docs/evidence/mvp-live-2026-12-10.md)). Everything that needs items 1 to 3 is
 marked ⏳ in [PLAN.md](PLAN.md), and so are the parts of Phases 1, 2 and 3 that need items
-8 to 12.
+8 to 12, and the morning brief's catch-up after a real sleep, which needs item 15.
 
 You can use it right now with no credentials at all: `pnpm start --open` opens the chat,
 which runs on a local Ollama model, and `/advanced` has the full control panel, where bots
@@ -841,6 +843,81 @@ that means an error path across the whole panel.
 ### Then tell me
 
 For each, "fix it" (and which way, where there's a choice) or "leave it".
+
+---
+
+## 15. The morning brief across a real sleep
+
+**What this unlocks:** proof that the morning brief catches up after this Mac sleeps
+through its time. The brief is built ([quickstart](docs/quickstart.md#6-a-morning-brief)):
+missed while the computer slept, it runs once, up to 3 hours late. So far that has only run
+in unit tests, on made-up clocks, because no test can put a Mac to sleep. The run that quits
+Agentda before the brief's time and starts it again needs no sleep, so that one is mine.
+
+The brief only reads your GitHub: its run can search and do nothing else.
+
+### Steps
+
+Set up once:
+
+1. Quit Agentda if it's running, so the copy below has Ollama to itself, and check that
+   `ollama list` shows `gemma4:latest`.
+2. Start a copy of Agentda on a folder of its own, so nothing in `~/.agentda` changes:
+
+   ```bash
+   cd ~/Documents/coding/Agentda
+   AGENTDA_HOME=~/agentda-sleep-trial pnpm start --open
+   ```
+
+3. On the page, pick `gemma4:latest` under "A model on this computer", press "Use this
+   model", then "Continue". If GitHub isn't connected already, paste the output of
+   `gh auth token` under "Personal access token" and press "Connect". Then press "Start
+   chatting".
+4. Open Scheduled, at the top of the chat.
+
+**Asleep, within the 3 hours.**
+
+1. Set the brief's time to 3 minutes from now, make sure today is ticked, and press
+   "Turn on".
+2. Straight away, choose Sleep from the Apple menu, and write down the time.
+3. About 10 minutes later, wake the computer, and write down the time.
+4. Expect, a minute or so after waking, "Writing your morning brief", then the brief under
+   a line such as "Morning brief · scheduled for 10:03, ran at 10:14 after this computer
+   woke". Scheduled should then say "Ran today at 10:14, late: this computer was asleep at
+   10:03".
+
+**Asleep, past its window.**
+
+1. In `~/agentda-sleep-trial/bots/assistant/bot.toml`, change `catch_up_minutes = 180` to
+   `catch_up_minutes = 5`, and save the file.
+2. In Scheduled, press "Edit", set the time to 2 minutes from now, and press "Save". Saving
+   there has Agentda read the file again, with your change.
+3. Straight away, put the computer to sleep, wake it about 10 minutes later, and write down
+   both times.
+4. Expect no brief, and within a minute of waking a note: "Morning brief didn't run at
+   10:30: missed while this computer was asleep.", with Run now on it. Press Run now: a
+   brief should come under "Morning brief · run now".
+
+**Power Nap.** It's on here (`pmset -g` says `powernap 1`), so the Mac may wake in the dark
+while it sleeps, and Agentda may run then. In the first run, a brief whose line says it ran
+before you woke the computer means a dark wake ran it. In the second, a brief instead of
+the note means the same. Nothing extra to do: just tell me which you saw.
+
+Then:
+
+1. Send me, for each run, the times you wrote down, the line above the brief or the note
+   as the chat shows it, and what Scheduled says about how it last ran. If anything didn't
+   match, add the last lines the terminal printed. You don't need to send the briefs: they
+   list your own GitHub items.
+2. Stop the copy with Ctrl-C and delete `~/agentda-sleep-trial`, which holds the briefs
+   and any token you pasted.
+
+### Then tell me, and I'll
+
+Write the runs into the brief's evidence, dated, beside the one I do myself: Agentda quit
+before the brief's time and started again within the 3 hours, on this Mac with
+`gemma4:latest`. Where a run didn't go as described above, I'll find out why before
+catch-up is ticked in [PLAN.md](PLAN.md).
 
 ---
 

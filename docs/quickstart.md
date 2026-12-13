@@ -6,7 +6,8 @@ it did.
 
 Honest limitation first: everything runs on your machine, so bots only work while your
 machine is on and awake. Close the lid and scheduled routines don't fire (they're skipped,
-not replayed). An always-on host is a later phase.
+not replayed). The morning brief ([section 6](#6-a-morning-brief)) runs once when the
+machine is back, if that's within 3 hours of its time. An always-on host is a later phase.
 
 ## What you need
 
@@ -249,6 +250,50 @@ Renaming a bot, removing it, changing its mode or narrowing its services happens
 control panel (`/advanced`), linked from the foot of the list. If the bot you have open is
 removed there, the page goes back to the default bot.
 
+## 6. A morning brief
+
+Scheduled, at the top of the chat, shows what the bot you have open does on its own. For the
+assistant, and any bot that can use GitHub's tools, it offers a morning brief: "Each morning
+it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned
+to you and your open pull requests. It writes a short brief in this chat, with links. It only
+reads: it never comments, sends, changes or saves anything." Pick a time and days, 8:00 on
+weekdays to start with, and press "Turn on". If GitHub isn't connected, the card says so and
+offers "Open Connections": the brief still turns on, and is skipped until GitHub is there.
+
+The brief then has a row of its own: its time and days, how it last ran, when it runs next,
+and a switch that pauses it. "Run now" runs it at once, paused or not. "Edit" changes the
+time and days, and holds "Remove". "What it asks" shows the words it runs on. The time is
+kept in the time zone of the browser that set it, and Scheduled names that zone when yours
+is another. A time that falls inside the bot's quiet hours is refused, since the brief would
+be skipped then. The bot's other routines are listed below it as its `bot.toml` sets them,
+and are changed there, not here.
+
+The brief shows up in the bot's own conversation, under a grey line such as "Morning brief ·
+scheduled for 8:00". While it's written the turn reads "Writing your morning brief", and
+what you send meanwhile is answered after it. In the list of bots, a brief you haven't seen
+reads "New brief". Its links go to github.com and nowhere else: any other address shows as
+text after its label, since the brief is made from what other people wrote, with nobody
+watching.
+
+Its run may search GitHub and do nothing else. Anything else, a note included, is refused at
+once, with no card, and the audit log says why, such as "scheduled runs only read". Its
+prompt asks it to put anything an item asks of you under "Worth a look", in its own words,
+and never to do it. The searches read text other people wrote, so the brief marks its
+conversation as any GitHub read does: in Auto, writes there ask until you start a new chat.
+
+If the computer is asleep or Agentda isn't running at the brief's time, it runs once both are
+back, as long as that's within 3 hours, and its line says so: "Morning brief · scheduled for
+8:00, ran at 9:12 after this computer woke". It waits a minute first, for the network. Missed
+for longer, or held back by something else, such as GitHub not being connected or a turn cap,
+it doesn't run, and a note in the conversation says why, with "Run now" or "Open Connections"
+on it. A day missed before today gets no note, and shows under the brief's time in Scheduled
+instead.
+
+Every bot is told it can't do anything later by itself, and one that can have the brief is
+told it's under Scheduled. A bot that can't use GitHub's tools gets no brief: Scheduled says
+"Nothing is scheduled for …", or lists the routines its `bot.toml` has. Gmail and Calendar
+aren't in the brief yet.
+
 ## What this path has and hasn't proven
 
 Ran for real on an Apple M4 Pro with Ollama and `gemma4:latest`, 2026-12-09 to 2026-12-10
@@ -271,6 +316,12 @@ model ([evidence](evidence/new-bots-live.md)). Later that day the bot list and t
 form themselves (section 5) ran on that model, clicked by a script: a bot made with the
 form, a card from the bot not in view, and two bots asked at once, where the second waited
 on the first ([evidence](evidence/new-bots-live.md#7-the-page-on-a-real-model)).
+
+The morning brief (section 6) has run only against stand-ins: through the real daemon with a
+stand-in model, and on the page in Chromium with the daemon stubbed. No brief has been written
+by a real model or read real GitHub, its catch-up hasn't been tried across a real sleep, and
+whether a model asked to do something later says it can't, rather than promising, hasn't been
+measured.
 
 Never run against the real service: OpenAI, Anthropic, Gemini and xAI keys; the Google
 sign-in and every Gmail, Calendar and Drive tool; GitHub's write tools; a fine-grained
@@ -296,6 +347,8 @@ first time.
 | You already have a bot called …: pick another name | Pick another name. Names are compared ignoring case, spacing and characters that don't show. |
 | That holds the value of …: … or That looks like an API key or a token: … | Take it out. A bot keeps its name and what it should do in plain files that its model reads every turn. |
 | There is no bot called … any more: reload the page | The bot was removed in the control panel or another tab. Reload; the page opens the default bot. |
+| Morning brief didn't run at 8:00: … | What follows the colon says why. Press Run now on the note, or Open Connections when GitHub isn't connected. To have it on time, keep the computer awake and Agentda running at the brief's time. |
+| It's running now. | The brief is already running, or waiting for the bot to finish a turn. Wait for it in the chat. |
 
 If the daemon stops as it starts and says `cannot write to …/.agentda`, the folder belongs
 to another user, most likely root after a start with `sudo`. Give it back with
@@ -632,7 +685,9 @@ WantedBy=default.target
 `systemctl --user enable --now agentda`
 
 Neither keeps a sleeping laptop awake. Scheduled runs missed during sleep are skipped with
-a logged reason, not replayed in a burst.
+a logged reason, not replayed in a burst. A routine that sets `catch_up_minutes`, as the
+morning brief does with 180, runs its newest missed slot once instead, if the machine is back
+within that many minutes of it.
 
 ## Tuning usage
 
@@ -644,3 +699,7 @@ can lock you out of your own subscription. Defaults are deliberately conservativ
 - `AGENTDA_TURNS_PER_WINDOW` (default 60) as a global per-5-hour ceiling
 
 All counts are Agentda's own estimates; no vendor publishes real plan metering.
+
+The morning brief is one turn on each day it runs, plus one for each Run now, and counts
+toward these like any other turn. A change made under Scheduled shows in the control panel's
+Routines tab once you open the bot or the tab there again.

@@ -3365,11 +3365,14 @@ function handle(type, d) {
     if (live) addMessage(d.message)
     else {
       // That read draws it quietly, if it can: what drawing it would read out
-      // is read out now, a reply in the name of the bot chosen.
+      // is read out now, a reply in the name of the bot chosen, and words sent
+      // are marked as logged, as drawing them would, so a lost answer to their
+      // send doesn't put them back in the box.
       const m = d.message
       const kind = m?.meta?.kind
       if (m?.role === 'bot') announce(`${botName(true, named)} said: ${m.text.slice(0, 600)}`)
       else if (m?.role === 'note' && (kind === 'error' || kind === 'warning')) announce(note(m).querySelector('p').textContent, kind === 'error')
+      else if (m?.role === 'user' && drafts.has(m.meta?.clientId)) drafts.get(m.meta.clientId).dataset.id = m.id
       reload()
     }
   } else if (type === 'chat-cleared' && d.bot === bot) clearThread()

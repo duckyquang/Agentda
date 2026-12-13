@@ -837,11 +837,13 @@ function outLink(href, text) {
   return h('a', { class: 'out', href: safe, target: '_blank', rel: 'noopener noreferrer' }, text, icon('out'))
 }
 
-// Plain for a refusal that repeats a bot's name: inline() would make markdown
-// in the name a link or emphasis, and get the name wrong.
-function problem(el, err, plain = false) {
+// A refusal can repeat a bot's name, and inline() would make markdown in the
+// name a link or emphasis and get it wrong: the name goes in as it is, and the
+// rest keeps its markup, such as a command to run.
+function problem(el, err, name = '') {
   const text = cap(err.message ?? String(err))
-  el.replaceChildren(icon('alert'), h('span', {}, plain ? text : inline(text)))
+  const parts = name ? text.split(name) : [text]
+  el.replaceChildren(icon('alert'), h('span', {}, parts.flatMap((p, i) => (i ? [name, inline(p)] : [inline(p)]))))
   el.hidden = false
 }
 
@@ -2352,7 +2354,7 @@ function localRow() {
     } catch (err) {
       // A model that can't use tools is refused in words that name the bot:
       // any but the default one, which they call the assistant.
-      if (err.status !== 401) problem(error, err, !st.assistant.default)
+      if (err.status !== 401) problem(error, err, st.assistant.default ? '' : st.assistant.name)
     } finally {
       use.disabled = false
       sync()
@@ -3175,10 +3177,11 @@ const newBotView = (() => {
   // The field the daemon refused, marked, described by the refusal alone and
   // focused: every refusal of the words already says what to do, and the
   // hint comes back with the next try. A refusal can repeat a name, typed
-  // here or another bot's, so it is shown as it is.
+  // here or another bot's, and has no markup of its own: it is shown as text.
   function refused(field, err) {
     const [box, line] = field === 'name' ? [name, nameError] : [words, wordsError]
-    problem(line, err, true)
+    line.replaceChildren(icon('alert'), h('span', {}, cap(err.message)))
+    line.hidden = false
     invalid(box, line)
     box.focus()
   }
@@ -3357,11 +3360,13 @@ async function reload() {
       renderThread({})
       if (routed) {
         // Nothing begun for the gone bot lands on this one: the card its row
-        // was waiting with is not this one's. New chat's question names the
-        // bot it was asked about, so it stays.
+        // was waiting with is not this one's, and Connections and a step
+        // would act on this one. New chat's question names the bot it was
+        // asked about, and the New bot form describes this one once its status
+        // is in, so they stay, with what was typed.
         if (switching) switching.toCard = false
         drawerEl.close()
-        if (view === 'setup') openChat()
+        if (view === 'setup' && !$('setup-body').querySelector('.new-bot')) openChat()
         announce(`${chosen ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
       }
     }

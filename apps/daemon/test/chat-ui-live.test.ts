@@ -2903,9 +2903,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await local.getByRole('button', { name: 'Use this model' }).click()
       const error = local.locator('.error:not([hidden])')
       await error.waitFor()
-      expect([await error.textContent(), await error.locator('a, code').count()]).toEqual([
-        `Gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again`,
+      // The rest of it as Setup wrote it, the command as code.
+      expect([await error.textContent(), await error.locator('a').count(), await error.locator('code').count()]).toEqual([
+        `Gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with ollama pull gemma4, then try again`,
         0,
+        1,
       ])
     })
 
@@ -3022,6 +3024,24 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await drawer.waitFor({ state: 'hidden' })
       expect(await page.locator('#bot-label').textContent()).toBe('Assistant')
       expect(state).toMatchObject({ provider: 'openai-api', model: MODELS[1] })
+    })
+
+    it('keeps the New bot form open, with what was typed, when the bot in view is removed, and makes the bot from the default one it then describes', async () => {
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByLabel('Name', { exact: true }).fill('Half typed')
+      const about = form.locator('.new-bot .about')
+      expect(await about.textContent()).toContain(`, like ${iso('Dev')}.`)
+      remove('dev')
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`The bot you had open was removed. This is ${iso('Assistant')}.`)
+      await expect.poll(() => about.textContent()).toContain(', like your assistant.')
+      expect([await form.isVisible(), await form.getByLabel('Name', { exact: true }).inputValue()]).toEqual([true, 'Half typed'])
+      await form.getByRole('button', { name: 'Create bot' }).click()
+      await expect.poll(() => page.locator('#bot-label').textContent()).toBe('Half typed')
+      expect(bots.find((b) => b.id === 'half-typed')).toMatchObject({ name: 'Half typed', provider: 'openai-api', model: MODELS[1] })
     })
 
     it('shows nothing of the last bot’s status under the next one’s name, and changes neither until the next one’s is in', async () => {

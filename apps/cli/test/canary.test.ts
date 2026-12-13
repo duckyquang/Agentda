@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // SYNTHETIC: claude and codex are stand-in scripts that write down the names
 // in their environment and answer as a contained, logged-in CLI would, and the
-// secret is made up. PATH holds nothing else, so no real CLI runs a billed turn.
+// secret and the logins are made up. PATH holds nothing else, so no real CLI
+// runs a billed turn.
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url))
 let dir: string
@@ -45,9 +46,16 @@ else console.log(JSON.stringify({ type: 'turn.completed' }))`,
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 describe('pnpm canary', () => {
-  it('runs each CLI’s turn with what a bot’s turn gets, so a secret in its own environment reaches neither', () => {
+  it('runs each CLI’s turn with what a bot’s turn gets, its own login and no other secret in the canary’s environment', () => {
     const r = spawnSync(process.execPath, [join(repo, 'node_modules/tsx/dist/cli.mjs'), join(repo, 'apps/cli/src/canary.ts')], {
-      env: { PATH: dir, HOME: dir, TMPDIR: tmpdir(), CANARY_TEST_TOKEN: 'made-up' },
+      env: {
+        PATH: dir,
+        HOME: dir,
+        TMPDIR: tmpdir(),
+        CANARY_TEST_TOKEN: 'made-up',
+        CLAUDE_CODE_OAUTH_TOKEN: 'made-up',
+        CODEX_API_KEY: 'made-up',
+      },
       encoding: 'utf8',
       timeout: 30_000,
     })
@@ -59,6 +67,13 @@ describe('pnpm canary', () => {
     const turns = calls.filter((c) => (c.cli === 'claude' && !c.argv.includes('--version')) || (c.cli === 'codex' && c.argv[0] === 'exec'))
     expect(turns.map((c) => c.cli)).toEqual(['claude', 'codex'])
     expect(turns.filter((c) => c.names.includes('CANARY_TEST_TOKEN')).map((c) => c.cli)).toEqual([])
+    // Each turn keeps its own CLI's login and not the other's, so swapping the
+    // two filters fails here.
+    const logins = turns.map((c) => [c.cli, c.names.filter((k) => k === 'CLAUDE_CODE_OAUTH_TOKEN' || k === 'CODEX_API_KEY')])
+    expect(logins).toEqual([
+      ['claude', ['CLAUDE_CODE_OAUTH_TOKEN']],
+      ['codex', ['CODEX_API_KEY']],
+    ])
     // The version checks get the canary's whole environment, so the secret
     // was there to leak.
     expect(calls.find((c) => c.cli === 'claude' && c.argv.includes('--version'))?.names).toContain('CANARY_TEST_TOKEN')

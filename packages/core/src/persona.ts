@@ -439,10 +439,12 @@ const byHand = (cfgPath: string) => new Error(`${cfgPath} would change more than
 
 // Adds a routine to the end of bot.toml, leaving every byte before it alone.
 // A recorded routine arrives disabled: it has a schedule and a script, and it
-// runs when the human says so and not before.
+// runs when the human says so and not before. A note goes right under it as
+// comments, which removeRoutine takes out with it.
 export function appendRoutine(
   p: Persona,
   routine: { id: string; cron: string; prompt: string; steps?: string; enabled?: boolean; tz?: string; catchUpMinutes?: number; readsOnly?: boolean },
+  note: string[] = [],
 ): Persona {
   if (!/^[\w-]+$/.test(routine.id)) throw new Error('routine id must be letters, digits, dashes or underscores')
   const cfgPath = join(p.dir, 'bot.toml')
@@ -465,6 +467,7 @@ export function appendRoutine(
     ...(routine.catchUpMinutes ? [`catch_up_minutes = ${tomlValue(routine.catchUpMinutes)}`] : []),
     ...(routine.readsOnly ? ['reads_only = true'] : []),
     `enabled = ${routine.enabled === true}`,
+    ...note.map((line) => `# ${line}`),
     '',
   ].join('\n')
   // After a blank line, so the comments that end the file stay with what they

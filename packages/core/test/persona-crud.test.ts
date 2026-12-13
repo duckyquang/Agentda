@@ -439,6 +439,16 @@ describe('writing a routine’s schedule to bot.toml', () => {
     )
   })
 
+  it('ends a routine with the note it is given, as comments, which go when the routine does', () => {
+    const { p, cfg } = chief('id = "chief"\n')
+    appendRoutine(p, { id: 'am', cron: '0 8 * * 1-5', prompt: 'brief me' }, ['Settings go above [[routines]].', 'Below here they are this one’s.'])
+    expect(readFileSync(cfg, 'utf8')).toBe(
+      'id = "chief"\n\n[[routines]]\nid = "am"\ncron = "0 8 * * 1-5"\nprompt = "brief me"\nenabled = false\n# Settings go above [[routines]].\n# Below here they are this one’s.\n',
+    )
+    removeRoutine(p, 'am')
+    expect(readFileSync(cfg, 'utf8')).toBe('id = "chief"\n')
+  })
+
   it('changes a routine’s time, zone and whether it is on where they stand, and no other byte', () => {
     const src = [
       '# my chief',

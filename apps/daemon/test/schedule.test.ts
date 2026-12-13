@@ -274,6 +274,19 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(h.toml('scout').startsWith(before)).toBe(true)
   })
 
+  // Added last in the file, as the shipped one is, where a setting written
+  // below it by hand is read as the brief's.
+  it('ends a brief it gives a bot as the shipped one ends, saying where a setting of the bot’s own goes, and takes that out with it', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    const before = h.toml('scout')
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    const end = (src: string) => src.trimEnd().split('\n').slice(-2)
+    expect(end(h.toml('scout'))).toEqual(end(readFileSync(join(shipped, 'bot.toml'), 'utf8')))
+    h.schedule.remove('scout', 'morning-brief')
+    expect(h.toml('scout')).toBe(before)
+  })
+
   it('turns the brief on with no time or days sent at the shipped one’s, on unless told otherwise, and with no zone sent in this computer’s', () => {
     const h = harness()
     h.install(shipped)

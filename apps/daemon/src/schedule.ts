@@ -36,6 +36,10 @@ export function canRead(p: Persona): boolean {
 
 const BRIEF = 'morning-brief'
 
+// How the shipped brief ends. One added to a bot goes at the end of its
+// bot.toml too, where a setting written below it would be read as the brief's.
+const END_NOTE = ["A setting of the bot's own goes above [[routines]]: added below here, it", 'would be read as part of the brief, and ignored.']
+
 type Routine = Persona['routines'][number]
 
 // A refusal the page shows, as setup.ts makes them: the route answers 400,
@@ -236,7 +240,7 @@ export class Schedule {
       }
     }
     if (brief) setRoutine(p, BRIEF, { cron, tz: zone, enabled: on })
-    else appendRoutine(p, { id: BRIEF, cron: cron ?? base.cron, tz: zone, enabled: on, prompt: base.prompt, catchUpMinutes: base.catchUpMinutes, readsOnly: base.readsOnly })
+    else appendRoutine(p, { id: BRIEF, cron: cron ?? base.cron, tz: zone, enabled: on, prompt: base.prompt, catchUpMinutes: base.catchUpMinutes, readsOnly: base.readsOnly }, END_NOTE)
     this.deps.reload(p.id)
     // Now, not at the scheduler's next look, which may come after the lid has
     // closed: a slot slept through is caught up only if it was on by then.

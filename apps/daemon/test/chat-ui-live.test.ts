@@ -3088,6 +3088,24 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await form.isVisible(), await page.locator('#chat').isVisible(), await form.getByLabel('Name', { exact: true }).inputValue()]).toEqual([true, false, 'Half typed'])
     })
 
+    it('shows no empty state under a bot whose thread is not in yet, though the New bot form was opened and closed meanwhile', async () => {
+      await add(persona('aria', 'Aria'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await status.asked
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByRole('heading', { name: 'New bot', level: 1 }).waitFor()
+      await form.getByRole('button', { name: 'Cancel' }).click()
+      await page.locator('#chat').waitFor()
+      expect(await page.locator('#empty').isVisible()).toBe(false)
+      status.go()
+      await expect.poll(() => page.locator('#empty').isVisible()).toBe(true)
+      expect(await page.locator('#empty-text').textContent()).toBe(`${iso('Aria')} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`)
+    })
+
     it('names a bot removed after it was chosen and before its thread came, though the New bot form was opened meanwhile', async () => {
       await add(persona('aria', 'Aria'))
       const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
@@ -3143,6 +3161,29 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
       await choose('dev')
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('says so when the thread of a bot chosen back mid-switch could not be read, and reads it when that bot is chosen again', async () => {
+      await add(persona('dev', 'Dev'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev')
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await status.asked
+      await page.route(
+        (url) => url.pathname === `/api/chat/${BOT}`,
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      const thread = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/chat/${BOT}`)
+      await page.locator('#bot-switch').click()
+      await row(BOT).click()
+      status.go()
+      await thread
+      // The note is this one: the assistant's thread may hold failed turns of its own.
+      await expect.poll(() => page.locator('#thread-failed').count()).toBe(1)
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#empty').isVisible()]).toEqual(['Assistant', false])
+      await choose(BOT)
+      expect(await page.locator('#thread-failed').count()).toBe(0)
     })
 
     it('opens the chat of a bot just made when its thread could not be read, where the note says so', async () => {

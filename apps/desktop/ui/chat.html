@@ -2003,7 +2003,7 @@ function ideas() {
 
 let shownIdeas = ''
 function updateEmpty() {
-  const blank = list.children.length === 1 && !switching
+  const blank = list.children.length === 1 && drawn === bot
   empty.hidden = !blank
   if (!blank || !st) return
   $('empty-title').textContent = 'Ask in plain words.'
@@ -2947,10 +2947,10 @@ $('banner-fix').addEventListener('click', () => openSetup(1))
 
 const typed = new Map() // the words in the box, per bot
 // Set while a switch waits for the new thread: where focus goes once it is
-// drawn. The empty state waits for it too.
+// drawn.
 let switching = null
-// The bot whose thread is drawn. Chosen again when its read failed, the bot
-// in view is read again.
+// The bot whose thread is drawn. The empty state waits for the one in view's.
+// Chosen again when its read failed, the bot in view is read again.
 let drawn = null
 
 // To a bot from the list, or one just made, named as the list names it until
@@ -2972,9 +2972,11 @@ async function switchTo(b, { toCard = false } = {}) {
   $('banner').hidden = true
   $('bot-model').textContent = ''
   switching = { toCard }
-  // The old bot's thread, cards and turn leave the page now. clearThread()
-  // keeps open cards and the running turn, which here are the old bot's.
+  // The old bot's thread, cards and turn leave the page now, and no thread is
+  // drawn till this one's is read. clearThread() keeps open cards and the
+  // running turn, which here are the old bot's.
   renderThread({})
+  drawn = null
   chatsSoon()
   await reload()
 }
@@ -3364,8 +3366,8 @@ async function reload() {
     if (shown !== bot) return void (again = true)
     const to = switching
     switching = null
-    renderThread(data)
     drawn = bot
+    renderThread(data)
     if (!routed) {
       routed = true
       // The two-step first run is the default bot's. Any other that can't

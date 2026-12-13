@@ -73,10 +73,12 @@ const state = {
 const bots: Persona[] = []
 const other = (id?: string) => (id === BOT ? undefined : bots.find((b) => b.id === id))
 const ready = (provider: string) => provider === 'ollama' || state.keys.has(provider)
-// The bot asked about moves, as Setup's updatePersona moves it.
+// The bot asked about moves, as Setup's updatePersona moves it. One that is
+// gone is refused in Setup's words, and no other moves in its place.
 const move = (id: string | undefined, provider: string, model: string | null) => {
   const b = other(id)
   if (b) Object.assign(b, { provider, providers: [{ provider }], model: model ?? undefined })
+  else if (id && id !== BOT) throw new Error(`there is no bot called ${id} any more: reload the page`)
   else Object.assign(state, { provider, model })
 }
 const setup = {
@@ -918,8 +920,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     expect(sent.at(-1)).toMatchObject({ text: 'yes', card: id })
     await page.locator('details.done', { hasText: 'Approved by your reply · Save note · Memory' }).waitFor()
     expect(await page.locator('.note', { hasText: 'Approved' }).count()).toBe(0) // the card says it; no second line
-    // Steps of finished turns fold once the next message goes.
-    expect(await page.locator('.turn .steps[open]').count()).toBe(0)
+    // Steps of finished turns fold once the next message goes, which is when
+    // the send is answered, not when the card says so.
+    await expect.poll(() => page.locator('.turn .steps[open]').count()).toBe(0)
   })
 
   it('keeps a typed answer, in the daemon’s words why, when its card closed before the answer reached it', async () => {
@@ -2255,6 +2258,14 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('.me[data-id]', { hasText: 'Only for Dev.' }).waitFor()
       expect(chatLog.list('dev', 'desktop:dev').map((m) => m.text)).toContain('Only for Dev.')
       expect(chatLog.list(BOT, CHAT).map((m) => m.text)).not.toContain('Only for Dev.')
+
+      // Kept by the page: the newest reply of each bot this browser has seen,
+      // and this tab's bot and token. Nothing typed.
+      await input.fill('Not sent.')
+      await choose(BOT)
+      const [kept, tab] = await page.evaluate(() => [{ ...localStorage }, Object.keys(sessionStorage).sort()] as const)
+      expect([Object.keys(kept), tab]).toEqual([['agentda-seen'], ['agentda-bot', 'agentda-token']])
+      expect(Object.entries(JSON.parse(kept['agentda-seen'])).map(([id, n]) => `${id} ${typeof n}`).sort()).toEqual(['aria number', `${BOT} number`, 'dev number'])
     })
 
     it('shows a card in another bot’s thread as a blue dot, in words, in the title and in its row, and opens on it', async () => {
@@ -3185,6 +3196,55 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       })
       expect(end).toBeLessThanOrEqual(375)
       await side.close()
+    })
+
+    it('keeps the newer of two reads of a bot’s status when the older one comes back last', async () => {
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      // The first read is answered as things were when it was asked, but only
+      // once the second is in.
+      let asking!: () => void
+      const asked = new Promise<void>((r) => (asking = r))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      const devs = (url: URL) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'dev'
+      await page.route(
+        devs,
+        async (route) => {
+          const response = await route.fetch()
+          asking()
+          await going
+          await route.fulfill({ response })
+        },
+        { times: 1 },
+      )
+      api.emit('setup', { changed: 'check' })
+      await asked
+      await setup.use('openai-api', MODELS[0], 'dev')
+      const newer = `${MODELS[0]} · ${openai.label}`
+      await expect.poll(() => page.locator('#bot-model').textContent()).toBe(newer)
+      const older = page.waitForEvent('requestfinished', (r) => devs(new URL(r.url())))
+      go()
+      await older
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect(await page.locator('#bot-model').textContent()).toBe(newer)
+    })
+
+    it('refuses a model chosen for a bot removed meanwhile, and moves no other bot onto it', async () => {
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      const assistant = [state.provider, state.model]
+      // Removed in the panel, with no word of it to this page yet.
+      bots.splice(bots.findIndex((b) => b.id === 'dev'), 1)
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      const answer = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup/use')
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      expect((await answer).status()).toBe(400)
+      await local.getByText('There is no bot called dev any more: reload the page', { exact: true }).waitFor()
+      expect([state.provider, state.model]).toEqual(assistant)
     })
   })
 

@@ -741,7 +741,9 @@ function renderRooms() {
       const r = await api(`/api/rooms/${encodeURIComponent(id)}/messages?limit=200`)
       // A room opens on its transcript, so one that can't be read stays closed.
       if (r.error) return alert(r.error)
-      roomThreads.set(id, r.messages || [])
+      // What only this panel said there, a refused post and why, has no seq
+      // and isn't in the transcript, so it stays, after it.
+      roomThreads.set(id, [...(r.messages || []), ...(roomThreads.get(id) || []).filter((m) => m.seq === undefined)])
       currentRoom = id; current = null; roomTab = 'chat'; render()
     }
   }
@@ -908,8 +910,10 @@ el('composer').onsubmit = async (e) => {
     const r = await api(`/api/rooms/${encodeURIComponent(room)}/post`, { method: 'POST', body: JSON.stringify({ text }) })
     if (r.error) {
       // Back in the box, as a bot's refused words are, and why goes in the
-      // room, where a bot's thread would say it.
+      // room, where a bot's thread would say it. Not over newer words, and not
+      // into another room's or bot's box: then they stay in the room, above why.
       if (currentRoom === room && !el('text').value) el('text').value = text
+      else roomThreads.get(room).push({ speaker: 'human', text })
       roomThreads.get(room).push({ speaker: 'system', text: r.error })
       render()
     }

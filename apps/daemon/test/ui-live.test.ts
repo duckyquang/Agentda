@@ -1109,6 +1109,44 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await page.fill('#text', '')
   })
 
+  it('leaves the box as it is, and the words in the room above why, when a post comes back refused after new ones were typed, or once a bot is open', async () => {
+    const answers: (() => void)[] = []
+    const words = ['not this time', 'not that either']
+    const refuse = async (route: Route) => {
+      await new Promise<void>((r) => answers.push(r))
+      await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: words.shift() }) })
+    }
+    await page.route('**/api/rooms/war-room/post', refuse)
+    onTestFinished(async () => {
+      await page.unroute('**/api/rooms/war-room/post', refuse)
+      await page.locator('.bot', { hasText: 'Chief' }).click()
+    })
+    await page.locator('.room', { hasText: 'War room' }).click()
+    await page.waitForSelector('#room-tab')
+    await page.fill('#text', 'first thoughts')
+    await page.click('#composer button.primary')
+    await expect.poll(() => answers.length).toBe(1)
+    await page.fill('#text', 'second thoughts')
+    answers[0]()
+    await page.locator('#view .msg.sys', { hasText: 'not this time' }).waitFor()
+    expect(await page.inputValue('#text')).toBe('second thoughts')
+
+    await page.fill('#text', 'third thoughts')
+    await page.click('#composer button.primary')
+    await expect.poll(() => answers.length).toBe(2)
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    const refused = page.waitForResponse('**/api/rooms/war-room/post')
+    answers[1]()
+    await refused
+    expect(await page.inputValue('#text')).toBe('')
+    // Opened again, the room reads its transcript afresh, and neither post is
+    // lost from it.
+    await page.locator('.room', { hasText: 'War room' }).click()
+    await expect
+      .poll(async () => (await page.locator('#view .msg').allTextContents()).slice(-4))
+      .toEqual(['first thoughts', 'not this time', 'third thoughts', 'not that either'])
+  })
+
   it('shows the audit log, and its filters actually filter', async () => {
     await page.click('[data-view="audit"]')
     await page.waitForSelector('table')

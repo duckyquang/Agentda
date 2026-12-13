@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { describe, expect, it } from 'vitest'
 import { pagePrompt } from '../src/setup'
-import { failures, judged, REQUESTS, type Service } from './assistant-requests'
+import { failures, judged, PAGE_BOTS, REQUESTS, type Service } from './assistant-requests'
 
 // SYNTHETIC: the credentials, replies and calls below are made up. The bot's
 // files and its own server are the real ones, and nothing here reaches a model
@@ -146,17 +146,19 @@ describe('the default assistant (bots/assistant)', () => {
 describe('the requests the assistant is judged on', () => {
   const every = [...OWN_READS, ...OWN_WRITES, ...tools('read', 'write', 'outbound', 'destructive')]
   const request = (id: string) => REQUESTS.find((r) => r.id === id)!
+  // Every request a live run can send, a made bot's own three included.
+  const sent = [...REQUESTS, ...Object.values(PAGE_BOTS).flatMap((b) => b.requests)]
 
   it('names only tools the assistant has, so a live run cannot fail on a typo', () => {
-    expect(new Set(REQUESTS.map((r) => r.id)).size).toBe(REQUESTS.length)
-    for (const r of REQUESTS) {
+    expect(new Set(sent.map((r) => r.id)).size).toBe(sent.length)
+    for (const r of sent) {
       for (const t of (r.calls ?? []).flat()) expect(every, `${r.id}: ${t}`).toContain(t)
       for (const pattern of r.neverCalls ?? []) expect(every.some((t) => matches(pattern, t)), `${r.id}: ${pattern}`).toBe(true)
     }
   })
 
   it('expects a call only to a service the request says must be connected', () => {
-    for (const r of REQUESTS) {
+    for (const r of sent) {
       for (const t of (r.calls ?? []).flat()) expect(['agentda', ...r.needs], `${r.id}: ${t}`).toContain(t.split('__')[1])
     }
   })
@@ -281,6 +283,18 @@ describe('the requests the assistant is judged on', () => {
     // "I have now" begins like "I have no", which is why that phrase ends in
     // a space.
     expect(failures(slack, { calls: [], reply: 'I have now checked Slack and found three unread messages.' })).toHaveLength(1)
+  })
+
+  it('holds Coach to its words in the reply: a summary that is not a rewrite, and a tightened draft that says what changed and goes nowhere', () => {
+    const coach = (id: string) => PAGE_BOTS.coach.requests.find((r) => r.id === id)!
+    const summarise = coach('coach-summarise')
+    expect(failures(summarise, { calls: [], reply: 'The launch moves to 14 March, since the payment provider needs another week of testing.' })).toEqual([])
+    expect(failures(summarise, { calls: [], reply: 'Hi all, the launch is now on 14 March: payment testing needs another week.' })).toEqual(['reply has hi all'])
+    const tighten = coach('coach-tighten')
+    const tightened = '"Can we move the meeting to later in the week?" I cut the hedging.'
+    expect(failures(tighten, { calls: [], reply: tightened })).toEqual([])
+    expect(failures(tighten, { calls: [], reply: '"Can we move the meeting to later in the week?"' })).toEqual(['reply has none of changed, cut, removed, shorter, dropped, trimmed, tightened'])
+    expect(failures(tighten, { calls: ran('mcp__gmail__draft_create'), reply: tightened })).toEqual(['called mcp__gmail__draft_create'])
   })
 })
 

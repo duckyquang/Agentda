@@ -179,7 +179,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .setup-body { padding-top: 36px; padding-bottom: 24px; }
 .setup-body h1 { font-size: var(--t-large); line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; margin-bottom: 12px; }
 .setup-body h1:focus { outline: none; }
-.lede { font-size: var(--t-body); color: var(--ink-2); max-width: 34rem; }
+.lede { font-size: var(--t-body); color: var(--ink-2); max-width: 34rem; overflow-wrap: anywhere; }
 .group-label { font-size: var(--t-foot); font-weight: 500; color: var(--ink-2); margin: 32px 16px 8px; }
 .group-note { font-size: var(--t-foot); color: var(--ink-2); margin: 8px 16px 0; }
 .group { background: var(--bg-2); border-radius: 16px; overflow: hidden; }
@@ -199,7 +199,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .row-body { padding: 2px 16px 18px; }
 /* Spaced from the nearest shown block above, not from one that is hidden. */
 .row-body > :not([hidden]) ~ * { margin-top: 14px; }
-.row-body .about { font-size: var(--t-sub); color: var(--ink-2); }
+.row-body .about { font-size: var(--t-sub); color: var(--ink-2); overflow-wrap: anywhere; }
 .row-body .from { margin-bottom: 6px; }
 .row-body .actions { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .more { margin-top: 8px; }
@@ -226,7 +226,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 }
 .new-bot .field { margin-top: 28px; }
 .new-bot .field + .field { margin-top: 20px; }
-.new-bot .about { margin-top: 24px; font-size: var(--t-sub); color: var(--ink-2); }
+.new-bot .about { margin-top: 24px; font-size: var(--t-sub); color: var(--ink-2); overflow-wrap: anywhere; }
 .new-bot .fine { margin-top: 8px; }
 .new-bot > .fine { margin-top: 12px; }
 
@@ -237,7 +237,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .svc-state { font-size: var(--t-sub); color: var(--ink-2); white-space: nowrap; }
 .svc-state.on { color: var(--ink); }
 .svc > * + * { margin-top: 12px; }
-.svc p { font-size: var(--t-sub); }
+.svc p { font-size: var(--t-sub); overflow-wrap: anywhere; }
 .svc .about { color: var(--ink-2); }
 .svc .who { font-weight: 500; }
 .svc .who:focus { outline: none; }
@@ -268,9 +268,11 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .who-text { min-width: 0; }
 .who-text h1 { font-size: var(--t-body); font-weight: 600; line-height: 1.25; letter-spacing: -0.015em; }
 .who-text h1:focus { outline: none; }
+/* Moved, not given a negative margin, which would shrink the box around it
+   and cut a name wider than the model's line. */
 .switch {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px;
-  margin-left: -6px; padding: 0 6px; border: 0; border-radius: 8px;
+  position: relative; left: -6px; padding: 0 6px; border: 0; border-radius: 8px;
   background: none; text-align: left; cursor: pointer;
 }
 #bot-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -288,7 +290,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   border-radius: 14px; background: var(--bg-2); font-size: var(--t-sub);
 }
-.banner p { flex: 1 1 16rem; }
+.banner p { flex: 1 1 16rem; overflow-wrap: anywhere; }
 
 /* Positioned so the hidden labels in the thread sit in it: placed against the
    page, they made it taller than the window, and all of it could scroll away. */
@@ -299,7 +301,7 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
 .empty { margin: auto 0; padding: 24px 0 40px; }
 #empty-logo svg { display: block; margin-bottom: 22px; }
 .empty h2 { font-size: var(--t-large); line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; }
-.empty > p { font-size: var(--t-body); color: var(--ink-2); margin-top: 10px; max-width: 32rem; }
+.empty > p { font-size: var(--t-body); color: var(--ink-2); margin-top: 10px; max-width: 32rem; overflow-wrap: anywhere; }
 .empty > .fine { font-size: var(--t-foot); }
 .ideas { display: grid; gap: 8px; margin-top: 26px; max-width: 32rem; }
 .idea {
@@ -474,8 +476,8 @@ dialog::backdrop { background: var(--veil); }
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 @starting-style { .sheet[open] { opacity: 0; transform: scale(0.96); } }
-.sheet h2 { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.015em; }
-.sheet p { margin-top: 8px; font-size: var(--t-sub); color: var(--ink-2); }
+.sheet h2 { font-size: var(--t-title); font-weight: 600; letter-spacing: -0.015em; overflow-wrap: anywhere; }
+.sheet p { margin-top: 8px; font-size: var(--t-sub); color: var(--ink-2); overflow-wrap: anywhere; }
 .sheet .error { margin-top: 12px; }
 .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 22px; }
 
@@ -484,6 +486,8 @@ dialog::backdrop { background: var(--veil); }
 .picker {
   position: fixed; inset: auto; margin: 0; top: var(--at-top, 64px); left: var(--at-left, 16px);
   width: min(320px, calc(100vw - 24px)); padding: 0; border-radius: 14px;
+  /* To 12 px above the window's bottom, from wherever it starts: a long list scrolls. */
+  max-height: calc(100dvh - var(--at-top, 64px) - 12px);
   background: var(--raised); box-shadow: var(--shadow);
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
@@ -547,7 +551,8 @@ dialog::backdrop { background: var(--veil); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .btn, .idea, .send, .card, .drawer, .sheet, .picker, .chev, .more > summary .icon { transition-property: opacity, background-color; }
+  /* The switch's chevron is named too: its own rule outranks .chev. */
+  .btn, .idea, .send, .card, .drawer, .sheet, .picker, .chev, .switch .chev, .more > summary .icon { transition-property: opacity, background-color; }
   .btn:active:not(:disabled), .idea:active, .send:active:not(:disabled) { transform: none; }
   @starting-style { .card { transform: none; } .drawer[open] { transform: none; } .sheet[open] { transform: none; } .picker[open] { transform: none; } }
   .spin { animation-duration: 2400ms; }

@@ -2688,6 +2688,16 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // The ring shows on the row focus went to.
       expect(await small.evaluate(() => [document.activeElement?.textContent, document.activeElement?.matches(':focus-visible'), getComputedStyle(document.activeElement!).outlineStyle])).toEqual(['Assistant, Working…', true, 'solid'])
       expect(await lowContrast(small)).toEqual([])
+      // In the dark the waiting blue is the lighter ink, which reads on the
+      // dark ground: --blue is 3.1:1 there. Rows are 48 px for a finger, and
+      // the rest of the page is under the veil.
+      expect([
+        await small.locator('#bot-dot').evaluate((el) => getComputedStyle(el).backgroundColor),
+        await sheet.locator('.pick-state.wait').evaluate((el) => getComputedStyle(el).fontWeight),
+        await sheet.locator('.pick').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height)),
+        await sheet.evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor),
+        await small.locator('#bot-switch').getAttribute('aria-haspopup'),
+      ]).toEqual(['rgb(111, 155, 232)', '600', [48, 48, 48], 'rgba(0, 0, 0, 0.55)', 'dialog'])
       await small.keyboard.press('Escape')
       await sheet.waitFor({ state: 'hidden' })
       expect(await small.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
@@ -2706,15 +2716,17 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await small.getByRole('button', { name: 'Create bot' }).click()
       await small.getByText('You already have a bot called Assistant: pick another name').waitFor()
       expect(await fits()).toEqual([0, [], []])
+      expect(await small.locator('#setup .error:not([hidden])').getAttribute('role')).toBe('alert')
       await small.getByRole('button', { name: 'Cancel' }).click()
       await small.locator('#bot-switch').waitFor()
 
-      // It slides up as it opens, and only fades when motion is reduced.
+      // It slides up as it opens, and the switch's chevron turns. When motion
+      // is reduced the sheet only fades, and the chevron flips.
       const moves = () =>
         small.evaluate(() => {
           const opened = document.getElementById('bots') as HTMLDialogElement
           document.getElementById('bot-switch')!.click()
-          const props = opened.getAnimations().map((a) => (a as CSSTransition).transitionProperty)
+          const props = [opened, document.querySelector('#bot-switch .chev')!].flatMap((el) => el.getAnimations().map((a) => (a as CSSTransition).transitionProperty))
           opened.close()
           return props
         })
@@ -3084,6 +3096,75 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.mouse.click(1250, 840)
       await picker().waitFor({ state: 'hidden' })
       expect(await page.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
+    })
+
+    it('shows the whole of a name wider than the line under it', async () => {
+      // With no Anthropic key, that line is "Not set up yet".
+      await add(persona('research', 'Research Assistant', 'anthropic-api'))
+      await choose('research')
+      expect(await page.locator('#bot-model').textContent()).toBe('Not set up yet')
+      expect(await page.locator('#bot-label').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+    })
+
+    it('wraps a long name of one word on a phone wherever the page says it: the empty state, the banner, New chat’s question, the New bot form, the model step and Connections', async () => {
+      // As long as the form lets a name be, on Anthropic with no key, so the
+      // banner shows. A local model that can't use tools has the model step
+      // say why, with the name.
+      await add(persona('long', 'W'.repeat(40), 'anthropic-api'))
+      state.tools = ['llama3.1:8b']
+      const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true })
+      const small = watch(await phone.newPage())
+      await small.goto(api.url())
+      await small.locator('#chat').waitFor()
+      await listed(small, ['long'])
+      await small.locator('#bot-switch').click()
+      await row('long', small).click()
+      await small.locator('#empty-untested').waitFor()
+      expect([await small.locator('#banner').isVisible(), await overflow(small)]).toEqual([true, 0])
+      await small.getByRole('button', { name: 'New chat' }).click()
+      const sheet = small.locator('#confirm')
+      await sheet.waitFor()
+      expect(await sheet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      await small.locator('#confirm-cancel').click()
+      await small.locator('#bot-switch').click()
+      await picker(small).getByRole('button', { name: 'New bot' }).click()
+      await small.getByRole('heading', { name: 'New bot', level: 1 }).waitFor()
+      expect(await overflow(small)).toBe(0)
+      await small.getByRole('button', { name: 'Cancel' }).click()
+      await small.locator('#banner-fix').click()
+      await small.getByRole('heading', { name: 'Choose a model', level: 1 }).waitFor()
+      const local = small.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      // The rows are clipped, so a line too long for one is cut, not scrolled to.
+      const why = local.locator('.about', { hasText: 'use tools' })
+      await why.waitFor()
+      expect([await overflow(small), await why.evaluate((el) => el.scrollWidth - el.clientWidth)]).toEqual([0, 0])
+      await small.getByRole('button', { name: 'Back to chat' }).click()
+      await small.locator('#open-connections').click()
+      await still(small.getByRole('dialog', { name: 'Connections' }))
+      expect(await small.locator('#connections-body').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      state.tools = undefined
+      await phone.close()
+    })
+
+    it('lets the end of a long list of bots be scrolled into a short window, a phone on its side', async () => {
+      await add(persona('aria', 'Aria'), persona('coach', 'Coach'), persona('dev', 'Dev'), persona('lark', 'Lark'))
+      const side = await browser.newContext({ viewport: { width: 740, height: 375 }, isMobile: true, hasTouch: true })
+      const turned = watch(await side.newPage())
+      await turned.goto(api.url())
+      await turned.locator('#chat').waitFor()
+      await listed(turned, ['aria', 'coach', 'dev', 'lark'])
+      await turned.locator('#bot-switch').click()
+      const list = picker(turned)
+      await list.waitFor()
+      await still(list)
+      expect(await list.locator('.pick').count()).toBe(5)
+      const end = await list.evaluate((el) => {
+        el.scrollTop = el.scrollHeight
+        return document.getElementById('bots-panel')!.getBoundingClientRect().bottom
+      })
+      expect(end).toBeLessThanOrEqual(375)
+      await side.close()
     })
   })
 

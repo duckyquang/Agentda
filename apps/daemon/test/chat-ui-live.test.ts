@@ -446,11 +446,11 @@ beforeAll(async () => {
     // newest when none is named), log them, with that card's id if they
     // answered it, and only then hand them to a turn. A card they answer notes
     // itself after them, as any card does, once its answer's promise goes on.
-    send: (_bot, text, opts) => {
+    send: (bot, text, opts) => {
       sent.push({ text, clientId: opts?.clientId, card: opts?.card, literal: opts?.literal })
-      const answered = opts?.literal ? undefined : queue.answerByText(text, { chat: CHAT, card: opts?.card }, 'desktop')
+      const answered = opts?.literal ? undefined : queue.answerByText(text, { chat: `desktop:${bot}`, card: opts?.card }, 'desktop')
       const meta = { ...(opts?.clientId && { clientId: opts.clientId }), ...(answered && { answers: answered.id }) }
-      log('user', text, Object.keys(meta).length ? meta : undefined)
+      log('user', text, Object.keys(meta).length ? meta : undefined, bot)
     },
     voiceNote: async () => '',
     setMode: () => {},
@@ -2205,7 +2205,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       let release!: () => void
       const held = new Promise<void>((r) => (release = r))
       await page.route('**/api/send', async (route) => {
-        posted.push(route.request().postDataJSON().text)
+        const { bot, text } = route.request().postDataJSON()
+        posted.push(`${bot}: ${text}`)
         await held
         await route.continue()
       })
@@ -2218,7 +2219,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await answered
       await page.locator('#input:focus').waitFor()
       await page.unroute('**/api/send')
-      expect(posted).toEqual(['For the assistant.'])
+      expect(posted).toEqual([`${BOT}: For the assistant.`])
       expect(await page.getByText('For the assistant.').count()).toBe(0)
       expect(await input.inputValue()).toBe('For Dev.')
       await choose(BOT)
@@ -2236,6 +2237,13 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#input:focus').waitFor()
       expect(await page.getByRole('heading', { name: 'Dev', exact: true }).count()).toBe(1)
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+
+      // Words sent with Dev in view go to Dev's thread, and only there.
+      await input.fill('Only for Dev.')
+      await input.press('Enter')
+      await page.locator('.me[data-id]', { hasText: 'Only for Dev.' }).waitFor()
+      expect(chatLog.list('dev', 'desktop:dev').map((m) => m.text)).toContain('Only for Dev.')
+      expect(chatLog.list(BOT, CHAT).map((m) => m.text)).not.toContain('Only for Dev.')
     })
 
     it('shows a card in another bot’s thread as a blue dot, in words, in the title and in its row, and opens on it', async () => {
@@ -2850,6 +2858,158 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         `Gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again`,
         0,
       ])
+    })
+
+    it('takes the last bot’s cards, turn, hint and unsent line off the page as a switch starts, and sizes the box to the words put back', async () => {
+      await add(persona('dev', 'Dev'))
+      const input = page.locator('#input')
+      // On the assistant: a turn with a card in it, and three lines that could not be sent.
+      const t = startTurn()
+      t.act('tool', { name: 'mcp__gmail__message_send' })
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' })
+      await page.locator('article.card').waitFor()
+      await page.route('**/api/send', (route) => route.abort('connectionrefused'), { times: 1 })
+      await input.fill('One\nTwo\nThree')
+      await input.press('Enter')
+      await page.locator('#unsent').waitFor()
+      const box = () =>
+        Promise.all([input.evaluate((el) => el.getBoundingClientRect().height), page.locator('#send').isDisabled(), input.getAttribute('aria-invalid'), page.locator('#unsent').isVisible()])
+      const [tall] = await box()
+
+      // While Dev's thread is on its way, nothing on the page is the assistant's.
+      const dev = await hold((url) => url.pathname === '/api/chat/dev')
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await dev.asked
+      expect([await page.locator('article.card').count(), await page.locator('.turn').count(), await page.locator('#hint').isVisible()]).toEqual([0, 0, false])
+      const [short, ...rest] = await box()
+      expect([short < tall, ...rest]).toEqual([true, true, null, false])
+      dev.go()
+      await page.locator('#input:focus').waitFor()
+      // Back on the card that waits, with the words as they were.
+      await page.locator('#bot-switch').click()
+      await row(BOT).click()
+      await page.locator('article.card h2:focus').waitFor()
+      expect(await box()).toEqual([tall, false, null, false])
+      t.end()
+    })
+
+    it('gives the box back the default bot’s words when the bot in view or the one just chosen is removed, and sends them there', async () => {
+      await add(persona('dev', 'Dev'), persona('aria', 'Aria'))
+      const input = page.locator('#input')
+      const posted = () => page.waitForRequest((r) => new URL(r.url()).pathname === '/api/send').then((r) => r.postDataJSON())
+      await input.fill('For the assistant.')
+      await choose('dev')
+      await input.fill('For Dev only.')
+      remove('dev')
+      await expect.poll(() => page.locator('#bot-label').textContent()).toBe('Assistant')
+      expect(await input.inputValue()).toBe('For the assistant.')
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`The bot you had open was removed. This is ${iso('Assistant')}.`)
+      let posting = posted()
+      await input.press('Enter')
+      expect(await posting).toMatchObject({ bot: BOT, text: 'For the assistant.' })
+      await expect.poll(() => input.inputValue()).toBe('')
+
+      // Chosen from a row the open picker still had: the bot in view was the
+      // assistant all along, and its words come back.
+      await input.fill('Still for the assistant.')
+      await page.locator('#bot-switch').click()
+      await picker().waitFor()
+      remove('aria')
+      await row('aria').click()
+      await page.locator('#input:focus').waitFor()
+      expect([await page.locator('#bot-label').textContent(), await input.inputValue()]).toEqual(['Assistant', 'Still for the assistant.'])
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Aria')} was removed. This is ${iso('Assistant')}.`)
+      posting = posted()
+      await input.press('Enter')
+      expect(await posting).toMatchObject({ bot: BOT, text: 'Still for the assistant.' })
+    })
+
+    it('closes a step or Connections opened for a bot that is then removed, so nothing chosen there lands on the default bot', async () => {
+      await add(persona('scout', 'Scout', 'anthropic-api'), persona('coach', 'Coach'))
+      await choose('scout')
+      await page.getByRole('button', { name: 'Choose a model' }).click()
+      await page.locator('#setup').getByRole('heading', { name: 'Choose a model' }).waitFor()
+      remove('scout')
+      await expect.poll(() => page.locator('#chat').isVisible()).toBe(true)
+      expect([await page.locator('#setup').isVisible(), await page.locator('#bot-label').textContent()]).toEqual([false, 'Assistant'])
+
+      await choose('coach')
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      const drawer = page.getByRole('dialog', { name: 'Connections' })
+      await drawer.waitFor()
+      remove('coach')
+      await drawer.waitFor({ state: 'hidden' })
+      expect(await page.locator('#bot-label').textContent()).toBe('Assistant')
+      expect(state).toMatchObject({ provider: 'openai-api', model: MODELS[1] })
+    })
+
+    it('shows nothing of the last bot’s status under the next one’s name, and changes neither until the next one’s is in', async () => {
+      // With no Anthropic key, Scout's banner and model line say it can't answer.
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await choose('scout')
+      expect(await page.locator('#banner').isVisible()).toBe(true)
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === BOT)
+      await page.locator('#bot-switch').click()
+      await row(BOT).click()
+      await status.asked
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#banner').isVisible(), await page.locator('#bot-model').textContent()]).toEqual(['Assistant', false, ''])
+
+      // A step opened meanwhile from Connections is Scout's, and changes nothing.
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      await local.getByText('The bot you chose is still loading: try again in a moment', { exact: true }).waitFor()
+      expect([state.provider, state.model, bots.find((b) => b.id === 'scout')?.provider]).toEqual(['openai-api', MODELS[1], 'anthropic-api'])
+
+      // Once the assistant's status is in, the step is the assistant's, and stays open.
+      const thread = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/chat/${BOT}`)
+      status.go()
+      await thread
+      await expect.poll(() => page.locator('#setup .lede').textContent()).toMatch(/^Your assistant needs a model/)
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await page.locator('#setup').isVisible(), await page.locator('#bot-model').textContent()]).toEqual([true, `${MODELS[1]} · ${openai.label}`])
+    })
+
+    it('keeps the New bot form open when a switch begun before it lands', async () => {
+      await add(persona('aria', 'Aria'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await status.asked
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByRole('heading', { name: 'New bot', level: 1 }).waitFor()
+      await form.getByLabel('Name', { exact: true }).fill('Half typed')
+      const thread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/aria')
+      status.go()
+      await thread
+      await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
+      expect([await form.isVisible(), await page.locator('#chat').isVisible(), await form.getByLabel('Name', { exact: true }).inputValue()]).toEqual([true, false, 'Half typed'])
+    })
+
+    it('says in the thread when a bot’s thread could not be read, and reads it again when asked to or when that bot is chosen again', async () => {
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 2 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      const failed = page.locator('#list .note.bad')
+      await failed.waitFor()
+      expect([await page.locator('#bot-label').textContent(), await inOrder(page)]).toEqual(['Dev', ['The thread could not be read.Try again']])
+      await failed.getByRole('button', { name: 'Try again' }).click()
+      // Failed again: focus stays with the way to try once more.
+      await page.locator('#list .note.bad button:focus').waitFor()
+      expect(await failed.count()).toBe(1)
+      await choose('dev')
+      expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })
   })
 

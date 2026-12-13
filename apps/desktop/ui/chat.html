@@ -850,7 +850,13 @@ const BOT_KEY = 'agentda-bot'
 // This tab's, like the token: another tab can have another bot in view.
 let bot = (() => { try { return sessionStorage.getItem(BOT_KEY) } catch { return null } })() || 'assistant'
 const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
-const setupPath = (p = '') => `/api/setup${p}?bot=${encodeURIComponent(bot)}`
+// A change goes to the bot in view only once its status is in: until then
+// what a step shows is the last bot's, and what is chosen there would land
+// on this one.
+const setupPath = (p = '') => {
+  if (p && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose is still loading: try again in a moment')
+  return `/api/setup${p}?bot=${encodeURIComponent(bot)}`
+}
 let firstRun = false
 // A bot as the page names it, from its status or its row in the list. A name
 // left blank in the panel is the bot's id, and Assistant for the default bot.
@@ -2098,6 +2104,8 @@ function updateBanner() {
 
 function openSetup(step, { first = false, expand } = {}) {
   firstRun = first
+  // Opened while a switch reads the new bot, it stays open once that is drawn.
+  switching = null
   show('setup')
   $('setup-count').textContent = first ? `Step ${step} of 2` : ''
   $('setup-body').replaceChildren(step === 1 ? stepModel.el : stepServices.el)
@@ -2934,13 +2942,16 @@ const typed = new Map() // the words in the box, per bot
 // Set while a switch waits for the new thread: where focus goes once it is
 // drawn. The empty state waits for it too.
 let switching = null
+// The bot whose thread is drawn. Chosen again when its read failed, the bot
+// in view is read again.
+let drawn = null
 
 // To a bot from the list, or one just made, named as the list names it until
 // its status is in.
 async function switchTo(b, { toCard = false } = {}) {
   // Words sent to one bot must not land in another's thread.
   await inflight
-  if (b.id === bot) return
+  if (b.id === bot && drawn === bot) return
   typed.set(bot, input.value)
   bot = b.id
   keepBot(bot)
@@ -2950,6 +2961,9 @@ async function switchTo(b, { toCard = false } = {}) {
   named = b
   $('bot-label').textContent = nameOf(b)
   input.placeholder = `Message ${botName(false, b)}`
+  // The banner and the model line are the last bot's until this one's status is in.
+  $('banner').hidden = true
+  $('bot-model').textContent = ''
   switching = { toCard }
   // The old bot's thread, cards and turn leave the page now. clearThread()
   // keeps open cards and the running turn, which here are the old bot's.
@@ -3174,6 +3188,7 @@ const newBotView = (() => {
     // As openSetup() opens a step: a fresh form, from the top, with focus
     // where openChat() would put it.
     open() {
+      switching = null
       show('setup')
       $('setup-count').textContent = ''
       $('setup-body').replaceChildren(el)
@@ -3283,11 +3298,23 @@ async function reload() {
     // Switched meanwhile: the bot now in view is read next.
     if (asked !== bot) return void (again = true)
     // About another bot than the one asked for: that one is gone, and the
-    // daemon answered for the default bot.
+    // daemon answered for the default bot. Its words go with it, and the box
+    // has the default bot's back.
     if (status.assistant && status.assistant.id !== bot) {
+      typed.delete(bot)
       bot = status.assistant.id
       keepBot(bot)
-      if (routed) announce(`The bot you had open was removed. This is ${isolated(status.assistant)}.`)
+      input.value = typed.get(bot) ?? ''
+      notSent()
+      grow()
+      if (routed) {
+        // Nothing begun for the gone bot lands on this one. New chat's
+        // question names the bot it was asked about, so it stays.
+        drawerEl.close()
+        if (view === 'setup') openChat()
+        // Gone from a row the picker still had, or from under the person.
+        announce(`${switching ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
+      }
     }
     statusSeq++
     applyStatus(status)
@@ -3298,6 +3325,7 @@ async function reload() {
     const to = switching
     switching = null
     renderThread(data)
+    drawn = bot
     if (!routed) {
       routed = true
       // The two-step first run is the default bot's. Any other that can't
@@ -3307,10 +3335,18 @@ async function reload() {
     } else if (view === 'gate') openChat()
     if (to) land(to)
   } catch (err) {
+    const to = switching
     switching = null
     if (err.status === 401) return
-    if (!routed) showGate(err.offline ? 'offline' : 'error', err.message)
-    else announce(err.message, true)
+    if (!routed) return void showGate(err.offline ? 'offline' : 'error', err.message)
+    announce(err.message, true)
+    // A switch whose thread could not be read says so where the thread goes.
+    if (drawn !== bot) {
+      const retry = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
+      list.append(h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), retry)))
+      // Tried again from here, focus went with the note it replaced.
+      if (document.activeElement === document.body) retry.focus()
+    }
   } finally {
     loading = false
     for (const [type, data] of backlog.splice(0)) handle(type, data)

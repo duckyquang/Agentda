@@ -678,10 +678,14 @@ function bridgeHost(bound?: string) {
       }
       void enqueueTurn(persona, chat, stripAddress(text, persona), randomUUID())
     },
-    onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>) =>
-      handleCommand(cmd, args, chat, reply),
+    // Core's Bridge has checked the sender's role against the command already.
+    onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: CommandSender) =>
+      handleCommand(cmd, args, chat, reply, from),
   }
 }
+
+// Who a command came from, as handleCommand uses it.
+type CommandSender = { platform: string; id: string }
 
 // Remembers which bridge a chat belongs to, so replies and approval cards go
 // back the way they came. The holder exists because the host has to be built
@@ -696,9 +700,9 @@ function withRoute(holder: { speaker?: Bridged }, host: ReturnType<typeof bridge
       note(chat)
       await host.onMessage(persona, chat, text)
     },
-    onCommand: async (cmd, args, chat, reply) => {
+    onCommand: async (cmd, args, chat, reply, from) => {
       note(chat)
-      await host.onCommand(cmd, args, chat, reply)
+      await host.onCommand(cmd, args, chat, reply, from)
     },
   }
 }
@@ -812,7 +816,7 @@ async function say(persona: Persona, chat: string, text: string): Promise<void> 
   await speaker.send(chat, text).catch((e: Error) => console.warn(`${speaker.platform} send failed: ${e.message}`))
 }
 
-async function handleCommand(cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>): Promise<void> {
+async function handleCommand(cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: CommandSender): Promise<void> {
   if (cmd === 'room' || cmd === 'rooms') return roomHub.command(args, chat, reply)
   if (cmd === 'mode') {
     const [botId, mode] = args.split(/\s+/)
@@ -835,7 +839,8 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
   }
   if (cmd === 'pause') {
     paused = true
-    queue.denyAll('paused by the owner')
+    // An approver may pause too, so the reason names who did.
+    queue.denyAll(`paused by ${from.platform}:${from.id}`)
     return reply('Paused: every bot is back to Ask, and pending approvals were denied.')
   }
   if (cmd === 'resume') {
@@ -911,10 +916,9 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     // Roles travel with the code, so the invite decides what someone gets
     // before they ever use it.
     const role = args.trim() === 'approver' ? 'approver' : args.trim() === 'owner' ? 'owner' : 'member'
-    const platform = speakers.platforms()[0]
-    if (!platform) return reply('no chat bridge is running, so there is nothing to invite anyone to')
+    // On the platform it was asked on: pairing is per platform.
     return reply(
-      `Invite code for a ${role}: ${owners.mintCode(platform, role)}\n` +
+      `Invite code for a ${role} on ${from.platform}: ${owners.mintCode(from.platform, role)}\n` +
         (role === 'member'
           ? 'They will be able to talk to the bots. Their taps will not count as approvals.'
           : 'They will be able to answer approval cards, and every decision will be recorded under their name.'),

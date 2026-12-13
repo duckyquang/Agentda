@@ -154,6 +154,19 @@ describe('telegram bridge access control', () => {
     await h.bridge.bot.handleUpdate(textUpdate(111, '/audit') as any)
     expect(h.messages).toEqual(['/audit'])
   })
+
+  it('a member’s /invite is turned away with the role it needs, and never reaches the command handler', async () => {
+    const h = harness({ paired: 111 })
+    h.owners.claim('telegram', h.owners.mintCode('telegram', 'member'), 222)
+    const sent: string[] = []
+    h.bridge.bot.api.config.use(async (_prev, method, payload: any) => {
+      if (method === 'sendMessage') sent.push(payload.text)
+      return { ok: true as const, result: {} as any }
+    })
+    await h.bridge.bot.handleUpdate(textUpdate(222, '/invite owner') as any)
+    expect(h.messages).toEqual([])
+    expect(sent).toEqual(['Only an owner can use /invite.'])
+  })
 })
 
 describe('answering an approval by chat', () => {

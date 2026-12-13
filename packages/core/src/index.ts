@@ -11,6 +11,7 @@ export {
   cardBody,
   LiveChecklist,
   type OutboundRef,
+  type Sender,
   type StepStatus,
 } from './bridge'
 export { amendmentReason, type ApprovalReply, parseApprovalReply } from './reply'

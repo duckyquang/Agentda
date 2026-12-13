@@ -1,5 +1,5 @@
 import type { ApprovalQueue, ApprovalRequest } from './approvals'
-import type { Owners } from './owners'
+import type { Owners, Role } from './owners'
 import type { Persona } from './persona'
 
 // What every chat platform has to give us, and nothing more. Telegram, Slack
@@ -20,12 +20,20 @@ export interface BridgeTransport {
   closeCard(ref: OutboundRef, outcome: string): Promise<void>
 }
 
+// Who sent a command, on which platform: /invite mints a code for the platform
+// it was asked on.
+export interface Sender {
+  platform: string
+  id: string
+  role: Role
+}
+
 export interface BridgeHost {
   owners: Owners
   queue: ApprovalQueue
   personas: () => Persona[]
   onMessage: (persona: Persona, chat: string, text: string, reply: (s: string) => Promise<void>) => Promise<void>
-  onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>) => Promise<void>
+  onCommand: (cmd: string, args: string, chat: string, reply: (s: string) => Promise<void>, from: Sender) => Promise<void>
   logDropped: (userId: string, why: string) => void
   // Set when this bridge speaks for exactly one persona (its own bot token, its
   // own Slack app): then a message never has to name anyone.
@@ -44,6 +52,30 @@ export function cardBody(req: ApprovalRequest, limit = 3000): string {
   const cut = full.slice(0, limit - 80)
   return `${cut}\n\n… cut short here: ${full.length - cut.length} more characters. Open the desktop app to read the whole thing before approving.`
 }
+
+// Who may run which command. Talking to the bots is what anyone paired may
+// do. Looking at what they did, and stopping them (/pause, /mode … ask), is
+// for anyone whose taps count. Letting people in, reloading or recording,
+// and whatever turns Auto back on (/mode … auto, /resume) are the owner's.
+// A command not listed here is shown the help.
+const COMMANDS = new Map<string, 'anyone' | 'approver' | 'owner'>([
+  ['help', 'anyone'],
+  ['bots', 'anyone'],
+  ['new', 'anyone'],
+  ['room', 'anyone'],
+  ['rooms', 'anyone'],
+  ['mode', 'approver'],
+  ['pause', 'approver'],
+  ['audit', 'approver'],
+  ['routines', 'approver'],
+  ['triggers', 'approver'],
+  ['invite', 'owner'],
+  ['members', 'owner'],
+  ['resume', 'owner'],
+  ['reload', 'owner'],
+  ['record', 'owner'],
+  ['stop-recording', 'owner'],
+])
 
 // The rules that must be identical on every platform (FR-18): who may talk,
 // who may approve, and what a message means. Platform code below this line
@@ -79,17 +111,42 @@ export class Bridge {
   }
 
   // One route for every inbound message, whatever carried it: typed, pasted, or
-  // transcribed from a voice note.
+  // transcribed from a voice note. from is the sender's id on this platform,
+  // and what they may do here goes by the role they were paired with.
   async inbound(
     text: string,
     chat: string,
     isPrivate: boolean,
     reply: (s: string) => Promise<void>,
-    from?: string,
+    from: string,
   ): Promise<void> {
+    const role = this.host.owners.role(this.platform, from)
+    if (!role) {
+      this.host.logDropped(from || 'unknown', `not a paired owner on ${this.platform}`)
+      return
+    }
+
     if (text.startsWith('/')) {
-      const [cmd, ...rest] = text.slice(1).split(/\s+/)
-      await this.host.onCommand(cmd.split('@')[0], rest.join(' '), chat, reply)
+      const [word, ...rest] = text.slice(1).split(/\s+/)
+      const name = word.split('@')[0]
+      const cmd = COMMANDS.has(name) ? name : 'help'
+      // Auto runs gated actions without asking anyone.
+      const auto = cmd === 'mode' && rest[1] === 'auto'
+      const needs = auto ? 'owner' : COMMANDS.get(cmd)
+      const allowed =
+        needs === 'owner'
+          ? this.host.owners.canAdmin(this.platform, from)
+          : needs === 'approver'
+            ? this.host.owners.canApprove(this.platform, from)
+            : true
+      if (!allowed) {
+        this.host.logDropped(from, `/${cmd} refused: ${role} on ${this.platform}`)
+        await reply(
+          needs === 'owner' ? `Only an owner can ${auto ? 'put a bot in Auto' : `use /${cmd}`}.` : `Only an owner or an approver can use /${cmd}.`,
+        )
+        return
+      }
+      await this.host.onCommand(cmd, rest.join(' '), chat, reply, { platform: this.platform, id: from, role })
       return
     }
 
@@ -97,8 +154,8 @@ export class Bridge {
     // than starting a turn (FR-21). Only text the parser is sure about counts.
     // Typing "yes" is answering a card, so it needs the same permission a tap
     // does — otherwise the button is guarded and the keyboard is not.
-    const mayApprove = !from || this.host.owners.canApprove(this.platform, from)
-    const answered = mayApprove ? this.host.queue.answerByText(text, { chat }, from ? `${this.platform}:${from}` : undefined) : undefined
+    const mayApprove = this.host.owners.canApprove(this.platform, from)
+    const answered = mayApprove ? this.host.queue.answerByText(text, { chat }, `${this.platform}:${from}`) : undefined
     if (answered) {
       await reply(
         answered.amendment

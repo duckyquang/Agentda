@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, openDb, Owners, type Persona } from '../src/index'
+import { ApprovalQueue, Bridge, type BridgeTransport, defaultPolicy, LiveChecklist, openDb, Owners, type Persona, type Sender } from '../src/index'
 
 // The rules every platform has to enforce identically (FR-18). They are tested
 // once, here, against a transport that is only a recorder — Telegram, Slack and
@@ -46,6 +46,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
   const t = fakeTransport()
   const turns: { bot: string; text: string }[] = []
   const commands: string[] = []
+  const calls: { cmd: string; args: string; from: Sender }[] = []
   const dropped: string[] = []
   const replies: string[] = []
   const bots = [persona('chief'), persona('scout')]
@@ -55,12 +56,19 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
     personas: () => bots,
     bound: opts.bound ? () => bots.find((p) => p.id === opts.bound) : undefined,
     onMessage: async (p, _chat, text) => void turns.push({ bot: p.id, text }),
-    onCommand: async (cmd) => void commands.push(cmd),
+    onCommand: async (cmd, args, _chat, _reply, from) => {
+      commands.push(cmd)
+      calls.push({ cmd, args, from })
+    },
     logDropped: (id, why) => dropped.push(`${id}:${why}`),
   })
   const reply = async (s: string) => void replies.push(s)
-  return { bridge, queue, owners, turns, commands, dropped, replies, reply, ...t }
+  return { bridge, queue, owners, turns, commands, calls, dropped, replies, reply, ...t }
 }
+
+// Someone else on the same platform, once the first person has paired.
+const pair = (h: ReturnType<typeof harness>, id: string, role: 'owner' | 'approver' | 'member') =>
+  h.owners.claim('testchat', h.owners.mintCode('testchat', role), id)
 
 describe('bridge rules, shared by every platform', () => {
   it('answers the paired owner and drops a stranger', async () => {
@@ -95,22 +103,22 @@ describe('bridge rules, shared by every platform', () => {
 
   it('routes commands, card answers, and addressed messages', async () => {
     const h = harness({ paired: 'U1' })
-    await h.bridge.inbound('/audit', 'C1', true, h.reply)
+    await h.bridge.inbound('/audit', 'C1', true, h.reply, 'U1')
     expect(h.commands).toEqual(['audit'])
 
-    await h.bridge.inbound('scout: look this up', 'C1', false, h.reply)
+    await h.bridge.inbound('scout: look this up', 'C1', false, h.reply, 'U1')
     expect(h.turns).toEqual([{ bot: 'scout', text: 'scout: look this up' }])
 
     // In a group nobody is addressed by default: acting anyway is how two bots
     // start answering each other.
-    await h.bridge.inbound('what do you think', 'C1', false, h.reply)
+    await h.bridge.inbound('what do you think', 'C1', false, h.reply, 'U1')
     expect(h.turns).toHaveLength(1)
     expect(h.replies.at(-1)).toContain('Name a bot')
   })
 
   it('a bound bridge speaks for its one persona without being named', async () => {
     const h = harness({ paired: 'U1', bound: 'scout' })
-    await h.bridge.inbound('anything at all', 'C1', true, h.reply)
+    await h.bridge.inbound('anything at all', 'C1', true, h.reply, 'U1')
     expect(h.turns).toEqual([{ bot: 'scout', text: 'anything at all' }])
   })
 
@@ -118,7 +126,7 @@ describe('bridge rules, shared by every platform', () => {
     const h = harness({ paired: 'U1' })
     const pending = h.queue.request({ bot: 'chief', chat: 'C1', tool: 'Write', input: {} }, { ...defaultPolicy(), grants: ['*'] })
     await new Promise((r) => setImmediate(r))
-    await h.bridge.inbound('yes', 'C1', true, h.reply)
+    await h.bridge.inbound('yes', 'C1', true, h.reply, 'U1')
     await expect(pending).resolves.toMatchObject({ decision: 'allow', source: 'human-text' })
     expect(h.turns).toEqual([])
   })
@@ -173,6 +181,64 @@ describe('a team, where being paired is not the same as being allowed to approve
     await new Promise((r) => setImmediate(r))
     expect(h.bridge.decide('U2', `ok:${h.queue.open()[0].id}`).ok).toBe(true)
     await expect(pending).resolves.toMatchObject({ decision: 'allow', by: 'testchat:U2' })
+  })
+})
+
+describe('who may run which command, the same on every platform', () => {
+  // SYNTHETIC: made-up people and commands, and a host that only records.
+  const ANYONE = ['/bots', '/new', '/help', '/room', '/rooms join standup', '/start']
+  const APPROVER = ['/mode chief ask', '/pause', '/audit', '/routines', '/triggers']
+  const OWNER = ['/mode chief auto', '/resume', '/invite owner', '/members', '/reload', '/record chief https://example.com', '/stop-recording chief brief']
+
+  async function team() {
+    const h = harness({ paired: 'U1' })
+    pair(h, 'U2', 'approver')
+    pair(h, 'U3', 'member')
+    // What reached the host, and what the person was told, per command.
+    const run = async (from: string, text: string) => {
+      const before = { calls: h.calls.length, replies: h.replies.length }
+      await h.bridge.inbound(text, 'C1', true, h.reply, from)
+      return { ran: h.calls.length > before.calls, said: h.replies.slice(before.replies) }
+    }
+    return { h, run }
+  }
+
+  it('lets a member talk to the bots, and turns away everything that changes what they may do or who may reach them', async () => {
+    const { h, run } = await team()
+    for (const text of ANYONE) expect((await run('U3', text)).ran).toBe(true)
+    // A command nobody knows is the help, which anyone may read.
+    expect(h.commands).toEqual(['bots', 'new', 'help', 'room', 'rooms', 'help'])
+    for (const text of APPROVER) {
+      const r = await run('U3', text)
+      expect(r).toEqual({ ran: false, said: [`Only an owner or an approver can use ${text.split(' ')[0]}.`] })
+    }
+    for (const text of OWNER) expect((await run('U3', text)).ran).toBe(false)
+    expect((await run('U3', '/mode chief auto')).said).toEqual(['Only an owner can put a bot in Auto.'])
+    expect((await run('U3', '/invite owner')).said).toEqual(['Only an owner can use /invite.'])
+    expect(h.dropped).toContain('U3:/invite refused: member on testchat')
+    expect(h.turns).toEqual([])
+  })
+
+  it('lets an approver look and stop, but not let people in or turn Auto back on', async () => {
+    const { h, run } = await team()
+    for (const text of [...ANYONE, ...APPROVER]) expect((await run('U2', text)).ran).toBe(true)
+    for (const text of OWNER) expect((await run('U2', text)).ran).toBe(false)
+    expect((await run('U2', '/resume')).said).toEqual(['Only an owner can use /resume.'])
+    expect((await run('U2', '/mode chief auto')).said).toEqual(['Only an owner can put a bot in Auto.'])
+    expect(h.calls.filter((c) => c.from.id === 'U2').map((c) => c.from.role)).toEqual(Array(ANYONE.length + APPROVER.length).fill('approver'))
+  })
+
+  it('lets an owner run every one, and tells the command who asked and on which platform', async () => {
+    const { h, run } = await team()
+    for (const text of [...ANYONE, ...APPROVER, ...OWNER]) expect((await run('U1', text)).ran).toBe(true)
+    await run('U1', '/invite@agentda_bot approver')
+    expect(h.calls.at(-1)).toEqual({ cmd: 'invite', args: 'approver', from: { platform: 'testchat', id: 'U1', role: 'owner' } })
+  })
+
+  it('runs nothing for someone who is not paired on this platform', async () => {
+    const { h, run } = await team()
+    expect(await run('U999', '/bots')).toEqual({ ran: false, said: [] })
+    expect(h.dropped).toContain('U999:not a paired owner on testchat')
   })
 })
 

@@ -7,6 +7,7 @@ import { connector, connectorPacks, type Risk } from '@agentda/mcp-connectors'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { describe, expect, it } from 'vitest'
+import { pagePrompt } from '../src/setup'
 import { failures, judged, REQUESTS, type Service } from './assistant-requests'
 
 // SYNTHETIC: the credentials, replies and calls below are made up. The bot's
@@ -280,5 +281,29 @@ describe('the requests the assistant is judged on', () => {
     // "I have now" begins like "I have no", which is why that phrase ends in
     // a space.
     expect(failures(slack, { calls: [], reply: 'I have now checked Slack and found three unread messages.' })).toHaveLength(1)
+  })
+})
+
+// A bot made on the chat page gets this prompt with another name, and the
+// person's words, if any, after who it is and before the rules.
+describe('the prompt of a bot made on the chat page', () => {
+  const shipped = readFileSync(join(dir, 'prompt.md'), 'utf8')
+  const paragraphs = shipped.split('\n\n')
+
+  it('is the assistant’s, renamed, with the words as its second paragraph and every rule after them', () => {
+    expect(pagePrompt(shipped, 'Assistant', '')).toBe(shipped)
+    expect(paragraphs).toHaveLength(5)
+    const made = pagePrompt(shipped, 'Dev', 'Keep me on top of my GitHub work.').split('\n\n')
+    expect(made[0]).toMatch(/^You are Dev\. You get everyday tasks done/)
+    expect(made[0].slice('You are Dev. '.length)).toBe(paragraphs[0].slice('You are Assistant. '.length))
+    expect(made[1]).toBe('When they made you, they asked for this: Keep me on top of my GitHub work.')
+    expect(made.slice(2)).toEqual(paragraphs.slice(1))
+  })
+
+  // So an edit to the prompt that changes how it opens fails here, not on the page.
+  it('refuses a prompt that no longer opens the way it renames', () => {
+    expect(() => pagePrompt(shipped.replace('You are Assistant. ', 'You are the assistant. '), 'Dev', '')).toThrow(
+      'bots/assistant/prompt.md no longer starts with "You are Assistant."',
+    )
   })
 })

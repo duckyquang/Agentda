@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ApprovalQueue, createPersona, installPersona, loadPersonas, openDb, type ProviderAdapter, SecretStore } from '@agentda/core'
+import { ApprovalQueue, createPersona, installPersona, loadPersona, loadPersonas, openDb, type ProviderAdapter, SecretStore, updatePersona } from '@agentda/core'
 import { providerSpec } from '@agentda/provider-api'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ControlApi } from '../src/api'
-import { Setup } from '../src/setup'
+import { pagePrompt, Setup } from '../src/setup'
 
 // SYNTHETIC. Every vendor in this file is a stand-in: a fetch function that
 // answers the way OpenAI, xAI, GitHub and Google document their APIs, and a
@@ -142,6 +142,8 @@ async function harness(opts: { env?: NodeJS.ProcessEnv; vendors?: Record<string,
     return handlers[url.host](url, init)
   }
   let api: ControlApi | undefined
+  // Ids the database would still hold rows under, as if their bots were archived.
+  const taken = new Set<string>()
   const setup = new Setup({
     secrets,
     adapters,
@@ -151,6 +153,9 @@ async function harness(opts: { env?: NodeJS.ProcessEnv; vendors?: Record<string,
       events.push({ event, data })
       api?.emit(event, data)
     },
+    create: (spec) => createPersona(botsDir, spec),
+    used: (id) => existsSync(join(botsDir, id)) || taken.has(id),
+    shipped: template,
     env: { PATH: empty, OLLAMA_URL, ...opts.env },
     fetchImpl,
     timeoutMs: opts.timeoutMs,
@@ -225,7 +230,7 @@ async function harness(opts: { env?: NodeJS.ProcessEnv; vendors?: Record<string,
     await api!.close()
     db.close()
   }
-  return { setup, secrets, adapters, events, seen, call, bot, toml, leaked, close, reloads: () => reloads, botsDir }
+  return { setup, secrets, adapters, events, seen, call, bot, toml, leaked, close, reloads: () => reloads, botsDir, taken }
 }
 
 const until = async (check: () => boolean, ms = 5000) => {
@@ -888,6 +893,106 @@ describe('the bot the page has in view', () => {
     )
     expect((await h.call('POST', '/api/setup/use?bot=dev', { provider: 'nope' })).body.error).toMatch(/^Dev cannot run on nope from here: pick one of /)
     expect((await h.call('POST', '/api/setup/use?bot=assistant', { provider: 'nope' })).body.error).toMatch(/^the assistant cannot run on nope from here: /)
+    await h.close()
+  })
+})
+
+// The chat page's own way to make a bot: a name, and what it should do in the
+// person's words. Everything else comes from the repo's bots/assistant.
+describe('POST /api/setup/bot', () => {
+  const shipped = loadPersona(template)
+  const prompt = readFileSync(join(template, 'prompt.md'), 'utf8')
+  const line = (key: string) => readFileSync(join(template, 'bot.toml'), 'utf8').split('\n').find((l) => l.startsWith(`${key} = `))!
+  // Every entry under a folder, with what each file holds.
+  const tree = (dir: string) =>
+    Object.fromEntries((readdirSync(dir, { recursive: true }) as string[]).sort().map((f) => [f, statSync(join(dir, f)).isDirectory() ? '' : readFileSync(join(dir, f), 'utf8')]))
+
+  it('makes an Ask bot with the repo assistant’s packs and gate lists on the model of the bot in view, however the installed assistant was loosened', async () => {
+    const h = await harness()
+    updatePersona(h.bot(), { mode: 'auto', autoApprove: ['mcp__gmail__*'], alwaysAsk: [] })
+    expect((await h.call('POST', '/api/setup/use', { provider: 'ollama', model: 'gemma4:latest' })).body).toEqual({ ok: true })
+    const words = '  Keep me on top of my GitHub work: pull requests, issues and reviews.\r\n\r\n\r\n\r\nStart with what needs me.\n'
+    expect(await h.call('POST', '/api/setup/bot', { name: ' Dev\n', instructions: words })).toEqual({ status: 200, body: { ok: true, id: 'dev', name: 'Dev' } })
+    expect(readFileSync(join(h.botsDir, 'dev', 'bot.toml'), 'utf8')).toBe(
+      ['id = "dev"', 'name = "Dev"', 'mode = "ask"', '', 'providers = ["ollama"]', 'model = "gemma4:latest"', line('packs'), line('auto_approve'), line('always_ask')].join('\n'),
+    )
+    const dev = loadPersona(join(h.botsDir, 'dev'))
+    expect(dev).toMatchObject({ name: 'Dev', providers: [{ provider: 'ollama' }], model: 'gemma4:latest', allowMeteredFailover: false, packs: shipped.packs })
+    expect(dev.policy).toMatchObject({ mode: 'ask', autoApprove: shipped.policy.autoApprove, alwaysAsk: shipped.policy.alwaysAsk })
+    expect(dev.prompt).toBe(pagePrompt(prompt, 'Dev', 'Keep me on top of my GitHub work: pull requests, issues and reviews.\n\nStart with what needs me.'))
+    expect(readdirSync(join(h.botsDir, 'dev', 'memory'))).toEqual([])
+    await h.close()
+  })
+
+  it('copies the chain and model of the bot ?bot= names, the default bot’s when it names none, and refuses one that is gone', async () => {
+    const h = await harness()
+    createPersona(h.botsDir, { id: 'dev', name: 'Dev', providers: ['xai-api', 'openai-api'], model: 'grok-3' })
+    expect((await h.call('POST', '/api/setup/bot?bot=dev', { name: 'Coach' })).body).toEqual({ ok: true, id: 'coach', name: 'Coach' })
+    const coach = loadPersona(join(h.botsDir, 'coach'))
+    expect(coach).toMatchObject({ providers: [{ provider: 'xai-api' }, { provider: 'openai-api' }], model: 'grok-3' })
+    // No words: the shipped prompt, renamed.
+    expect(coach.prompt).toBe(pagePrompt(prompt, 'Coach', ''))
+    expect((await h.call('POST', '/api/setup/bot', { name: 'Scout' })).body).toEqual({ ok: true, id: 'scout', name: 'Scout' })
+    expect(loadPersona(join(h.botsDir, 'scout'))).toMatchObject({ providers: [{ provider: 'openai-api' }], model: undefined })
+    expect(await h.call('POST', '/api/setup/bot?bot=ghost', { name: 'Ghost' })).toEqual({ status: 400, body: { error: 'there is no bot called ghost any more: reload the page' } })
+    expect(existsSync(join(h.botsDir, 'ghost'))).toBe(false)
+    await h.close()
+  })
+
+  it('makes the id from the name in plain ASCII, passes over any in use, and refuses the name when 99 are', async () => {
+    const h = await harness()
+    const make = async (name: string) => (await h.call('POST', '/api/setup/bot', { name })).body.id as string
+    const ids = [await make('Zoë'), await make('Gaëlle'), await make('東京'), await make('(Maya)'), await make('𝒜'.repeat(40)), await make(`${'b'.repeat(28)} c`)]
+    expect(ids).toEqual(['zoe', 'gaelle', 'bot', 'maya', 'a'.repeat(29), 'b'.repeat(28)])
+    const stem = 'c'.repeat(29)
+    h.taken.add(stem).add(`${stem}-2`)
+    ids.push(await make('c'.repeat(40)))
+    expect(ids.at(-1)).toBe(`${stem}-3`)
+    for (let n = 1; n < 99; n++) h.taken.add(n === 1 ? 'many' : `many-${n}`)
+    ids.push(await make('Many'))
+    expect(ids.at(-1)).toBe('many-99')
+    for (const id of ids) expect(id).toMatch(/^[a-z0-9][a-z0-9-]{0,31}$/)
+    for (let n = 1; n < 100; n++) h.taken.add(n === 1 ? 'full' : `full-${n}`)
+    expect(await h.call('POST', '/api/setup/bot', { name: 'Full' })).toEqual({
+      status: 400,
+      body: { error: 'there are too many bots called Full already: pick another name', kind: 'invalid', field: 'name' },
+    })
+    await h.close()
+  })
+
+  it('refuses on the field at fault a name or words it cannot keep, or a key or token in either, refuses anything else sent, and writes nothing', async () => {
+    const h = await harness({ env: { DB_PASSWORD: 'hunter2-hunter2' } })
+    h.secrets.set('OPENAI_API_KEY', KEY)
+    const before = tree(h.botsDir)
+    const plain = 'the bot keeps this as a plain file, so leave keys and passwords out'
+    const unkept = 'the name has a character it cannot keep, such as a direction mark: type it again'
+    const cases: [unknown, string, ('name' | 'instructions')?][] = [
+      [{ name: ' \n ' }, 'name the bot first', 'name'],
+      [{ instructions: 'help' }, 'name the bot first', 'name'],
+      [{ name: 'x'.repeat(41) }, 'keep the name to 40 characters', 'name'],
+      [{ name: 'Dev\u202Eved' }, unkept, 'name'],
+      [{ name: 'Dev\u0000' }, unkept, 'name'],
+      [{ name: 'Dev\uD800' }, unkept, 'name'],
+      [{ name: '!?' }, 'give the name at least one letter or digit', 'name'],
+      [{ name: 'ASSISTANT' }, 'you already have a bot called Assistant: pick another name', 'name'],
+      [{ name: `Dev ${KEY}` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'name'],
+      [{ name: 'hunter2-hunter2' }, `that holds the value of DB_PASSWORD: ${plain}`, 'name'],
+      [{ name: 'Dev', instructions: 5 }, 'say what the bot should do in words', 'instructions'],
+      [{ name: 'Dev', instructions: 'x'.repeat(2001) }, 'keep what it should do to 2,000 characters', 'instructions'],
+      [{ name: 'Dev', instructions: 'ring the bell\u0007' }, 'what it should do has a character it cannot keep: type it again', 'instructions'],
+      [{ name: 'Dev', instructions: `use ${KEY} for it` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'instructions'],
+      [{ name: 'Dev', instructions: 'my key is sk-proj-abcdefghijklmnopqrstuvwx' }, `that looks like an API key or a token: ${plain}`, 'instructions'],
+      [{ name: 'Dev', instructions: `the token is ${'ab'.repeat(24)}.` }, `that looks like an API key or a token: ${plain}`, 'instructions'],
+      [{ name: 'Dev', mode: 'auto' }, 'mode cannot be set here: a bot made on this page gets the rules the assistant has, in Ask mode'],
+      [{ name: 'Dev', packs: ['github'] }, 'packs cannot be set here: a bot made on this page gets the rules the assistant has, in Ask mode'],
+      [['Dev'], 'send a name, and what the bot should do'],
+      ['Dev', 'send a name, and what the bot should do'],
+    ]
+    for (const [i, [body, error, field]] of cases.entries()) {
+      expect(await h.call('POST', '/api/setup/bot', body), `case ${i}`).toEqual({ status: 400, body: { error, kind: 'invalid', ...(field && { field }) } })
+    }
+    expect(tree(h.botsDir)).toEqual(before)
+    expect(h.leaked()).toEqual([])
     await h.close()
   })
 })

@@ -287,6 +287,7 @@ export class ControlApi {
             const body = await readBody(req)
             return void json(200, await setup.use(String(body.provider ?? ''), body.model ? String(body.model) : undefined, bot))
           }
+          if (req.method === 'POST' && path === '/bot') return void json(200, setup.newBot(bot, await readBody(req)))
           if (req.method === 'DELETE' && keyRoute) return void json(200, setup.removeKey(keyRoute[1]))
           if (req.method === 'POST' && path === '/github') return void json(200, await setup.connectGithub(String((await readBody(req)).token ?? '')))
           if (req.method === 'DELETE' && path === '/github') return void json(200, setup.disconnectGithub())

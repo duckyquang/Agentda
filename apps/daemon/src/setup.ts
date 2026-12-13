@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { type Persona, type ProviderAdapter, type SecretStore, updatePersona } from '@agentda/core'
+import { loadPersona, type Persona, type PersonaPatch, type ProviderAdapter, type SecretStore, updatePersona } from '@agentda/core'
 import { checkGithub, checkGoogle, type Consent, PROVIDERS as OAUTH, parseGoogleClient, startConsent } from '@agentda/mcp-connectors'
 import { apiAdapter, ollamaModels, ollamaToolModels, PROVIDERS, type ProviderSpec, providerSpec } from '@agentda/provider-api'
 
@@ -36,6 +36,21 @@ function said(message: string): string {
   }
 }
 
+// What a key or a token looks like, for one pasted that this daemon has never
+// been given: OpenAI's, GitHub's, xAI's, Google's, Slack's, and the 48 hex
+// digits of Agentda's own control token.
+const KEY_SHAPED = /(^|[^\w-])(sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xai-\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|GOCSPX-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|[0-9a-f]{48})(?![\w-])/
+
+// A bot made on the page is the shipped assistant with another name and, if
+// the person gave any, their words as the second paragraph: after who it is,
+// before the rules. With no words it is the shipped prompt renamed.
+export function pagePrompt(shipped: string, name: string, words: string): string {
+  const lead = 'You are Assistant. '
+  const [first, ...rest] = shipped.split('\n\n')
+  if (!first.startsWith(lead)) throw new Error(`bots/assistant/prompt.md no longer starts with "${lead.trim()}"`)
+  return [`You are ${name}. ${first.slice(lead.length)}`, ...(words ? [`When they made you, they asked for this: ${words}`] : []), ...rest].join('\n\n')
+}
+
 export class Setup {
   // What the last live check found, per credential. A credential that changes
   // loses its result, so nothing here describes a key it was not run on.
@@ -57,6 +72,12 @@ export class Setup {
       // on the next turn.
       reload: () => void
       emit: (event: string, data: unknown) => void
+      // Makes a bot the way the panel's form does.
+      create: (spec: { id: string; name?: string } & PersonaPatch) => Persona
+      // Whether an id is taken, by a folder or by rows the database holds.
+      used: (id: string) => boolean
+      // The repo's bots/assistant, which a bot made on the page is copied from.
+      shipped: string
       env?: NodeJS.ProcessEnv
       fetchImpl?: typeof fetch
       timeoutMs?: number
@@ -375,6 +396,91 @@ export class Setup {
     updatePersona(p, { providers: [provider], model: model ?? null })
     this.changed(p.id)
     return { ok: true }
+  }
+
+  // Everything but the name and the words comes from the repo's bots/assistant,
+  // which is the bot that was measured: its packs, its gate lists, Ask mode.
+  // The model is the bot in view's. Everything is checked before anything is
+  // written, and nothing here waits, so a second submit meets the first's name.
+  newBot(from: string | undefined, body: unknown): { ok: true; id: string; name: string } {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw refuse('send a name, and what the bot should do', { kind: 'invalid' })
+    const extra = Object.keys(body).find((k) => k !== 'name' && k !== 'instructions')
+    if (extra) throw refuse(`${extra} cannot be set here: a bot made on this page gets the rules the assistant has, in Ask mode`, { kind: 'invalid' })
+    const base = this.bot(from, true)
+    if (!base) throw refuse('there is no bot to copy a model from: the bots folder is empty')
+    const { name: rawName, instructions } = body as { name?: unknown; instructions?: unknown }
+    const name = this.checkName(rawName)
+    const words = this.checkWords(instructions)
+    const shipped = loadPersona(this.deps.shipped)
+    const p = this.deps.create({
+      id: this.freeId(name),
+      name,
+      providers: base.providers.map((x) => x.provider),
+      ...(base.model && { model: base.model }),
+      packs: shipped.packs,
+      autoApprove: shipped.policy.autoApprove,
+      alwaysAsk: shipped.policy.alwaysAsk,
+      prompt: pagePrompt(shipped.prompt, name, words),
+    })
+    return { ok: true, id: p.id, name: p.name }
+  }
+
+  // The name goes into bot.toml, the page's heading and the prompt's first
+  // line, as typed but for its white space.
+  private checkName(raw: unknown): string {
+    const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'name' })
+    const name = (typeof raw === 'string' ? raw : '').trim().replace(/\s+/g, ' ')
+    if (!name) throw bad('name the bot first')
+    if ([...name].length > 40) throw bad('keep the name to 40 characters')
+    // A lone surrogate is a \uD8xx escape that TOML cannot read, and a
+    // direction mark makes the name read one way and be another.
+    if (/\p{Cs}|\p{Cc}|[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(name)) {
+      throw bad('the name has a character it cannot keep, such as a direction mark: type it again')
+    }
+    if (!/[\p{L}\p{N}]/u.test(name)) throw bad('give the name at least one letter or digit')
+    const same = this.deps.personas().find((p) => p.name.toLowerCase() === name.toLowerCase())
+    if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
+    this.noSecret(name, 'name')
+    return name
+  }
+
+  private checkWords(raw: unknown): string {
+    const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'instructions' })
+    if (raw !== undefined && typeof raw !== 'string') throw bad('say what the bot should do in words')
+    const words = (raw ?? '').replace(/\r\n/g, '\n').trim().replace(/\n{3,}/g, '\n\n')
+    if ([...words].length > 2000) throw bad('keep what it should do to 2,000 characters')
+    if (/\p{Cs}|(?![\n\t])\p{Cc}/u.test(words)) throw bad('what it should do has a character it cannot keep: type it again')
+    this.noSecret(words, 'instructions')
+    return words
+  }
+
+  // A bot's folder is plain files that the model reads on every turn, and
+  // secrets never go there. The message names the variable, never the value.
+  private noSecret(text: string, field: string): void {
+    // The rule index.ts uses to hide values in what it logs.
+    const hit = Object.entries(this.env()).find(([k, v]) => v && v.length >= 8 && /KEY|TOKEN|SECRET|PASS/.test(k) && text.includes(v))
+    if (hit) throw refuse(`that holds the value of ${hit[0]}: the bot keeps this as a plain file, so leave keys and passwords out`, { kind: 'invalid', field })
+    if (KEY_SHAPED.test(text)) throw refuse('that looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out', { kind: 'invalid', field })
+  }
+
+  // The folder and thread name: the name in plain ASCII, cut to 29 so "-99"
+  // still fits the 32 an id may have (persona.ts VALID_ID). An id the database
+  // still holds rows under is passed over, since archiving a bot clears none.
+  private freeId(name: string): string {
+    const stem =
+      name
+        .normalize('NFKD')
+        .replace(/\p{M}/gu, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 29)
+        .replace(/-+$/, '') || 'bot'
+    for (let n = 1; n < 100; n++) {
+      const id = n === 1 ? stem : `${stem}-${n}`
+      if (!this.deps.used(id)) return id
+    }
+    throw refuse(`there are too many bots called ${name} already: pick another name`, { kind: 'invalid', field: 'name' })
   }
 
   removeKey(provider: string): { ok: true } {

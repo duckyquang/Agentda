@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { accessSync, chmodSync, constants, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,6 +30,7 @@ import {
   openDb,
   Owners,
   type Persona,
+  type PersonaPatch,
   refuseReplayOnCodex,
   type Resolution,
   Scheduler,
@@ -293,7 +294,27 @@ const setup = new Setup({
     api.emit('bots', { changed: null })
   },
   emit: (event, data) => api?.emit(event, data),
+  create: makeBot,
+  // An archived bot leaves its thread, its sessions, its outside-content mark,
+  // its turn count and its audit rows under its id, and a new bot given that id
+  // would take all of them on.
+  used: (id) =>
+    existsSync(join(botsDir, id)) ||
+    !!db
+      .prepare(
+        'SELECT 1 FROM chat_messages WHERE bot = @id UNION ALL SELECT 1 FROM sessions WHERE bot = @id UNION ALL SELECT 1 FROM tainted_chats WHERE bot = @id UNION ALL SELECT 1 FROM turn_ledger WHERE bot = @id UNION ALL SELECT 1 FROM audit_log WHERE bot = @id LIMIT 1',
+      )
+      .get({ id }),
+  shipped: join(repoRoot, 'bots/assistant'),
 })
+
+// The one way a bot is made, from the panel's form or the chat page's.
+function makeBot(spec: { id: string; name?: string } & PersonaPatch): Persona {
+  const p = createPersona(botsDir, spec)
+  personas = readPersonas()
+  api.emit('bots', { changed: p.id })
+  return p
+}
 
 // Declared before anything below can start a turn.
 const turns = new Serial()
@@ -483,12 +504,7 @@ const api = new ControlApi({
     if (on) queue.denyAll('paused by the owner')
   },
   isPaused: () => paused,
-  createBot: (spec) => {
-    const p = createPersona(botsDir, spec)
-    personas = readPersonas()
-    api.emit('bots', { changed: p.id })
-    return p
-  },
+  createBot: makeBot,
   updateBot: (botId, patch) => {
     const p = personas.find((x) => x.id === botId)
     if (!p) throw new Error(`no bot named ${botId}`)

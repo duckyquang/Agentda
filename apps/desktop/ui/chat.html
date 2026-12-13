@@ -2343,8 +2343,9 @@ function localRow() {
       done.textContent = `Saved. ${botName(true)} uses ${model} now.`
       await refresh().catch(() => {})
     } catch (err) {
-      // A model that can't use tools is refused in words that name the bot.
-      if (err.status !== 401) problem(error, err, err.message.includes(st.assistant.name))
+      // A model that can't use tools is refused in words that name the bot:
+      // any but the default one, which they call the assistant.
+      if (err.status !== 401) problem(error, err, !st.assistant.default)
     } finally {
       use.disabled = false
       sync()
@@ -3335,6 +3336,9 @@ async function reload() {
     // daemon answered for the default bot. Its words and its thread go with
     // it, and the box has the default bot's back.
     if (status.assistant && status.assistant.id !== bot) {
+      // Only chosen, never drawn: picked from a row the picker still had, or
+      // gone before its thread came in, whatever view was opened meanwhile.
+      const chosen = drawn !== bot
       typed.delete(bot)
       bot = status.assistant.id
       keepBot(bot)
@@ -3347,8 +3351,7 @@ async function reload() {
         // question names the bot it was asked about, so it stays.
         drawerEl.close()
         if (view === 'setup') openChat()
-        // Gone from a row the picker still had, or from under the person.
-        announce(`${switching ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
+        announce(`${chosen ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
       }
     }
     statusSeq++
@@ -3378,10 +3381,12 @@ async function reload() {
     if (err.status === 401) return
     if (!routed) return void showGate(err.offline ? 'offline' : 'error', err.message)
     announce(err.message, true)
-    // A switch whose thread could not be read says so where the thread goes.
+    // A switch whose thread could not be read says so where the thread goes,
+    // once: read again on a reconnect and failed again, it replaces the last.
     if (drawn !== bot) {
       const retry = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
-      list.append(h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), retry)))
+      $('thread-failed')?.remove()
+      list.append(h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), retry)))
       // Begun from the New bot form, the switch shows the chat, as land() would.
       if (to && view !== 'chat') openChat()
       // Tried again from here, focus went with the note it replaced.

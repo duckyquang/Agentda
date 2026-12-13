@@ -2903,6 +2903,37 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       ])
     })
 
+    it('draws the markup in a refusal about the default bot, which calls it the assistant, whatever its name', async () => {
+      // A bot.toml with name = "" loads with its name blank. The page reads it
+      // once; the tests after this one get the name back.
+      state.name = ''
+      const read = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/setup')
+      api.emit('setup', { changed: 'assistant' })
+      await read
+      state.name = 'Assistant'
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        (route) =>
+          route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'gemma4:latest cannot use tools, and the assistant needs them to answer anything: pull one that can with `ollama pull gemma4`, then try again' }),
+          }),
+        { times: 1 },
+      )
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      const error = local.locator('.error:not([hidden])')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('code').count()]).toEqual([
+        'Gemma4:latest cannot use tools, and the assistant needs them to answer anything: pull one that can with ollama pull gemma4, then try again',
+        1,
+      ])
+    })
+
     it('takes the last bot’s cards, turn, hint and unsent line off the page as a switch starts, and sizes the box to the words put back', async () => {
       await add(persona('dev', 'Dev'))
       const input = page.locator('#input')
@@ -3034,13 +3065,27 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await form.isVisible(), await page.locator('#chat').isVisible(), await form.getByLabel('Name', { exact: true }).inputValue()]).toEqual([true, false, 'Half typed'])
     })
 
-    it('says in the thread when a bot’s thread could not be read, and reads it again when asked to or when that bot is chosen again', async () => {
+    it('names a bot removed after it was chosen and before its thread came, though the New bot form was opened meanwhile', async () => {
+      await add(persona('aria', 'Aria'))
+      const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await status.asked
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      await page.locator('#setup').getByRole('heading', { name: 'New bot', level: 1 }).waitFor()
+      remove('aria')
+      status.go()
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Aria')} was removed. This is ${iso('Assistant')}.`)
+    })
+
+    it('says in the thread when a bot’s thread could not be read, once, and reads it again when asked to, when the daemon comes back or when that bot is chosen again', async () => {
       log('bot', 'Dev’s own thread.', undefined, 'dev')
       await add(persona('dev', 'Dev'))
       await page.route(
         (url) => url.pathname === '/api/chat/dev',
         (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
-        { times: 2 },
+        { times: 3 },
       )
       await page.locator('#bot-switch').click()
       await row('dev').click()
@@ -3051,6 +3096,15 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Failed again: focus stays with the way to try once more.
       await page.locator('#list .note.bad button:focus').waitFor()
       expect(await failed.count()).toBe(1)
+
+      // Read again on the reconnect, and failed again: one note still, the new
+      // one, with focus on its button.
+      const last = await failed.elementHandle()
+      await api.close()
+      api = new ControlApi(deps)
+      expect(await api.listen(port)).toBe(port)
+      await expect.poll(() => last.evaluate((el) => el.isConnected), { timeout: 20_000 }).toBe(false)
+      expect([await failed.count(), await page.locator('#list .note.bad button:focus').count()]).toEqual([1, 1])
       await choose('dev')
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
     })

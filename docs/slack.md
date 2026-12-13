@@ -31,9 +31,10 @@ here because this is your own app in your own workspace — Agentda is not a Mar
 
 Anyone in your workspace can DM an installed app, and in a channel anyone can press a
 button. The approval story is "a specific human said yes", so the bridge checks the sender
-of every message and, above all, of every button press against the paired owner list. An
-unpaired user's message is dropped and logged; their button press is refused with an
-ephemeral note and leaves the approval open.
+of every message and, above all, of every button press against the paired list: anyone
+paired may talk, but only an owner's or an approver's press answers a card
+([teams](teams.md)). An unpaired user's message is dropped and logged. A press from them,
+or from a member, is refused with an ephemeral note, and the card keeps its buttons.
 
 Pairing is per platform. Being the owner on Telegram does not make you the owner on Slack —
 they are different account systems and the daemon has no way to know they are the same

@@ -328,6 +328,9 @@ pnpm daemon
 
 Now it also prints a **pairing code**. DM that code to your bot on Telegram. Until you do,
 the bot answers nobody: bot usernames are public, and "a human approved" has to mean *you*.
+To let someone else in later, send `/invite member` (or `approver`, or `owner`) to the bot
+in a private chat and pass the code on: it works once, on that platform, for 24 hours. What
+each role may do is in [teams](teams.md).
 
 Then message it. Ask it something, or tell it to remember a fact and ask again tomorrow.
 
@@ -353,20 +356,23 @@ shows in that bot's own thread, and names that card to the daemon by its id. Wit
 shown there, what you type or say goes to the bot as a message. The daemon does the same
 with any recording that names no card, so a yes in one never answers a card. A recording
 you stop after opening another bot also goes as a message, to the bot you started it in.
-What the mic heard shows in the thread once, as "🎤 …", where the daemon took it: above
-the card's note when it answered one. If the card was answered, ran out of time or was
+What the mic heard shows in the thread once, as "🎤 …", where the daemon took it: above the
+card's note when it answered one. If the card was answered, ran out of time or was
 withdrawn on the way, the answer is not used: the daemon's reason shows in the thread,
-after what the mic heard, and typed words go back in the box unless another bot is open
-or you have typed something new. A recording in which nothing was heard
-([Voice notes](#voice-notes) says what counts), or one that can't be transcribed, is not
-sent, and the thread says why.
+after what the mic heard, and typed words go back in the box, and out of the thread,
+unless another bot is open or you have typed something new. A recording in which nothing
+was heard ([Voice notes](#voice-notes) says what counts), or one that can't be
+transcribed, is not sent, and the thread says why.
 
 If the panel can't reach Agentda, it says "Agentda is not answering. Check that it is
-still running, then try again.": in the thread for typed words and recordings, in place
-of a view it couldn't read, such as Audit, and in an alert for anything else, such as
-Approve or Save. Typed words, a post to a room included, go back in the box, and a card
-stays open to be answered again. Meanwhile the panel keeps showing what it last read, and
-its bots, cards and rooms catch up within 15 seconds of Agentda coming back.
+still running, then try again.": in the thread for typed words and recordings, in the room
+for a post to one, in place of a view it couldn't read, such as Audit, and in an alert for
+anything else, such as Approve or Save. Typed words go back in the box and out of the
+thread, unless another bot is open or you have typed something new, when they stay in the
+thread above the reason. A post to a room goes back in the box the same way, or stays in
+the room above the reason, and a card stays open to be answered again. Meanwhile the panel
+keeps showing what it last read, and its bots, cards and rooms catch up within 15 seconds
+of Agentda coming back.
 
 The API behind both pages answers on loopback only, and only with the token, but for the
 route where the chat page trades `--open`'s one-time ticket for it. The token
@@ -385,7 +391,17 @@ token, the panel forgets it and opens the chat page, which says which link to op
 | `/resume` | bots use their own modes again |
 | `/audit` | last 15 gate decisions |
 | `/routines` | scheduled routines |
+| `/triggers` | webhooks and watches |
 | `/reload` | re-read the bot folders after editing them |
+| `/help` | the commands |
+| `/room …` | list rooms, join one, or post to one |
+| `/invite [member\|approver\|owner]` | a code for one more person, good once for 24 hours; ask in a private chat |
+| `/members` | who is paired here, and as what; ask in a private chat |
+| `/record <bot> <url>`, `/stop-recording <bot> <name>` | record a routine by doing it once |
+
+Members may run `/bots`, `/new`, `/help` and `/room`; approvers also `/mode <bot> ask`,
+`/pause`, `/audit`, `/routines` and `/triggers`; the rest, and `/mode <bot> auto`, are an
+owner's ([teams](teams.md#who-may-run-which-command)).
 
 You can also just answer an approval card by typing at it: `yes`, `no`, or
 `approve but use the other address`. An amendment is passed to the bot as the reason its
@@ -405,8 +421,9 @@ every action, budgets still apply, tool grants still apply, and the bot's always
 Ask instantly.
 
 One more thing asks in Auto: outside content. Once a conversation has read an email, an
-issue or a web page, or a trigger (a webhook or a watched folder) has run a turn in it,
-every call there asks unless it is on the bot's auto-approve list, and the card says why.
+issue or a web page, a trigger (a webhook or a watched folder) has run a turn in it, or a
+paired member who may not approve or a forwarded message has written in it, every call
+there asks unless it is on the bot's auto-approve list, and the card says why.
 That lasts until you start the conversation over, with Start new chat on the chat page or
 `/new` in a bridge chat. Work a bot hands on from such a turn asks too, and so do the room
 members who speak after one of them has read something, and every member while the room's

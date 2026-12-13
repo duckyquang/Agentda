@@ -89,7 +89,9 @@ the room starts as if it had read it, so its writes ask in Auto too, in every la
 discussion and from every chat. Read the note, and if it is fine, delete the mark from
 `board.md` by hand: that is how you say you have checked it. Then start the room's
 conversation over (see below): every member turn while the mark was there marked that
-member's conversation in the room's chat, and it keeps asking until it starts over. Notes
+member's conversation in the room's chat, and it keeps asking until it starts over. Do it
+in that order: while the note keeps its mark, each member's next turn in the room marks its
+new conversation again. Notes
 pinned before 2026-12-10 carry no mark whatever they came from, so read a board from before
 then yourself.
 
@@ -110,6 +112,12 @@ marked in the room's chat too, until it starts over: `/new` in a bridge chat, or
 conversation" link on the room in the control panel. Neither works while a discussion is
 going on there: `/new` answers that a reply is still in progress, and the link only shows
 while the room is not discussing.
+
+A message to a room from someone paired who may not approve, or a forwarded one, marks every
+member's conversation in the chat it came from before it is posted. It is turned away while
+the room is discussing in another chat, or while it is discussing here and another room is
+discussing too, since the daemon cannot then tell which chat each discussion is in
+([teams](teams.md#what-a-member-says-counts-as-outside-content)).
 
 ## Using a room
 
@@ -139,7 +147,8 @@ REST API (control token required): `GET /api/rooms`, `POST /api/rooms` (create),
 `GET /api/rooms/<id>/messages`, `GET /api/rooms/<id>/board`, `POST /api/rooms/<id>/post`,
 `POST /api/rooms/<id>/stop`, `POST /api/rooms/<id>/new` (start the panel's conversation
 with the room over: its members forget that chat, and what was read in it stops making
-their writes ask; refused with a 400 while the room is talking). The event stream sends
+their writes ask; refused with a 400 while the room is talking, or while another turn in
+its chat, or work handed on there, has not finished). The event stream sends
 `room` (each new message) and `rooms` (a room started, finished or changed).
 
 ## Evidence

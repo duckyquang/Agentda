@@ -48,6 +48,10 @@ someone gets is decided before they ever use it. They send that code to the bot 
 their own account. A code works once, only on the platform where it was asked for, and only
 for 24 hours. It can be used while other people are paired: that is what it is for.
 
+Ask for an invite, and for `/members`, in a private chat with the bot. The answer goes to the
+chat the command came from, where anyone who can read it could use the code first or see who
+is paired, so in a group or a channel the bot says to ask in private instead.
+
 The code the daemon prints at startup is not an invite. It pairs the first person on a
 platform, and once anyone there is paired it lets nobody else in. Codes made before invites
 had an expiry keep that rule too.
@@ -63,10 +67,15 @@ person.
 ## What a member says counts as outside content
 
 A member's message reaches the bots like anyone's, but nobody who may approve stands behind
-its words. So the turn it starts runs as if outside content had reached it: its writes ask
-for an owner's or an approver's tap, even in Auto, and the card says why. The conversation is
-marked too, so the writes after it keep asking until a new conversation starts (`/new` in
-chat, Start new chat in the app).
+its words. So the turn it starts runs as if outside content had reached it: its writes ask,
+even in Auto, and the card says why. The conversation is marked too, so the writes after it
+keep asking until a new conversation starts (`/new` in chat, Start new chat in the app).
+
+The card goes where every card goes: to the chat the turn runs in and to the desktop app. In
+a member's private chat with the bot, that is a chat where nobody's tap counts, so the card
+can be answered only in the desktop app, and nobody answering it means no when the approval
+timeout runs out (30 minutes unless `AGENTDA_APPROVAL_TIMEOUT_MS` says otherwise). In a group,
+an owner or an approver in it can answer.
 
 In a chat bound to a room, or with `/room <id> <message>`, the message goes to the whole room,
 so every room member's conversation in that chat is marked before it is posted. A room already
@@ -94,7 +103,10 @@ after a restart. The bot's routines and triggers post there.
 
 Until a bot has one, its routines and triggers post in its own desktop thread instead. They
 post there too while the bridge the home chat is on is not running, and once the person it is
-with may no longer approve.
+with may no longer approve. A home chat is checked against rooms only when it is set: if that
+private chat is later bound to a room with `/room join`, the routines still post there, where
+every message goes to the whole room, until an owner or an approver talks to the bot in
+another private chat.
 
 ## The audit log answers "who"
 
@@ -108,8 +120,9 @@ attributing those to somebody would be a lie.
 
 ## What this does not do yet
 
-- **Routing.** Every approver sees every card. Sending a particular bot's approvals to a
-  particular person is not built.
+- **Routing.** A card goes to the desktop app and to one chat: the one its turn runs in, or
+  for a turn in the app, the bridge chat the bot last spoke in. Approvers elsewhere don't see
+  it, and sending a particular bot's approvals to a particular person is not built.
 - **Per-bot roles.** A role is for the whole daemon, not per bot.
 - **Removing someone.** There is no command to unpair a person or change their role.
 - **Editing rights.** Roles gate the commands above and the approval cards, not editing

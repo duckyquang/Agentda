@@ -366,8 +366,17 @@ plus the counts in [docs/connectors.md](docs/connectors.md).
 > wasn't empty kept all three clouds'), and `CODEX_*` for `codex`, which doesn't read
 > `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK`
 > still get through; `GITHUB_TOKEN` and `GH_TOKEN` don't, so `gh` in a bot's shell uses
-> its own login. It goes by name only, so a secret under a harmless name, such as a
-> `DATABASE_URL` with a password in it, still gets through. Neither CLI is installed here,
+> its own login. Until 2026-12-13 it went by name only, so a secret under a harmless
+> name, such as a `DATABASE_URL` with a password in it, got through. Since then a value
+> with a password in a URL comes off under any name, except `HTTP_PROXY`, `HTTPS_PROXY`,
+> `ALL_PROXY` and git's `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. A package index
+> or registry (`PIP_INDEX_URL`, `NPM_CONFIG_REGISTRY`, `GOPROXY` and the like) keeps its
+> URL with the user and password cut out, so pip, npm and go don't turn to their public
+> index. The names that look like secrets now take `PGPASSWORD`, `MYSQL_PWD`, `SSHPASS`
+> and a `_PAT` ending too. Past that it still goes by name, so a token under a harmless
+> name still gets through. To reverse just the 2026-12-13 part: take `URL_PASSWORD` and
+> the three after it out of `cliEnv`, and the new names out of `SECRET`, in
+> `packages/core/src/cli-env.ts`. Neither CLI is installed here,
 > so it has run only against stand-ins: when you reinstall one, tell me and I'll run
 > `pnpm canary` on it, and a turn that completes shows the login survived. To reverse:
 > have `claudeEnv()` (`packages/provider-claude/src/index.ts`) and `codexEnv()`
@@ -685,7 +694,8 @@ longer limit means a server that hangs holds the turn longer.
 > **Decided (2026-12-10): 11 minutes.** A tool call on an API key or Ollama now gets 11
 > minutes, a minute past the longest a shipped tool runs on its own clock (`bash`, up to
 > 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says when it's set to a whole
-> number above 0 in digits (since 2026-12-12; any other value gets 11 minutes). A call still
+> number above 0 in digits (since 2026-12-12; any other value gets 11 minutes), or since
+> 2026-12-13 in digits with an exponent, such as `1e6`. A call still
 > going then comes back to the model as `Tool failed: no answer within 11 minutes; what it
 > started may still be running, so check before you run it again.` The cost is the one
 > above: a server that hangs holds its bot's turn for up to 11 minutes a call. To reverse:
@@ -729,11 +739,13 @@ to the code server and on to its git, with a test.
 > `GIT_SSH`, when it has them, to the code server, which gives them to `git push` alone;
 > `bash` and the other git commands get neither. Whatever the push runs gets them too,
 > though: the ssh command itself, whose errors can quote it whole, the repository's
-> `pre-push` hook, and any program its `.git/config` names for a push, which the bot can
-> change with its file tools. What those print goes back to the model, so a password in
-> `GIT_SSH_COMMAND` (`sshpass -p …`) can reach it. [docs/coding.md](docs/coding.md) says to
-> keep keys in the ssh agent and per-host settings in `~/.ssh/config` instead. It's tested
-> with a stand-in ssh and a local bare repository, not against a real remote. To reverse: take the two names out of
+> `pre-push` and `reference-transaction` hooks, and any program its `.git/config` names
+> for a push, such as a `credential.helper` or `core.askPass` for an http(s) remote. The
+> bot can change that file with its file tools. What those print goes back to the model,
+> so a password in `GIT_SSH_COMMAND` (`sshpass -p …`) can reach it.
+> [docs/coding.md](docs/coding.md) says to keep keys in the ssh agent and per-host
+> settings in `~/.ssh/config` instead. It's tested with a stand-in ssh and a local bare
+> repository, not against a real remote. To reverse: take the two names out of
 > `git_push()` in `packages/mcp-code/src/tools.ts` and out of the code server's entry in
 > `apps/daemon/src/servers.ts`.
 

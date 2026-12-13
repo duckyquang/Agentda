@@ -148,13 +148,14 @@ are still missing. The gate rules apply without change:
 
 `write` means data the account can write to, which is not always the person's own.
 `gdrive` `file_create` and `folder_create` take a `parentId`, `onedrive` `folder_create` a
-parent folder, and `gcalendar` `event_quick_add` a `calendarId`, and any of them can name a
-folder or calendar someone else shared. So in Auto a write asks once outside content has
-reached the conversation: after the bot has read an email, an issue or a page there, or a
-trigger (a webhook or a watched folder) has run a turn there, every write asks, with a card
-that says why, until the conversation starts over (Start new chat, `/new`). An email asking for a file in someone
-else's folder gets a card. The assistant stays in Ask anyway, and its `always_ask` list
-makes every GitHub and Google tool that isn't a read ask, in Auto too.
+parent folder, and `gcalendar` `event_quick_add` a `calendarId`, and any of them can name
+a folder or calendar someone else shared. So in Auto a write asks once outside content has
+reached the conversation: after the bot has read an email, an issue or a page there, a
+trigger (a webhook or a watched folder) has run a turn there, or a member who may not
+approve or a forwarded message has written there, every write asks, with a card that says
+why, until the conversation starts over (Start new chat, `/new`). An email asking for a
+file in someone else's folder gets a card. The assistant stays in Ask anyway, and its
+`always_ask` list makes every GitHub and Google tool that isn't a read ask, in Auto too.
 
 Responses from services that carry other people's text (mail, chat, tickets, web pages)
 are marked untrusted. After a bot reads them, its memory writes are flagged, as they are
@@ -188,7 +189,8 @@ Node's own `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1` is 
 2026-12-10 that one is handed over too when it is set, but a connector behind a proxy has
 still not been tried. A bot on the `claude` CLI is different: the CLI starts the servers,
 with its own environment. Since 2026-12-10 that is the daemon's without the names that look
-like secrets and the variables Agentda reads for a service, so no other connector's
+like secrets, values with a password in a URL (since 2026-12-13) and the variables Agentda
+reads for a service, so no other connector's
 credentials either, but with Claude's own login in it
 ([packs](packs.md#what-a-packs-server-is-handed)). That hasn't run against a real `claude`
 yet. Codex bots get no connectors, since they get no packs.

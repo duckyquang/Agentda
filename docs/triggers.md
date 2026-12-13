@@ -46,12 +46,14 @@ memory writes after it are flagged the same way as after reading web pages or em
 in Auto every write it makes asks first. A triggered bot in Auto waits on a card for each
 one, and one nobody answers is denied at the approval timeout.
 
-The turn runs in the chat the bot last spoke in, or its desktop chat if it has none, and
-what it read stays in that conversation: a CLI resumes the chat's session and saves the
-event into it, and in the bot's desktop chat an API provider is later sent the reply. So the turn marks the
-conversation, and from then on the bot's writes there ask in Auto too, yours included,
-until it starts over (Start new chat in the app, `/new` in a bridge chat). A bot it hands
-work to asks for that work's writes as well.
+The turn runs in the bot's home chat, the private chat on a chat bridge where an owner or
+an approver last talked to it ([teams](teams.md#where-routines-and-triggers-post)), or in
+its desktop chat while it has none, that bridge is not running, or the person it is with
+may no longer approve, and what it read stays in that conversation: a CLI resumes the
+chat's session and saves the event into it, and in the bot's desktop chat an API provider
+is later sent the reply. So the turn marks the conversation, and from then on the bot's
+writes there ask in Auto too, yours included, until it starts over (Start new chat in the
+app, `/new` in a bridge chat). A bot it hands work to asks for that work's writes as well.
 
 ## Watches
 
@@ -64,4 +66,6 @@ are listed in the prompt. Watches are re-synced on `/reload`.
 `packages/core/test/triggers.test.ts` (T1, T2, T4) and `apps/daemon/test/api.test.ts` (T3).
 [`docs/evidence/triggers-live.md`](evidence/triggers-live.md): a live run on the `claude`
 CLI (2026-12-08) where a GitHub-signed webhook and a dropped file each started a turn, and
-an unsigned webhook got a 401.
+an unsigned webhook got a 401. `apps/daemon/test/thread-live.test.ts` runs a webhook and a
+dropped file through the daemon on a stand-in model: a write in either one's turn asks in
+Auto, and a webhook's mark stays on the conversation until it is started over.

@@ -98,6 +98,12 @@ chain still saves the key; only the switch to it is refused. Inline tables, as i
 `providers = [{ provider = "ollama", metered = true }]`, load the same way, but any save
 from the control panel writes them back as plain names, and the `metered` marks are lost.
 
+The check knows a `[[providers]]` header however it is spaced, quoted or indented. A chain
+written another way, with an escape in the key such as `[["provid\u0065rs"]]`, or on one
+line with the key in quotes, `"providers" = [...]`, gets every save that sends a chain
+refused, the panel's Save included, since writing the chain would leave the file unable to
+load. The error names the `bot.toml` to change by hand.
+
 ## API-key providers
 
 `openai-api`, `anthropic-api`, `gemini-api`, `xai-api` and `ollama` run through Agentda's
@@ -144,8 +150,8 @@ How the loop behaves, the same for all five:
   it has to stay above the approval window, 30 minutes by default, or the CLI drops a
   card someone is still deciding on. Claude's docs say it reads any scientific notation,
   such as `1.8e6`, and digit separators, such as `64_000`. This loop takes an exponent
-  only after a whole number, as in `1e6`, and no separators, so a value in plain digits
-  is the one both read the same.
+  only after a whole number, as in `1e6`, and no separators, so a whole number of 1000 or
+  more, in plain digits or as in `1e6`, is read the same by both.
 - Text streams as the model writes it. In a bot's own thread on the chat page, the last 40
   messages, up to 24,000 characters (6,000 for Ollama), are sent again with each turn,
   since these providers keep no session. A turn from a chat bridge or a webhook gets none.
@@ -174,7 +180,8 @@ How the loop behaves, the same for all five:
   provider picked in `/etc/codex/config.toml` or a managed configuration still applies.
   Its key in the environment, an `env_key` such as `AZURE_OPENAI_API_KEY`, or the
   `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` that Codex's Bedrock provider reads,
-  comes off like any other secret, so that provider can't sign in.
+  comes off like any other secret, so that provider can't sign in with a key from the
+  environment (Bedrock still finds credentials under `~/.aws`, since `HOME` stays).
 
 A provider is registered as soon as it has a key from either place, without a restart. If
 both have one, the page's wins. A bot that names a provider with no key fails with

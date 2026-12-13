@@ -35,7 +35,8 @@ accounts and keeping other people's keys on a server, which the MVP does not nee
   value exactly as it reads one from the shell.
 - Values reach code through `env()` and are never copied into `process.env`. Child
   processes inherit `process.env`, and the vendor CLIs get it through `cliEnv`, which
-  tells a secret by its name only. A key should reach only the code that asked for it, so
+  tells a secret by its name, or by a password in a URL. A key should reach only the code
+  that asked for it, so
   keeping it out of `process.env` still matters.
 - A stored value wins over the same name in the environment: it is what the person
   entered on the page, and a variable left in the shell may be one they forgot.
@@ -138,9 +139,10 @@ reads. A connector gets its credentials and the optional variables its spec read
 pack its `env_required` and `env_optional`, and Agentda's own servers what
 `apps/daemon/src/servers.ts` lists for each, each variable only when it is set. The code
 server gets `SSH_AUTH_SOCK`, `GIT_SSH_COMMAND` and `GIT_SSH`, and hands them to `git push`
-alone, though whatever that push runs sees them too, the repository's `pre-push` hook and a
-program its own `.git/config` names included, and what it prints goes back to the model
-([coding](../coding.md)). The desktop server gets the Docker variables and `XDG_RUNTIME_DIR`, where rootless
+alone, though whatever that push runs sees them too: its ssh command, the repository's
+`pre-push` and `reference-transaction` hooks, and any program its `.git/config` names for
+a push. What those print goes back to the model ([coding](../coding.md)). The desktop
+server gets the Docker variables and `XDG_RUNTIME_DIR`, where rootless
 Docker and Podman keep their socket. The browser
 server gets `PLAYWRIGHT_BROWSERS_PATH`, `XDG_CACHE_HOME`, and the display variables of X11
 and Wayland (`DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`). None of these
@@ -160,7 +162,8 @@ has been tried on a Wayland-only desktop or with rootless Docker or Podman.
 - Since 2026-12-10 the vendor CLIs (`claude`, `codex`) start without names that look like
   secrets and without the variables Agentda reads for a service, and keep their own login
   (`packages/core/src/cli-env.ts`). That is a strip list, not the allowlist, and it goes
-  by name only. It hasn't run against a real CLI.
+  by name, and by value only for a password in a URL (since 2026-12-13; a package index
+  keeps its URL without the password). It hasn't run against a real CLI.
 - A pack whose server reads a variable it does not declare gets nothing under the API
   loop. Pack authors list such variables in `env_optional` ([packs](../packs.md)).
 - Node's `fetch` ignores the proxy variables unless `NODE_USE_ENV_PROXY=1`. That one is on

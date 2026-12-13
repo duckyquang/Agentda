@@ -47,11 +47,12 @@ scope = ["~/code/my-project"]   # the first scope entry is the workspace root
   or `GIT_SSH`), so a push goes the way it would from your own terminal. Whatever the push
   runs gets them too, and what it prints comes back to the model. That includes your ssh
   command, whose errors can quote it whole, the repository's `pre-push` and
-  `reference-transaction` hooks, and any program its `.git/config` names for a push: a
-  remote's `receivepack`, an `ext::` remote, or `core.sshCommand` when `GIT_SSH_COMMAND`
-  isn't set. The bot can rewrite that file, or a hook that's already there, with its file
-  tools, and what it puts there can use your ssh agent while it runs. So keep passwords out
-  of `GIT_SSH_COMMAND` (no `sshpass -p`): keep keys in the agent, and per-host settings in
+  `reference-transaction` hooks, and any program its `.git/config` names for a push, such
+  as a remote's `receivepack`, an `ext::` remote, a `credential.helper` or `core.askPass`
+  for an http(s) remote, or `core.sshCommand` when `GIT_SSH_COMMAND` isn't set. The bot
+  can rewrite that file, or a hook that's already there, with its file tools, and what it
+  puts there can use your ssh agent while it runs. So keep passwords out of
+  `GIT_SSH_COMMAND` (no `sshpass -p`): keep keys in the agent, and per-host settings in
   `~/.ssh/config`.
 
 State (read hashes, checkpoints, todos) lives in `<bot>/code-state/`.

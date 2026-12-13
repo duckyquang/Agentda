@@ -149,16 +149,21 @@ of its own. The folder is meant to be shared, so a secret doesn't go in the file
 never puts those in its environment. Only values in `env` are filled in, since `args` are
 on the process list for anyone on the machine to read, and only in that form: `$NAME` and
 `${NAME:-default}` are left as written. A variable that isn't set stops the turn before
-it starts, with an error that names the server and the variable.
+it starts, with an error that names the server and the variable. On `claude`, what is left
+as written is filled in by the CLI from its own environment, which has none of the
+daemon's secrets (Claude's docs say it fills `${NAME}` and `${NAME:-default}` in a server's
+`command`, `args`, `env`, `url` and `headers`), so `${TOKEN:-}` hands the server an empty
+token. A remote server's `url` and `headers` aren't filled in here at all, so a token it
+needs has to be written in the file.
 
 The value is written in one place: the turn's own copy of the file, in a folder made for
 the turn and removed when it ends. Only your user account can read it (`0600`), which
 still lets any command the turn runs read it, as it can a pack's credentials in the same
-file. A turn on the `claude` CLI still running when the daemon stops leaves its folder
-behind, since the CLI may still call the gate hook kept there. The server gets its `env`
+file. A turn on the `claude` or `codex` CLI still running when the daemon stops leaves its
+folder behind, since the CLI may still be using what is in it. The server gets its `env`
 on top of what any server is handed (above): the CLI's environment on `claude`, the
-machine's settings on an API provider or Ollama. Codex bots run no servers, but a
-variable that isn't set stops their turn too.
+machine's settings on an API provider or Ollama. Codex bots and replayed routines run no
+servers, but a variable that isn't set stops their turns too.
 
 ## Codex
 

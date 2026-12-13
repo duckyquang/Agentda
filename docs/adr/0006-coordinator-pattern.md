@@ -70,13 +70,16 @@ is blocked only on a provider this machine does not have
   after it on the task asks for its writes, the synthesis included, even in Auto. The card
   says so. (Added 2026-12-10, with the gate rule in ADR 0001.) Every turn on a marked task
   is marked too, as is every turn queued while it is marked, however long that turn waits
-  in its bot's queue. The task stays marked until a day goes by with no marked turn on it,
-  so the mark lasts as long as the work does unless the work pauses for a day. The marks
+  in its bot's queue. The task stays marked until a day goes by with no marked turn on it.
+  The day still runs while a turn waits, so a turn queued after it has passed starts
+  unmarked: a parallel room queues every member's turn at once and its lead's conclusion
+  only after the last of them ends, and a member that sits out a weekend behind a card can
+  let the lead conclude unmarked. That is not fixed yet. The marks
   are kept in memory, as is the work they guard: a restart drops queued turns and running
   discussions too, and every task gets a new id when its work starts. (Added 2026-12-12.
   Until then only the newest 500 marked tasks were kept, so a specialist that waited its
   turn while 500 other marked turns ended, webhook turns for example, wrote unasked. Until
-  2026-12-13 the day ran on while a turn waited in its bot's queue, so a specialist queued
+  2026-12-13 a turn read its task's mark only when it started, so a specialist queued
   behind a card that sat out a weekend on a sleeping laptop could start unmarked and write
   unasked.)
 - One improvement came straight out of the runs and applies to every bot: handoff lines

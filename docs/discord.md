@@ -36,8 +36,9 @@ you make for yourself.
 
 Buttons are `deferUpdate` first, then the message is edited — Discord gives an interaction
 three seconds, and Agentda's own settle is in-process, so the ack is honest rather than a
-placeholder. A press from anyone who is not the paired owner is refused with an ephemeral
-reply and leaves the approval open. Typing `yes`, `no`, or `approve but …` at the card
+placeholder. A press from anyone who may not approve (anyone but a paired owner or
+approver, see [teams](teams.md)) is refused with an ephemeral reply, and the card keeps its
+buttons. Typing `yes`, `no`, or `approve but …` at the card
 works exactly as it does on Telegram and Slack.
 
 ## Status

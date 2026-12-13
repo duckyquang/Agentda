@@ -137,3 +137,22 @@ deny / allow / timeout-to-deny end to end against the real binary.
   whatever happens. Tested with stand-in providers, a faked clock and a database built
   with the old schema (`packages/core/test/runner.test.ts`, `store.test.ts`); not run on
   the real `claude` or `codex` CLI.
+- **2026-12-13: a queued turn keeps its task's mark.** A turn reads its task's mark when
+  it is queued, not when it starts, so a specialist that waits behind a card in its bot's
+  queue for more than a day still starts marked. A turn queued after the day has passed
+  still starts unmarked. A parallel room queues every member's turn at once and its
+  lead's conclusion only after the last of them ends, so a member that sits out a weekend
+  behind a card can let the lead conclude unmarked. The runner's half is tested
+  (`packages/core/test/runner.test.ts`); the daemon's was run with a test-only clock and
+  has no shipped test yet, and the parallel room is not fixed.
+- **2026-12-13: and by who wrote what started it.** A chat message from someone paired
+  whose taps do not count (a member), and any forwarded message whoever forwards it,
+  starts its turn marked (`OUTSIDE.member`, `OUTSIDE.forwarded`), so it marks its
+  conversation the way a webhook turn does. A forward is never a command or an answer to
+  a card. Sent to a room, either one marks every member's conversation in that chat
+  before it is posted, and it is turned away while the room is discussing in another
+  chat, or while it is discussing here and another room is discussing too. Tested in
+  `packages/core/test/bridge.test.ts` and in the Telegram, Slack and Discord bridge tests
+  with made-up updates. The daemon's side (passing the reason to the runner, marking room
+  members, turning a message away) is covered by reading only, and none of it has run
+  against a real platform account.

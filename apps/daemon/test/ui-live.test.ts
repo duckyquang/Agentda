@@ -1118,6 +1118,41 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(await page.locator('#title').textContent()).toBe('scout')
   })
 
+  // While a picked bot's settings were read, the bot before it stayed on
+  // screen, and Save and Archive there acted on the new one. A script opened
+  // with Read it stayed open too, for its review to be posted to the new bot.
+  it('leaves nothing of the bot before on screen once another is picked', async () => {
+    holdState()
+    await cut('**/api/rooms')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click('[data-view="settings"]')
+    await expect.poll(prompt).toBe('You are chief.')
+    let asking!: () => void
+    const asked = new Promise<void>((r) => (asking = r))
+    let release!: () => void
+    const held = new Promise<void>((r) => (release = r))
+    const hold = async (route: Route) => {
+      asking()
+      await held
+      await route.continue()
+    }
+    await page.route('**/api/bots/scout', hold)
+    onTestFinished(() => page.unroute('**/api/bots/scout', hold))
+    await page.locator('.bot', { hasText: 'scout' }).click()
+    await asked
+    expect(await page.locator('#e-save, #e-archive').count()).toBe(0)
+    release()
+    await expect.poll(prompt).toBe('You are scout.')
+
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click('[data-view="routines"]')
+    await page.click('[data-review="pay"]')
+    await page.waitForSelector('#r-src')
+    await page.locator('.bot', { hasText: 'scout' }).click()
+    await page.locator('#view td', { hasText: 'digest' }).waitFor({ timeout: 5_000 })
+    expect(await page.locator('#r-src').count()).toBe(0)
+  })
+
   it('records a routine and refuses to let it run until it has been read', async () => {
     await page.locator('.bot', { hasText: 'Chief' }).click()
     await page.click('[data-view="record"]')

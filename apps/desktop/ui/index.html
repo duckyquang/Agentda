@@ -224,10 +224,14 @@ function renderBots() {
       </div></div>`
   }).join('') || '<div class="empty">No bots yet.</div>'
   for (const node of document.querySelectorAll('.bot')) {
-    // Both views draw from the bot's settings, so they are read before either is drawn.
+    // Drawn at once, so nothing of the bot before stays on screen for Save,
+    // Archive or a script's review to act on the new one. Both views draw from
+    // the bot's settings, so they are drawn again once those are read.
     node.onclick = async () => {
-      currentRoom = null; current = node.dataset.id; detail = null; editingNew = false
-      if (view === 'settings' || view === 'routines') await loadDetail()
+      currentRoom = null; current = node.dataset.id; detail = null; editingNew = false; reviewing = null
+      render()
+      if (view !== 'settings' && view !== 'routines') return
+      await loadDetail()
       render()
     }
   }
@@ -397,9 +401,9 @@ async function renderRoutines() {
   const { rows, error } = await api(`/api/routines${current ? `?bot=${encodeURIComponent(current)}` : ''}`)
   // The bot's own routines come from its settings, which may not have been read either.
   if (error || detail?.error) return void (el('view').innerHTML = `<div class="empty">${esc(error || detail.error)}</div>`)
-  const defined = (detail && detail.routines) || []
+  const defined = detail ? detail.routines || [] : null
   el('view').innerHTML =
-    (defined.length
+    (!defined ? '<div class="hint">Reading its routines…</div>' : defined.length
       ? `<table><tr><th>routine</th><th>cron</th><th>what it does</th><th></th></tr>` +
         defined.map((r) => `<tr><td>${esc(r.id)}</td><td>${esc(r.cron)}</td>
           <td>${r.steps ? 'a recorded script' : esc(r.prompt)}</td>
@@ -557,7 +561,7 @@ async function loadDetail() {
 function renderSettings() {
   if (editingNew) return renderNewBot()
   if (!detail || detail.error) {
-    el('view').innerHTML = `<div class="empty">${esc(detail?.error || 'Pick a bot.')}</div>`
+    el('view').innerHTML = `<div class="empty">${esc(detail?.error || (current ? 'Reading its settings…' : 'Pick a bot.'))}</div>`
     return
   }
   const d = detail

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -355,6 +355,18 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(loadPersona(join(h.botsDir, 'assistant')).routines).toEqual([])
     expect(h.reloads).toEqual(['assistant', 'assistant'])
     expect(refusal(() => h.schedule.remove('assistant', 'morning-brief'))).toEqual({ error: "There's no morning brief for Assistant any more: reload the page." })
+  })
+
+  // Without a reload, the bots as last read are not the file.
+  it('changes the brief as bot.toml has it now, when it was added or taken out by hand since the bots were read', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    const cfg = join(h.botsDir, 'scout', 'bot.toml')
+    appendFileSync(cfg, `${brief("cron = \"0 8 * * 1-5\"\ntz = \"UTC\"\nenabled = false\n")}`.replace('id = "morning-brief"', "id = 'morning-brief'"))
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    expect(loadPersona(join(h.botsDir, 'scout')).routines.map((r) => [r.id, r.enabled, r.prompt])).toEqual([['morning-brief', true, 'brief me']])
+    writeFileSync(cfg, 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
+    expect(refusal(() => h.schedule.remove('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page." })
   })
 
   it('runs the brief now, paused or on, one run at a time', () => {

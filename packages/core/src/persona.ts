@@ -447,9 +447,14 @@ export function appendRoutine(
   if (!/^[\w-]+$/.test(routine.id)) throw new Error('routine id must be letters, digits, dashes or underscores')
   const cfgPath = join(p.dir, 'bot.toml')
   const before = readFileSync(cfgPath, 'utf8')
-  if (new RegExp(`^\\s*id\\s*=\\s*"${routine.id}"`, 'm').test(before.split('[[routines]]').slice(1).join(''))) {
-    throw new Error(`${p.id} already has a routine called ${routine.id}`)
+  // As TOML reads it, so an id in single quotes is the same id.
+  let cfg: Record<string, any> = {}
+  try {
+    cfg = parseToml(before) as Record<string, any>
+  } catch {
+    // Refused below: with the routine added, it won't read either.
   }
+  if (Array.isArray(cfg.routines) && cfg.routines.some((r) => r?.id === routine.id)) throw new Error(`${p.id} already has a routine called ${routine.id}`)
   const block = [
     '',
     '[[routines]]',

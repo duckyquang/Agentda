@@ -337,6 +337,14 @@ describe('creating and editing a bot from the app', () => {
     const p = createPersona(bots, { id: 'scout' })
     const one = appendRoutine(p, { id: 'pay', cron: '0 9 * * 1', prompt: 'pay' })
     expect(() => appendRoutine(one, { id: 'pay', cron: '0 10 * * 1', prompt: 'pay again' })).toThrow(/already has a routine/)
+    // Written by hand, in single quotes or with the key quoted, it is the same id.
+    for (const id of ["id = 'pay'", '"id" = "pay"']) {
+      const dir = join(bots, 'scout')
+      writeFileSync(join(dir, 'bot.toml'), `id = "scout"\n\n[[routines]]\n${id}\ncron = "0 9 * * 1"\nprompt = "pay"\n`)
+      const before = readFileSync(join(dir, 'bot.toml'), 'utf8')
+      expect(() => appendRoutine(p, { id: 'pay', cron: '0 10 * * 1', prompt: 'pay again' }), id).toThrow('scout already has a routine called pay')
+      expect(readFileSync(join(dir, 'bot.toml'), 'utf8'), id).toBe(before)
+    }
   })
 
   // A crafted request to the panel's route can carry a mode. Auto is the

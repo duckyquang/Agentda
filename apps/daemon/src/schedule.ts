@@ -136,6 +136,14 @@ export class Schedule {
     return p
   }
 
+  // The bot with its routines as bot.toml has them now, for a change to that
+  // file: one added or taken out by hand since the bots were last read would
+  // otherwise be added a second time, or not be found.
+  private onDisk(bot: string | undefined): Persona {
+    const p = this.bot(bot)
+    return { ...p, routines: loadPersona(p.dir).routines }
+  }
+
   // The routine a change names, which can only be the morning brief: the one
   // with reads_only, or none yet. A hand-written routine with its id is one
   // of the bot's own.
@@ -181,7 +189,7 @@ export class Schedule {
   // Turns the brief on or off, or moves it. A bot without one gets the
   // shipped one, with its prompt and its limits as they were measured.
   set(bot: string | undefined, id: string, body: unknown) {
-    const p = this.bot(bot)
+    const p = this.onDisk(bot)
     const brief = this.brief(p, id)
     const change = body as Record<string, unknown>
     const extra = Object.keys(change).find((k) => !['time', 'days', 'tz', 'enabled'].includes(k))
@@ -239,7 +247,7 @@ export class Schedule {
   // Neither takes the shipped block, never set up: the page offers it as a
   // missing brief, with nothing to remove or run.
   remove(bot: string | undefined, id: string) {
-    const p = this.bot(bot)
+    const p = this.onDisk(bot)
     const brief = this.brief(p, id)
     if (!brief || fresh(brief)) throw gone(p)
     removeRoutine(p, BRIEF)

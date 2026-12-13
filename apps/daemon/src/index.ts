@@ -985,6 +985,9 @@ function enqueueTurn(
   task: string,
   opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean; outside?: string; answering?: number } = {},
 ): Promise<string> {
+  // Read as the turn is queued, not as it starts: it can wait for longer than
+  // a task's mark lasts, and starts on what reached the task all the same.
+  const taskMarked = runner.taskTainted(task)
   const queued = turns.run(persona.id, async () => {
     // A daemon on its way out starts nothing: the database closes under it.
     if (shuttingDown) return ''
@@ -996,7 +999,7 @@ function enqueueTurn(
       await post(current, chat, 'note', m, { kind: 'skipped' })
       return m
     }
-    return runTurn(current, chat, input, task, opts)
+    return runTurn(current, chat, input, task, { ...opts, taskMarked })
   })
   void queued.catch((err: Error) => post(persona, chat, 'note', `error: ${err.message}`, { kind: 'error', error: 'other' }))
   return queued
@@ -1017,7 +1020,7 @@ async function runTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; outside?: string; answering?: number } = {},
+  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; outside?: string; taskMarked?: boolean; answering?: number } = {},
 ): Promise<string> {
   chatFor.set(persona.id, chat)
   // Ties what streams during the turn to what is logged at its end. Text a
@@ -1057,6 +1060,7 @@ async function runTurn(
         untrustedInput: opts.untrusted,
         outside: opts.outside,
         task,
+        taskMarked: opts.taskMarked,
         history,
         ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
         onEvent: (e) => {

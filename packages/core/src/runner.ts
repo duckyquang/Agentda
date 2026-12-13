@@ -49,6 +49,10 @@ interface RunOptions {
   // every turn of a room discussion share one with the turns before them, and
   // each is handed what those turns said.
   task?: string
+  // The task was marked when this turn was queued. A turn can wait behind its
+  // bot's other work for longer than a mark lasts (a card that sits out a
+  // weekend on a sleeping laptop), and what it is handed is no safer for that.
+  taskMarked?: boolean
   // What was said in this chat before, for a provider that keeps no session
   // of its own. The CLI adapters resume theirs and ignore it.
   history?: { role: 'user' | 'assistant'; content: string }[]
@@ -155,11 +159,12 @@ export class TurnRunner {
     if (opts.outside) return opts.outside
     const since = this.deps.sessions.tainted(persona.id, chat)
     if (since) return since === UNTRACKED ? OUTSIDE.untracked : OUTSIDE.chat
-    if (opts.task && this.taskTainted(opts.task)) return OUTSIDE.task
+    if (opts.task && (opts.taskMarked || this.taskTainted(opts.task))) return OUTSIDE.task
   }
 
-  // Whether a tainted turn has worked on this task in the last day. A room
-  // asks it of each member turn, to mark the notes that turn pins.
+  // Whether a tainted turn has worked on this task in the last day. The daemon
+  // asks it as it queues a turn. A room asks it of each member turn, to mark
+  // the notes that turn pins.
   taskTainted(task: string): boolean {
     const at = this.tasks.get(task)
     return at !== undefined && Date.now() - at <= DAY

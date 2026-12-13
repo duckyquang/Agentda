@@ -686,6 +686,28 @@ describe('writes after outside content', () => {
         await hook('c')
         expect([...(s.runner as any).tasks.keys()].sort()).toEqual(['a', 'c'])
       })
+
+      // A hop or a room turn waits behind whatever its bot is doing, and a card
+      // there can sit out a weekend on a sleeping laptop.
+      it('marks a turn queued while its task was marked, however long it waited to start, and starts the task’s day over when it ends', async () => {
+        const asked: string[] = []
+        const s = carried(asked)
+        const b = bot(AUTO, 'b')
+        await s.turn(s.persona, 'c', MAIL, { task: 't' })
+        vi.setSystemTime(Date.now() + DAY - 1)
+        // As the daemon reads it when it queues the turn.
+        const taskMarked = s.runner.taskTainted('t')
+        vi.setSystemTime(Date.now() + 2 * DAY)
+        expect(s.runner.taskTainted('t')).toBe(false)
+        expect((await s.turn(b, 'elsewhere', WRITE, { task: 't', taskMarked })).told).toEqual(['mcp__gdrive__file_create deny'])
+        expect(asked).toEqual([`mcp__gdrive__file_create: ${OUTSIDE.task}`])
+        vi.setSystemTime(Date.now() + DAY - 1)
+        expect(s.runner.taskTainted('t')).toBe(true)
+        // The conversation's own mark is still the one named, since its card
+        // says how to clear it.
+        expect((await s.turn(b, 'elsewhere', WRITE, { task: 't', taskMarked })).told).toEqual(['mcp__gdrive__file_create deny'])
+        expect(asked.at(-1)).toBe(`mcp__gdrive__file_create: ${OUTSIDE.chat}`)
+      })
     })
 
     it('takes no mark from a replayed routine and gives it none, since no model chooses its steps', async () => {

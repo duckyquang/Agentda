@@ -493,13 +493,66 @@ describe('time zones', () => {
   })
 
   // New York goes back from 2:00 to 1:00 on 1 November 2026, so 1:30 there
-  // comes at 5:30 UTC and again at 6:30.
-  it('runs a slot in the hour that comes twice, the night the clocks go back, at the first of them only', async () => {
-    const { db, s, ran } = scheduled([{ id: 'late', cron: '30 1 * * *', tz: 'America/New_York', prompt: 'go', enabled: true }])
+  // comes at 5:30 UTC and again at 6:30. Lord Howe Island goes back from 2:00
+  // to 1:30 on 5 April 2026, and Troll from 3:00 to 1:00 on 25 October 2026.
+  it('runs each slot in the hour that comes twice, the night the clocks go back, at the first of them only', async () => {
+    for (const [cron, tz, from, to, slots] of [
+      ['0,30 1 * * *', 'America/New_York', '2026-11-01T04:59:10Z', '2026-11-01T06:32:10Z', ['2026-11-01T05:00:00.000Z', '2026-11-01T05:30:00.000Z']],
+      ['45 1 * * *', 'Australia/Lord_Howe', '2026-04-04T14:44:10Z', '2026-04-04T15:17:10Z', ['2026-04-04T14:45:00.000Z']],
+      ['30 1 * * *', 'Antarctica/Troll', '2026-10-24T23:29:10Z', '2026-10-25T01:32:10Z', ['2026-10-24T23:30:00.000Z']],
+    ] as const) {
+      const { db, s, ran } = scheduled([{ id: 'late', cron, tz, prompt: 'go', enabled: true }])
+      for (let t = Date.parse(from); t <= Date.parse(to); t += 30_000) await s.tick(new Date(t))
+      await s.drain()
+      expect(ran, tz).toEqual(slots.map((occurrence) => ['late', { occurrence }]))
+      expect(ledger(db), tz).toEqual(slots.map((occurrence) => ({ occurrence, status: 'done', detail: null })))
+    }
+  })
+
+  it('passes over the second of them too when its bot skipped the first, as in quiet hours', async () => {
+    const { db, s, ran } = scheduled([{ id: 'late', cron: '30 1 * * *', tz: 'America/New_York', prompt: 'go', enabled: true }], {
+      outcome: async () => ({ status: 'skipped', detail: 'quiet hours' }),
+    })
     for (let t = Date.parse('2026-11-01T05:30:10Z'); t <= Date.parse('2026-11-01T06:32:10Z'); t += 30_000) await s.tick(new Date(t))
     await s.drain()
     expect(ran).toEqual([['late', { occurrence: '2026-11-01T05:30:00.000Z' }]])
-    expect(ledger(db)).toEqual([{ occurrence: '2026-11-01T05:30:00.000Z', status: 'done', detail: null }])
+    expect(ledger(db)).toEqual([{ occurrence: '2026-11-01T05:30:00.000Z', status: 'skipped', detail: 'quiet hours' }])
+  })
+
+  it('runs a slot in the hour that comes twice once, late, or says it was missed, when this computer slept through the first of them', async () => {
+    const occurrence = '2026-11-01T06:30:00.000Z'
+    for (const catchUpMinutes of [180, 0]) {
+      const { db, s, ran } = scheduled([{ id: 'late', cron: '30 1 * * *', tz: 'America/New_York', prompt: 'go', enabled: true, catchUpMinutes }])
+      for (const t of ['2026-11-01T05:20:00Z', '2026-11-01T06:40:00Z', '2026-11-01T06:40:30Z', '2026-11-01T06:41:00Z']) await s.tick(new Date(t))
+      await s.drain()
+      expect(ran).toEqual(catchUpMinutes ? [['late', { occurrence, late: 'asleep' }]] : [])
+      expect(ledger(db)).toEqual([catchUpMinutes ? { occurrence, status: 'done', detail: LATE.asleep } : { occurrence, status: 'skipped', detail: SKIPPED.asleep }])
+    }
+  })
+
+  // At the second 1:10, the clock still has 1:30 to come.
+  it('runs a slot in the hour that comes twice at the second of them, when it was turned on or Agentda started in between', async () => {
+    const slot = '2026-11-01T06:30:00.000Z'
+    const routines: Persona['routines'] = [{ id: 'late', cron: '30 1 * * *', tz: 'America/New_York', prompt: 'go', enabled: false }]
+    const on = scheduled(routines)
+    for (let t = Date.parse('2026-11-01T05:20:00Z'); t <= Date.parse('2026-11-01T06:31:00Z'); t += 30_000) {
+      routines[0].enabled = t >= Date.parse('2026-11-01T06:10:00Z')
+      await on.s.tick(new Date(t))
+    }
+    await on.s.drain()
+    expect(on.ran).toEqual([['late', { occurrence: slot }]])
+    expect(ledger(on.db)).toEqual([{ occurrence: slot, status: 'done', detail: null }])
+
+    const before = scheduled([{ ...routines[0], enabled: true }])
+    await before.s.tick(new Date('2026-10-31T12:00:00Z'))
+    const { db, s, ran } = scheduled([{ ...routines[0], enabled: true }], { db: before.db })
+    for (let t = Date.parse('2026-11-01T06:10:00Z'); t <= Date.parse('2026-11-01T06:31:00Z'); t += 30_000) await s.tick(new Date(t))
+    await s.drain()
+    expect(ran).toEqual([['late', { occurrence: slot }]])
+    expect(ledger(db)).toEqual([
+      { occurrence: '2026-11-01T05:30:00.000Z', status: 'skipped', detail: SKIPPED.stopped },
+      { occurrence: slot, status: 'done', detail: null },
+    ])
   })
 
   // Chatham's clocks go from 2:45 to 3:45 on 27 September 2026, which is

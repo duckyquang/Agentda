@@ -145,7 +145,7 @@ export class Scheduler {
         }
         // The night Chatham's clocks change, cron-parser gives a slot still to
         // come for an hourly cron: run then, it would run early.
-        if (due.getTime() > t || this.repeats(r, due)) continue
+        if (due.getTime() > t || this.ranFirst(p, r, due)) continue
         const age = t - due.getTime()
         // Asleep at its time, however lately: caught up as an older slot is,
         // once the network is back, and said to be late.
@@ -211,18 +211,23 @@ export class Scheduler {
     return this.launch(p, r, { occurrence: `run-now:${now.toISOString()}`, manual: true })
   }
 
-  // The night the clocks go back, an hour comes twice, and so does a slot in
-  // it: the second is the first's time of day again, run already.
-  private repeats(r: Routine, due: Date): boolean {
+  // The night the clocks go back, an hour comes twice, and so does each slot
+  // in it. The second is the first's time of day again: passed over if the
+  // first ran, and a slot of its own if the scheduler never started it, so one
+  // slept or stopped through, or turned on in between, still runs once.
+  // Clocks go back an hour, half of one on Lord Howe Island, two at Troll.
+  private ranFirst(p: Persona, r: Routine, due: Date): boolean {
     const wall = (d: Date) => {
       const c = new CronDate(d, r.tz)
       return `${c.getFullYear()}-${c.getMonth()}-${c.getDate()} ${c.getHours()}:${c.getMinutes()}:${c.getSeconds()}`
     }
-    try {
-      return wall(CronExpressionParser.parse(r.cron, { currentDate: due, tz: r.tz }).prev().toDate()) === wall(due)
-    } catch {
-      return false
-    }
+    const at = wall(due)
+    const first = [30, 60, 120].map((m) => new Date(due.getTime() - m * 60_000)).find((d) => wall(d) === at)
+    if (!first) return false
+    const row = this.db
+      .prepare('SELECT status, detail FROM routine_runs WHERE bot = ? AND routine = ? AND occurrence = ?')
+      .get(p.id, r.id, first.toISOString()) as { status: string; detail: string | null } | undefined
+    return !!row && !(row.status === 'skipped' && Object.values(SKIPPED).includes(row.detail ?? ''))
   }
 
   // Said only by the call whose claim wrote the row, so once per slot, even

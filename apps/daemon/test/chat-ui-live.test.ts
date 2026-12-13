@@ -151,6 +151,17 @@ const setup = {
   disconnectGoogle(): never {
     throw new Error('Google is not part of this test')
   },
+  // Worded as Setup words it. The rest of what Setup checks is setup.test.ts's.
+  newBot(from: string | undefined, body: { name?: string; instructions?: string }) {
+    const name = String(body.name ?? '').trim()
+    const same = deps.personas().find((p) => p.name.toLowerCase() === name.toLowerCase())
+    if (same) throw Object.assign(new Error(`you already have a bot called ${same.name}: pick another name`), { kind: 'invalid', field: 'name' })
+    const base = other(from)
+    const made = Object.assign(persona(name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name, base?.provider ?? state.provider), { model: base ? base.model : (state.model ?? undefined) })
+    bots.push(made)
+    api.emit('bots', { changed: made.id })
+    return { ok: true as const, id: made.id, name }
+  },
 }
 
 const persona = (id = BOT, name = 'Assistant', provider = 'openai-api'): Persona =>
@@ -2019,6 +2030,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // a hidden ", " between them.
     const row = (id: string, p = page) => picker(p).locator(`.pick[data-id="${id}"]`)
 
+    // What a screen reader says after a field's name.
+    const described = (l: Locator) => l.evaluate((el) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent).join(' '))
+
     // Chosen from the picker. Focus goes to the box once that bot's thread is drawn.
     async function choose(id: string) {
       await page.locator('#bot-switch').click()
@@ -2058,6 +2072,89 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#input:focus').waitFor()
     })
 
+    it('makes a bot from the picker, refusing a name in use on its field in the daemon’s words, and opens it', async () => {
+      const made: string[] = []
+      page.on('request', (r) => {
+        const url = new URL(r.url())
+        if (url.pathname === '/api/setup/bot') made.push(`${url.search} ${r.postData()}`)
+      })
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      const heading = form.getByRole('heading', { name: 'New bot', level: 1 })
+      await heading.waitFor()
+      const name = form.getByLabel('Name', { exact: true })
+      const words = form.getByLabel('What should it do? (optional)')
+      const create = form.getByRole('button', { name: 'Create bot' })
+      const focused = (l: Locator) => l.evaluate((el) => el === document.activeElement)
+      expect(await focused(name)).toBe(true)
+      expect(await described(words)).toBe('It keeps this as a plain file, so leave keys and passwords out.')
+      // What it copies, from the bot in view.
+      expect(await form.locator('.about').textContent()).toBe(
+        `It runs on ${state.model} from ${openai.label}, like your assistant. It reaches GitHub now, and Gmail, Calendar and Drive once Google is connected.`,
+      )
+
+      // An empty name is caught here, with no request.
+      await create.click()
+      expect([await name.getAttribute('aria-invalid'), await described(name), await focused(name)]).toEqual(['true', 'Name the bot first.', true])
+      expect(made).toEqual([])
+
+      // A name in use, ignoring case, in the daemon's words, on its field.
+      await name.fill('assistant')
+      await words.fill('Keep me on top of my pull requests.')
+      await create.click()
+      await form.getByText('You already have a bot called Assistant: pick another name').waitFor()
+      expect([await name.getAttribute('aria-invalid'), await described(name), await focused(name)]).toEqual(['true', 'You already have a bot called Assistant: pick another name', true])
+      expect(await words.getAttribute('aria-invalid')).toBeNull()
+
+      // A refusal of the words marks them instead, and they keep their hint.
+      await page.route(
+        (url) => url.pathname === '/api/setup/bot',
+        (route) =>
+          route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'that looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out', kind: 'invalid', field: 'instructions' }),
+          }),
+        { times: 1 },
+      )
+      await name.fill('Dev')
+      await create.click()
+      await form.getByText('That looks like an API key or a token', { exact: false }).waitFor()
+      expect([await name.getAttribute('aria-invalid'), await words.getAttribute('aria-invalid'), await focused(words)]).toEqual([null, 'true', true])
+      expect(await described(words)).toBe('That looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out It keeps this as a plain file, so leave keys and passwords out.')
+
+      // Any other failure is said under the form, on no field.
+      await page.route((url) => url.pathname === '/api/setup/bot', (route) => route.abort('connectionrefused'), { times: 1 })
+      await create.click()
+      await form.getByText('Agentda is not answering. Check that it is still running, then try again.').waitFor()
+      expect([await name.getAttribute('aria-invalid'), await words.getAttribute('aria-invalid')]).toEqual([null, null])
+
+      // Sent once, however often it is asked for while the daemon answers.
+      const making = await hold((url) => url.pathname === '/api/setup/bot')
+      const before = made.length
+      await create.click()
+      await making.asked
+      await name.press('Enter')
+      making.go()
+      await page.locator('#input:focus').waitFor()
+      expect(made.slice(before)).toEqual([`?bot=${BOT} ${JSON.stringify({ name: 'Dev', instructions: 'Keep me on top of my pull requests.' })}`])
+      expect([await page.locator('#bot-label').textContent(), await inOrder(page)]).toEqual(['Dev', []])
+      expect(await page.locator('#empty-untested').textContent()).toBe('Dev hasn’t been tested the way the assistant has: look over its answers.')
+      await expect.poll(() => page.locator('#say').textContent()).toBe('Made Dev.')
+      // On the model of the bot it was made from.
+      expect(bots.find((b) => b.id === 'dev')).toMatchObject({ name: 'Dev', provider: state.provider, model: state.model })
+
+      // Opened again, the form is empty, and copies Dev now.
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      await heading.waitFor()
+      expect([await name.inputValue(), await words.inputValue(), await name.getAttribute('aria-invalid'), await form.locator('.error:not([hidden])').count()]).toEqual(['', '', null, 0])
+      expect(await form.locator('.about').textContent()).toBe(`It runs on ${state.model} from ${openai.label}, like Dev. It reaches GitHub now, and Gmail, Calendar and Drive once Google is connected.`)
+      await form.getByRole('button', { name: 'Cancel' }).click()
+      await page.locator('#input:focus').waitFor()
+    })
+
     it('lists every bot, the default first, and keeps what was typed to each across switches', async () => {
       // Said before the page listed Dev, so not new.
       log('bot', 'Dev’s own thread.', undefined, 'dev')
@@ -2071,7 +2168,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // The bot in view is marked, and focus starts on it.
       expect(await picker().locator('[aria-current="true"]').getAttribute('data-id')).toBe(BOT)
       expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-current'))).toBe('true')
-      expect(await picker().getByRole('link', { name: 'Make, rename or remove bots in the full control panel' }).getAttribute('href')).toBe('/advanced')
+      expect(await picker().getByRole('link', { name: 'Rename or remove bots in the full control panel', exact: true }).getAttribute('href')).toBe('/advanced')
 
       await row('dev').click()
       await page.locator('#input:focus').waitFor()
@@ -2543,7 +2640,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       state.keys.delete('anthropic-api')
     })
 
-    it('fits the picker to a 375 px phone in the dark, as a sheet from the bottom, and keeps it still when motion is reduced', async () => {
+    it('fits the picker and the new-bot form to a 375 px phone in the dark, the picker as a sheet from the bottom that keeps still when motion is reduced', async () => {
       await add(persona('dev', 'Dev'), persona('coach', 'Coach'))
       const phone = await browser.newContext({ viewport: { width: 375, height: 740 }, isMobile: true, hasTouch: true, colorScheme: 'dark' })
       const small = watch(await phone.newPage())
@@ -2576,6 +2673,22 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await sheet.waitFor({ state: 'hidden' })
       expect(await small.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
       t.end()
+
+      // The form, before and after a refusal. On touch, focus goes to its
+      // heading, as openChat() does it, so no keyboard covers the form.
+      await small.locator('#bot-switch').click()
+      await picker(small).getByRole('button', { name: 'New bot' }).click()
+      const heading = small.getByRole('heading', { name: 'New bot', level: 1 })
+      await heading.waitFor()
+      expect(await heading.evaluate((el) => el === document.activeElement)).toBe(true)
+      const fits = async () => [await overflow(small), await tooSmall(small), await lowContrast(small)]
+      expect(await fits()).toEqual([0, [], []])
+      await small.getByLabel('Name', { exact: true }).fill('Assistant')
+      await small.getByRole('button', { name: 'Create bot' }).click()
+      await small.getByText('You already have a bot called Assistant: pick another name').waitFor()
+      expect(await fits()).toEqual([0, [], []])
+      await small.getByRole('button', { name: 'Cancel' }).click()
+      await small.locator('#bot-switch').waitFor()
 
       // It slides up as it opens, and only fades when motion is reduced.
       const moves = () =>

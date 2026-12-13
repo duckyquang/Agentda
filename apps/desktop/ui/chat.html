@@ -134,6 +134,7 @@ code { font-family: var(--mono); }
 }
 .input:focus-visible, .select:focus-visible { outline-offset: 1px; }
 textarea.input { resize: vertical; min-height: 96px; font: var(--t-foot)/1.5 var(--mono); }
+.input.prose { font: inherit; line-height: 1.5; }
 .select {
   appearance: none; -webkit-appearance: none;
   padding-right: 40px; cursor: pointer;
@@ -223,6 +224,11 @@ label { display: block; font-size: var(--t-sub); font-weight: 500; margin: 0 0 6
   .setup-foot { position: sticky; bottom: 0; }
   html { scroll-padding-bottom: 96px; }
 }
+.new-bot .field { margin-top: 28px; }
+.new-bot .field + .field { margin-top: 20px; }
+.new-bot .about { margin-top: 24px; font-size: var(--t-sub); color: var(--ink-2); }
+.new-bot .fine { margin-top: 8px; }
+.new-bot > .fine { margin-top: 12px; }
 
 .svc { padding: 22px 0; border-top: 1px solid var(--line); }
 .setup .svc:first-of-type { margin-top: 28px; }
@@ -500,6 +506,8 @@ dialog::backdrop { background: var(--veil); }
 @media (hover: hover) and (pointer: fine) { .pick:hover { background: var(--fill); } }
 .picks-foot { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); display: grid; justify-items: start; }
 .picks-foot .panel-link { margin: 0; white-space: normal; text-align: left; }
+/* Its plus where a row's check is, its words under the names. */
+#bots-new { gap: 10px; }
 
 @media (max-width: 600px), (pointer: coarse) {
   .btn, .out, .more > summary, .paste > summary { min-height: 44px; }
@@ -641,7 +649,8 @@ dialog::backdrop { background: var(--veil); }
     <h2 id="bots-title" class="picks-title">Bots</h2>
     <ul id="bots-list" class="picks"></ul>
     <div class="picks-foot">
-      <a id="bots-panel" class="btn plain panel-link" href="/advanced">Make, rename or remove bots in the full control panel</a>
+      <button id="bots-new" class="btn plain ink" type="button">New bot</button>
+      <a id="bots-panel" class="btn plain panel-link" href="/advanced">Rename or remove bots in the full control panel</a>
     </div>
   </div>
 </dialog>
@@ -677,6 +686,7 @@ const ICONS = {
   check: [['path', { d: 'M5 12.5l4.5 4.5L19 7.5' }]],
   cross: [['path', { d: 'M7 7l10 10M17 7L7 17' }]],
   chevron: [['path', { d: 'M9.5 6l6 6-6 6' }]],
+  plus: [['path', { d: 'M12 5.5v13M5.5 12h13' }]],
   up: [['path', { d: 'M12 19V5.5M6 11.5l6-6 6 6' }]],
   out: [['path', { d: 'M8.5 15.5l7-7M10 8.5h5.5V14' }]],
   alert: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M12 7.5v5.5M12 16.6v.1' }]],
@@ -801,7 +811,7 @@ async function call(method, path, body) {
   }
   if (!res.ok) {
     const message = typeof data?.error === 'string' && data.error.trim() ? data.error : `Agentda answered with an error (${res.status}). Try again.`
-    throw Object.assign(new Error(message), { status: res.status, kind: data?.kind })
+    throw Object.assign(new Error(message), { status: res.status, kind: data?.kind, field: data?.field })
   }
   return data
 }
@@ -2012,6 +2022,7 @@ function applyStatus(next) {
   stepModel.update()
   stepServices.update()
   drawer.update()
+  newBotView.update()
   updateEmpty()
 }
 
@@ -3056,6 +3067,112 @@ picker.addEventListener('close', () => {
   $('bot-switch').focus()
 })
 
+// ------------------------------------------------------------ a new bot
+
+// A name, and words if the person has any. The daemon checks both, and makes
+// the rest from the repo's assistant, on the model of the bot in view.
+const newBotView = (() => {
+  const heading = h('h1', { tabindex: '-1' }, 'New bot')
+  const name = h('input', { class: 'input', id: uid(), autocomplete: 'off' })
+  const nameError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+  const hint = h('p', { class: 'fine', id: uid() }, 'It keeps this as a plain file, so leave keys and passwords out.')
+  const words = h('textarea', { class: 'input prose', id: uid(), rows: '4', 'aria-describedby': hint.id })
+  const wordsError = h('p', { class: 'error', role: 'alert', id: uid(), hidden: true })
+  const about = h('p', { class: 'about' })
+  const error = h('p', { class: 'error', role: 'alert', hidden: true })
+  const create = h('button', { class: 'btn primary', type: 'submit' }, 'Create bot')
+  const el = h('form', { class: 'new-bot' },
+    heading,
+    h('p', { class: 'lede' }, 'Your own bot, with the assistant’s rules and services. It starts in Ask mode, so it asks before anything is sent, changed or deleted.'),
+    h('div', { class: 'field' }, h('label', { for: name.id }, 'Name'), name, nameError),
+    h('div', { class: 'field' }, h('label', { for: words.id }, 'What should it do? (optional)'), words, hint, wordsError),
+    about,
+    h('p', { class: 'fine' }, 'New bots aren’t tested the way the assistant was. Look over its first answers.'),
+    error,
+    h('div', { class: 'setup-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openChat() }, 'Cancel'), create))
+
+  function clear() {
+    for (const line of [nameError, wordsError, error]) line.hidden = true
+    invalid(name)
+    invalid(words)
+    words.setAttribute('aria-describedby', hint.id)
+  }
+
+  // The field the daemon refused, marked and focused. The words stay
+  // described by their hint as well.
+  function refused(field, err) {
+    const [box, line] = field === 'name' ? [name, nameError] : [words, wordsError]
+    problem(line, err)
+    invalid(box, line)
+    if (box === words) words.setAttribute('aria-describedby', `${line.id} ${hint.id}`)
+    box.focus()
+  }
+
+  el.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    clear()
+    // The one check made here, in the daemon's words.
+    if (!name.value.trim()) return void refused('name', new Error('Name the bot first.'))
+    create.disabled = true
+    try {
+      const made = await call('POST', setupPath('/bot'), { name: name.value, instructions: words.value })
+      await switchTo(made.id, { name: made.name })
+      announce(`Made ${made.name}.`)
+    } catch (err) {
+      if (err.status === 401) return
+      if (err.field === 'name' || err.field === 'instructions') refused(err.field, err)
+      else problem(error, err)
+    } finally {
+      create.disabled = false
+    }
+  })
+
+  return {
+    // What it would copy, from the bot in view.
+    update() {
+      const a = st.assistant
+      if (!a) return
+      const who = botName()
+      const p = st.providers?.find((x) => x.id === a.provider)
+      const runs = !a.ready
+        ? `It starts on the same model as ${who}, which can’t answer yet. Choose a model for it from Connections.`
+        : a.provider === 'ollama'
+          ? `It runs on ${a.model ?? 'a local model'}, on this computer, like ${who}.`
+          : a.provider === 'claude'
+            ? `It runs on Claude Code, with your Claude login, like ${who}.`
+            : `It runs on ${p ? `${a.model ?? p.defaultModel} from ${p.label}` : a.provider}, like ${who}.`
+      const github = st.services?.github?.connected
+      const google = st.services?.google?.connected
+      const reaches = github && google
+        ? 'It reaches GitHub, Gmail, Calendar and Drive.'
+        : github
+          ? 'It reaches GitHub now, and Gmail, Calendar and Drive once Google is connected.'
+          : google
+            ? 'It reaches Gmail, Calendar and Drive now, and GitHub once it is connected.'
+            : 'It reaches GitHub, Gmail, Calendar and Drive once you connect them in Connections.'
+      about.textContent = `${runs} ${reaches}`
+    },
+    // As openSetup() opens a step: a fresh form, from the top, with focus
+    // where openChat() would put it.
+    open() {
+      show('setup')
+      $('setup-count').textContent = ''
+      $('setup-body').replaceChildren(el)
+      name.value = ''
+      words.value = ''
+      clear()
+      scrollTo(0, 0)
+      if (fine.matches) name.focus()
+      else heading.focus()
+    },
+  }
+})()
+
+$('bots-new').addEventListener('click', () => {
+  picker.close()
+  newBotView.open()
+})
+
 // ------------------------------------------------------------ live updates
 
 const EVENTS = ['chat', 'chat-cleared', 'activity', 'approval', 'resolved', 'setup', 'bots']
@@ -3199,6 +3316,7 @@ $('send').append(icon('up'))
 $('open-connections').prepend(icon('sliders'))
 $('new-chat').prepend(icon('compose'))
 $('bot-switch').insertBefore(icon('chevron', 'icon chev'), $('bot-dot'))
+$('bots-new').prepend(icon('plus'))
 $('bots-panel').append(icon('chevron'))
 
 if (ticket) redeem()

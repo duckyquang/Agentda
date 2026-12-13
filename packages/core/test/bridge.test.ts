@@ -50,12 +50,15 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
   const calls: { cmd: string; args: string; from: Sender }[] = []
   const dropped: string[] = []
   const replies: string[] = []
+  // Chats bound to a room.
+  const rooms = new Set<string>()
   const bots = [persona('chief'), persona('scout')]
   const bridge = new Bridge(t.transport, {
     owners,
     queue,
     personas: () => bots,
     bound: opts.bound ? () => bots.find((p) => p.id === opts.bound) : undefined,
+    inRoom: (chat) => rooms.has(chat),
     onMessage: async (p, _chat, text, _reply, from) => {
       turns.push({ bot: p.id, text })
       senders.push(from)
@@ -67,7 +70,7 @@ function harness(opts: { paired?: string; bound?: string; role?: 'owner' | 'appr
     logDropped: (id, why) => dropped.push(`${id}:${why}`),
   })
   const reply = async (s: string) => void replies.push(s)
-  return { bridge, queue, owners, turns, senders, commands, calls, dropped, replies, reply, ...t }
+  return { bridge, queue, owners, turns, senders, commands, calls, dropped, replies, reply, rooms, ...t }
 }
 
 // Someone else on the same platform, once the first person has paired.
@@ -243,6 +246,33 @@ describe('words nobody who may approve stands behind count as outside content', 
     expect(h.senders.map((s) => s.outside)).toEqual(Array(3).fill(OUTSIDE.forwarded))
     expect(OUTSIDE.forwarded).toMatch(/outside content.*until a new conversation starts/)
     h.queue.denyAll()
+  })
+})
+
+// SYNTHETIC: made-up people and chats, and a host that only records.
+describe('a bot’s home chat, where its routines and triggers post', () => {
+  it('is the private chat an owner or an approver last talked to it in, never a group, a member’s chat or a chat bound to a room', async () => {
+    const h = harness({ paired: 'U1' })
+    pair(h, 'U2', 'approver')
+    pair(h, 'U3', 'member')
+    expect(h.owners.home('chief')).toBeUndefined()
+
+    await h.bridge.inbound('hello', 'D1', true, h.reply, 'U1')
+    expect(h.owners.home('chief')).toEqual({ platform: 'testchat', chat: 'D1' })
+    await h.bridge.inbound('chief: hello all', 'G1', false, h.reply, 'U1')
+    await h.bridge.inbound('hello', 'D3', true, h.reply, 'U3')
+    h.rooms.add('D4')
+    await h.bridge.inbound('hello room', 'D4', true, h.reply, 'U1')
+    expect(h.turns).toHaveLength(4)
+    expect(h.owners.home('chief')).toEqual({ platform: 'testchat', chat: 'D1' })
+
+    await h.bridge.inbound('hello', 'D2', true, h.reply, 'U2')
+    expect(h.owners.home('chief')).toEqual({ platform: 'testchat', chat: 'D2' })
+    // Each bot has its own: scout has not been talked to.
+    expect(h.owners.home('scout')).toBeUndefined()
+    await h.bridge.inbound('scout: hello', 'D1', true, h.reply, 'U1')
+    expect(h.owners.home('scout')).toEqual({ platform: 'testchat', chat: 'D1' })
+    expect(h.owners.home('chief')).toEqual({ platform: 'testchat', chat: 'D2' })
   })
 })
 

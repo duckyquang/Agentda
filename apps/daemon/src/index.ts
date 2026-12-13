@@ -411,7 +411,7 @@ function syncWatches(): void {
         const path = t.path.startsWith('~') ? join(homedir(), t.path.slice(1)) : t.path
         const w = new DirWatch(path, p.scope, t.debounceMs, (files) => {
           if (!triggerLimits.allow(`${p.id}/${t.id}`, t.minIntervalSec)) return
-          void enqueueTurn(p, chatFor.get(p.id) ?? `desktop:${p.id}`, watchPrompt(t, w.root, files), `trigger:${t.id}:${randomUUID()}`, {
+          void enqueueTurn(p, homeChat(p), watchPrompt(t, w.root, files), `trigger:${t.id}:${randomUUID()}`, {
             scheduled: true,
             untrusted: true,
           })
@@ -587,7 +587,7 @@ const api = new ControlApi({
     }
     if (!t.enabled) return { status: 409, message: 'trigger is disabled' }
     if (!triggerLimits.allow(`${p.id}/${t.id}`, t.minIntervalSec)) return { status: 429, message: `at most one event every ${t.minIntervalSec}s` }
-    void enqueueTurn(p, chatFor.get(p.id) ?? `desktop:${p.id}`, webhookPrompt(t, headers, body), `trigger:${t.id}:${randomUUID()}`, {
+    void enqueueTurn(p, homeChat(p), webhookPrompt(t, headers, body), `trigger:${t.id}:${randomUUID()}`, {
       scheduled: true,
       untrusted: true,
     })
@@ -659,6 +659,7 @@ function bridgeHost(bound?: string) {
     queue,
     personas: () => personas,
     bound: bound ? () => personas.find((p) => p.id === bound) : undefined,
+    inRoom: (chat: string) => !!roomHub.log.boundRoom(chat),
     logDropped: (userId: string, why: string) => console.warn(`dropped update from ${userId}: ${why}`),
     // NOT awaited, and this is load-bearing. A chat bridge delivers updates one
     // at a time: while its handler waits for a turn, it cannot deliver the
@@ -968,19 +969,30 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
   )
 }
 
+// Where a routine or a trigger posts: the bot's home chat, while a bridge that
+// speaks for the bot there is running, and its own desktop thread otherwise.
+// Never another bot's thread, which falling back to whatever chat some other
+// bot last used would be.
+function homeChat(p: Persona): string {
+  const home = owners.home(p.id)
+  // On Telegram a bot with no token of its own speaks through the shared one.
+  if (!home || (home.platform === 'telegram' && !speakers.hasTelegram(p.id) && !speakers.hasTelegram(Speakers.SHARED))) return `desktop:${p.id}`
+  if (!speakers.knows(home.chat)) {
+    // After a restart nothing has come through the chat yet to say which
+    // bridge it is on. The platform's first will do: on Telegram that is the
+    // shared one, which starts before any bot's own, and a bot with its own
+    // token speaks through that whichever is named here.
+    const via = speakers.list().find((s) => s.platform === home.platform)
+    if (via) speakers.remember(home.chat, via)
+  }
+  return speakers.for(p.id, home.chat) ? home.chat : `desktop:${p.id}`
+}
+
 const scheduler = new Scheduler(
   db,
   () => personas,
   async (persona, routineId, prompt) => {
-    // This bot's own chat only. Falling back to whatever chat some other bot
-    // last used posts one bot's routine output into another bot's thread.
-    const chat = chatFor.get(persona.id)
-    // Nowhere to post is not success. Recording it as done would put a green
-    // row in the ledger for a routine that never ran, and the ledger is the
-    // only reason to believe at-most-once means anything.
-    if (!chat) {
-      return { status: 'error' as const, detail: 'no chat to post to yet — message this bot once so it knows where to reply' }
-    }
+    const chat = homeChat(persona)
     const routine = persona.routines.find((r) => r.id === routineId)
     const refusal = routine?.steps ? refuseReplayOnCodex(persona) : undefined
     if (refusal) return { status: 'error' as const, detail: refusal }

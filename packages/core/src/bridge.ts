@@ -42,6 +42,9 @@ export interface BridgeHost {
   // Set when this bridge speaks for exactly one persona (its own bot token, its
   // own Slack app): then a message never has to name anyone.
   bound?: () => Persona | undefined
+  // Whether the chat is bound to a room, so it talks to the room rather than
+  // to one bot.
+  inRoom?: (chat: string) => boolean
 }
 
 // The payload in full, because the human has to see the concrete action at the
@@ -197,6 +200,9 @@ export class Bridge {
       if (personas.length) await reply(`Name a bot: ${personas.map((p) => p.id).join(', ')}`)
       return
     }
+    // Its routines and triggers post in the private chat someone who may
+    // approve last talked to it in: never a group, nor a chat bound to a room.
+    if (isPrivate && mayApprove && !this.host.inRoom?.(chat)) this.host.owners.setHome(persona.id, this.platform, chat, from)
 
     // NOT awaited, and this is the whole reason this line has a comment. Every
     // one of these platforms delivers updates one at a time: while this handler

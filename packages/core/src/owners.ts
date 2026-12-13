@@ -38,6 +38,12 @@ export class Owners {
         created_at TEXT NOT NULL DEFAULT (datetime('now')),
         used_at TEXT
       );
+      CREATE TABLE IF NOT EXISTS home_chats (
+        bot TEXT PRIMARY KEY,
+        platform TEXT NOT NULL,
+        chat TEXT NOT NULL,
+        user_id TEXT NOT NULL
+      );
     `)
     // Everyone paired before roles existed was the sole owner, so that is what
     // they stay.
@@ -139,5 +145,25 @@ export class Owners {
 
   list(platform: string): { user_id: string; label: string | null; role: Role }[] {
     return this.db.prepare('SELECT user_id, label, role FROM owners WHERE platform = ?').all(platform) as any[]
+  }
+
+  // A bot's home chat, where its routines and triggers post: the private chat
+  // someone who may approve last talked to it in. It stops being one when the
+  // person it is with may approve no longer, rather than keep sending them
+  // the bot's work and its approval cards.
+  setHome(bot: string, platform: string, chat: string, userId: string | number): void {
+    this.db
+      .prepare(
+        `INSERT INTO home_chats (bot, platform, chat, user_id) VALUES (?, ?, ?, ?)
+         ON CONFLICT (bot) DO UPDATE SET platform = excluded.platform, chat = excluded.chat, user_id = excluded.user_id`,
+      )
+      .run(bot, platform, chat, String(userId))
+  }
+
+  home(bot: string): { platform: string; chat: string } | undefined {
+    const h = this.db.prepare('SELECT platform, chat, user_id FROM home_chats WHERE bot = ?').get(bot) as
+      | { platform: string; chat: string; user_id: string }
+      | undefined
+    return h && this.canApprove(h.platform, h.user_id) ? { platform: h.platform, chat: h.chat } : undefined
   }
 }

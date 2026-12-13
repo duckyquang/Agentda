@@ -481,6 +481,30 @@ describe.runIf(live)('a routine that comes due while a turn runs', () => {
   }, 120_000)
 })
 
+// No chat bridge runs here, so nobody can have talked to a bot on one, and no
+// bot has a home chat.
+describe.runIf(live)('a routine for a bot nobody has talked to', () => {
+  it('runs in the bot’s own desktop thread rather than failing for want of a chat', async () => {
+    const routine = '\n[[routines]]\nid = "digest"\ncron = "*/5 * * * * *"\nprompt = "routine: write the digest"\n'
+    autoBot('briefer', routine)
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    try {
+      // The scheduler looks every 30 s.
+      const row = await until(
+        async () => ((await d().api('GET', '/api/routines?bot=briefer')).body.rows as any[]).find((r) => r.status !== 'running'),
+        45_000,
+        'the routine',
+      )
+      expect(row).toMatchObject({ routine: 'digest', status: 'done', detail: null })
+      // The next run may have begun by now, which says the same.
+      expect(((await d().api('GET', '/api/chat/briefer')).body.messages as any[]).map((m) => [m.role, m.text])[0]).toEqual(['bot', 'Hello.'])
+    } finally {
+      autoBot('briefer')
+      await d().api('POST', '/api/reload')
+    }
+  }, 90_000)
+})
+
 describe.runIf(live)('two cards open in one thread', () => {
   // A vendor CLI running tools in parallel asks about both at once. A yes
   // typed at the older card is for that card, not for the newer one, which
@@ -881,18 +905,13 @@ describe.runIf(live)('work a webhook turn hands to another bot', () => {
     expect(existsSync(memory('keeper', 'people.md'))).toBe(false)
   }, 60_000)
 
-  // keeper last worked in lead's thread, so its own webhook turn runs there,
-  // and its card holds that turn open while lead has nothing to do.
-  it('will not start the thread it was handed in over while that bot’s next turn runs there', async () => {
+  // keeper last worked in lead's thread, but a trigger posts in the bot's home
+  // chat, and with no chat bridge that is its own desktop thread.
+  it('runs that bot’s own webhook turn in its own thread, not in the one it was handed work in', async () => {
     const from = d().seen.length
     expect((await fire('keeper', 'ticket', { id: 7 })).status).toBe(202)
     const card = await cardOr('keeper', 'tickets.md', from)
-    expect(card).toMatchObject({ bot: 'keeper', chat: 'desktop:lead', reason: OUTSIDE.input })
-    expect(await busy('lead')).toBe(false)
-    expect(await d().api('DELETE', '/api/chat/lead')).toEqual({
-      status: 409,
-      body: { error: 'a reply is still in progress: start a new conversation when it has finished' },
-    })
+    expect(card).toMatchObject({ bot: 'keeper', chat: 'desktop:keeper', reason: OUTSIDE.input })
     await d().api('POST', '/api/approve', { id: card.id, decision: 'deny' })
     await idle('keeper')
   }, 60_000)
@@ -1015,15 +1034,13 @@ describe.runIf(live)('starting a room’s conversation over', () => {
     await settle(from)
   }, 60_000)
 
-  // keeper last spoke in the room, so its own webhook turn runs in the room's
-  // chat, and its card holds that turn open while no discussion is going on.
-  it('is turned away while another turn runs in the room’s chat', async () => {
+  // keeper last spoke in the room, but its own webhook turn runs in its own
+  // thread: a room is never a bot's home chat.
+  it('has no turn of a member’s own trigger run in the room’s chat', async () => {
     const from = d().seen.length
     expect((await fire('keeper', 'ticket', { id: 8 })).status).toBe(202)
     const card = await cardOr('keeper', 'tickets.md', from)
-    expect(card).toMatchObject({ bot: 'keeper', chat: 'room:war', reason: OUTSIDE.input })
-    expect(await talking()).toBe(false)
-    expect(await d().api('POST', '/api/rooms/war/new')).toEqual(still)
+    expect(card).toMatchObject({ bot: 'keeper', chat: 'desktop:keeper', reason: OUTSIDE.input })
     await settle(from)
   }, 60_000)
 

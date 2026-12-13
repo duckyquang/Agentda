@@ -161,3 +161,38 @@ describe('invites', () => {
   })
 })
 
+// SYNTHETIC: made-up accounts, bots and chats.
+describe('home chats', () => {
+  it('keeps a bot’s home chat across a restart, and drops it once the person it is with may not approve', () => {
+    const path = join(dir, `home${n++}.db`)
+    const db = openDb(path)
+    const o = new Owners(db)
+    o.claim('telegram', o.mintCode('telegram'), 111)
+    o.claim('telegram', o.invite('telegram', 'approver'), 222)
+    o.setHome('chief', 'telegram', '222', 222)
+    o.setHome('scout', 'telegram', '111', 111)
+    db.close()
+
+    const after = new Owners(openDb(path))
+    expect(after.home('chief')).toEqual({ platform: 'telegram', chat: '222' })
+    after.setRole('telegram', 222, 'member')
+    expect(after.home('chief')).toBeUndefined()
+    expect(after.home('scout')).toEqual({ platform: 'telegram', chat: '111' })
+  })
+
+  it('starts a database from before home chats with none', () => {
+    const path = join(dir, `before-home${n++}.db`)
+    const old = openDb(path)
+    old.exec(`
+      CREATE TABLE owners (platform TEXT NOT NULL, user_id TEXT NOT NULL, label TEXT, paired_at TEXT NOT NULL DEFAULT (datetime('now')), role TEXT NOT NULL DEFAULT 'owner', PRIMARY KEY (platform, user_id));
+      CREATE TABLE pairing_codes (code TEXT PRIMARY KEY, platform TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')), used_at TEXT, role TEXT NOT NULL DEFAULT 'owner', expires_at TEXT);
+      INSERT INTO owners (platform, user_id) VALUES ('slack', 'U1');
+    `)
+    old.close()
+    const o = new Owners(openDb(path))
+    expect(o.home('chief')).toBeUndefined()
+    o.setHome('chief', 'slack', 'D1', 'U1')
+    expect(o.home('chief')).toEqual({ platform: 'slack', chat: 'D1' })
+  })
+})
+

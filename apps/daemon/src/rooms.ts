@@ -154,7 +154,7 @@ export class RoomHub {
   }
 
   stopAll(): void {
-    for (const a of this.active.values()) a.orch.stop()
+    for (const a of this.active.values()) a.orch.stop('closing')
   }
 
   async drain(): Promise<void> {

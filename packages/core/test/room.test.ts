@@ -281,6 +281,28 @@ describe('moderated protocol (R3, R6, R7)', () => {
     expect(log.discussion('war', res.discussion).at(-1)?.text).toMatch(/Stopped by the human/)
   })
 
+  it('says a discussion stopped because Agentda was closing, unless the person had stopped it first', async () => {
+    const room = loadRoom(writeRoom(tmp(), 'war', WAR_ROOM))
+    const last = async (stop: (orch: RoomOrchestrator) => void) => {
+      const log = new RoomLog(openDb(join(tmp(), 'a.db')))
+      const orch: RoomOrchestrator = new RoomOrchestrator(room, log, {
+        speak: async (m) => {
+          if (m.bot === 'scout') stop(orch)
+          return m.bot === 'chief' ? 'Plan.\n@scout: a\n@critic: b' : 'done my part'
+        },
+      })
+      const res = await orch.run('x')
+      return log.discussion('war', res.discussion).at(-1)?.text
+    }
+    expect(await last((o) => o.stop('closing'))).toBe('Agentda was closing, so the discussion stopped.')
+    expect(
+      await last((o) => {
+        o.stop()
+        o.stop('closing')
+      }),
+    ).toBe('Stopped by the human.')
+  })
+
   it('a human interjection reaches the next speaker', async () => {
     const room = loadRoom(writeRoom(tmp(), 'war', WAR_ROOM))
     const db = openDb(join(tmp(), 'a.db'))

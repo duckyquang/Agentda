@@ -200,6 +200,16 @@ describe('rooms in the daemon (R9, R10)', () => {
     expect(s.said.some((x) => /Stopped by the human/.test(x.text))).toBe(true)
   })
 
+  it('stopAll ends a discussion after the turn under way, and says Agentda was closing', async () => {
+    const s = setup()
+    const r = s.hub.post('launch', 'c', 'go')
+    await until(() => s.asked.length === 1)
+    s.hub.stopAll()
+    s.queue.settle(s.asked[0].id, { decision: 'deny', source: 'human-tap' })
+    expect((await r.done!).stoppedBy).toBe('stopped')
+    expect(s.hub.messages('launch').at(-1)?.text).toBe('Agentda was closing, so the discussion stopped.')
+  })
+
   // /new checks this before it starts a chat over: the turns still to come
   // would mark the chat again.
   it('a discussion talks in the chat it started from until it ends, between turns too, and in no other', async () => {

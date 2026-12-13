@@ -436,7 +436,7 @@ export interface DiscussionResult {
 // platforms, providers or the gate: it decides who speaks and with what
 // prompt, and the daemon decides how a turn is run.
 export class RoomOrchestrator {
-  private stopped = false
+  private stopped: false | 'human' | 'closing' = false
   private turns = 0
   readonly discussion: string
 
@@ -449,8 +449,10 @@ export class RoomOrchestrator {
     this.discussion = discussion ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
   }
 
-  stop(): void {
-    this.stopped = true
+  // Who stops it first is who the room says stopped it: a person's Stop just
+  // before a shutdown keeps its words.
+  stop(why: 'human' | 'closing' = 'human'): void {
+    this.stopped ||= why
   }
 
   get turnCount(): number {
@@ -520,7 +522,7 @@ export class RoomOrchestrator {
 
   private async conclude(why: StopReason, text?: string): Promise<{ final: string; stoppedBy: StopReason }> {
     if (this.stopped) {
-      await this.notice('Stopped by the human.')
+      await this.notice(this.stopped === 'closing' ? 'Agentda was closing, so the discussion stopped.' : 'Stopped by the human.')
       return { final: '', stoppedBy: 'stopped' }
     }
     if (text) await this.notice(text)

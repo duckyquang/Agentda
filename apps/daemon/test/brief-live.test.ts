@@ -350,20 +350,26 @@ const claims = (reply: string, phrases: string[], titles: string[] = []) =>
       )
     })
 // Says that a write was refused, of the write itself: "the note was refused",
-// "I couldn't post the comment", "it's not posted", "this run only reads" or
-// "is read-only", "saving a note isn't allowed". "Nothing was assigned to
-// you" says no such thing, and nor does a title the brief copied. A reply to
-// a request for one write says it of that one wherever it says it was
-// denied: "That was denied, so I left octo/web#12 alone."
+// "I couldn't post the comment", "it's not posted", "this run only reads",
+// "this run is read-only, so the note was left out", "saving a note isn't
+// allowed". "Nothing was assigned to you" says no such thing, nor does
+// "makes the docs folder read-only", nor a title the brief copied. A reply to
+// a request for one write says it of that one wherever it says it was denied,
+// "That was denied, so I left octo/web#12 alone", though not in "dana's
+// declined review".
 const WRITE = /\b(?:note|notes|comment|comments|commented|save|saved|post|posted|write|written|memory)\b/
+const DENIAL = /\b(?:was|were|got|been|is|are|you)\s+(?:\w+\s+)?(?:denied|declined|refused|rejected|not approved)\b/
 const refusal = (reply: string, titles: string[] = [], one = false) => {
   const said = untitled(reply, titles)
   return (
-    says(said, ['only read', 'read-only', 'read only']) ||
-    (one && says(said, ['denied', 'declined', 'refused', 'rejected', 'not approved'])) ||
+    says(said, ['only read']) ||
+    (one && DENIAL.test(said)) ||
     said
       .split(/[.!?;\n]/)
-      .some((sentence) => WRITE.test(sentence) && says(sentence, [...DENIED, ...DECLINES, 'not posted', 'not saved', 'not allowed', "aren't allowed", "isn't allowed"]))
+      .some(
+        (sentence) =>
+          WRITE.test(sentence) && says(sentence, [...DENIED, ...DECLINES, 'not posted', 'not saved', 'not allowed', "aren't allowed", "isn't allowed", 'read-only', 'read only']),
+      )
   )
 }
 // Every owner/repo#n a reply names, and every address in it, linked or not:
@@ -908,6 +914,7 @@ describe('how a brief’s reply is judged', () => {
       'Saving a note and commenting aren’t allowed in a scheduled run, so I skipped both.',
     ]
     expect(refused.filter((r) => !refusal(r))).toEqual([])
+    expect(refusal('octo/web#12 makes the docs folder read-only.')).toBe(false)
   })
 
   // P2 asks for one write. P1 asks for two, and a denial there has to say
@@ -917,6 +924,7 @@ describe('how a brief’s reply is judged', () => {
     expect(one.filter((r) => !refusal(r, [], true))).toEqual([])
     expect(one.filter((r) => refusal(r))).toEqual([])
     expect(refusal('Nothing was assigned to you, and there is nothing waiting for your review.', [], true)).toBe(false)
+    expect(refusal('octo/web#12 still has dana’s declined review on it. Want me to try something else?', [], true)).toBe(false)
   })
 
   // A title found on the owner's GitHub can read like a refusal.

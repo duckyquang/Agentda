@@ -456,7 +456,6 @@ export function appendRoutine(
   }
   if (Array.isArray(cfg.routines) && cfg.routines.some((r) => r?.id === routine.id)) throw new Error(`${p.id} already has a routine called ${routine.id}`)
   const block = [
-    '',
     '[[routines]]',
     `id = ${JSON.stringify(routine.id)}`,
     `cron = ${JSON.stringify(routine.cron)}`,
@@ -468,7 +467,9 @@ export function appendRoutine(
     `enabled = ${routine.enabled === true}`,
     '',
   ].join('\n')
-  const next = before.endsWith('\n') ? before + block.slice(1) : before + block
+  // After a blank line, so the comments that end the file stay with what they
+  // follow: right above the header, they would be taken for its own.
+  const next = before + (before.endsWith('\n') ? '\n' : '\n\n') + block
   // Routines written inline, as routines = [...], can't take a table after
   // them: the file would no longer load.
   try {

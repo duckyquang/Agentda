@@ -434,8 +434,8 @@ describe('writing a routine’s schedule to bot.toml', () => {
     expect(appendRoutine(p, brief).routines).toEqual([brief])
     appendRoutine(p, { id: 'pm', cron: '0 17 * * *', prompt: 'wrap up' })
     expect(readFileSync(cfg, 'utf8')).toBe(
-      `${before}[[routines]]\nid = "morning-brief"\ncron = "0 8 * * 1-5"\ntz = "Europe/London"\nprompt = "Write my\\nmorning brief."\ncatch_up_minutes = 180\nreads_only = true\nenabled = true\n` +
-        '[[routines]]\nid = "pm"\ncron = "0 17 * * *"\nprompt = "wrap up"\nenabled = false\n',
+      `${before}\n[[routines]]\nid = "morning-brief"\ncron = "0 8 * * 1-5"\ntz = "Europe/London"\nprompt = "Write my\\nmorning brief."\ncatch_up_minutes = 180\nreads_only = true\nenabled = true\n` +
+        '\n[[routines]]\nid = "pm"\ncron = "0 17 * * *"\nprompt = "wrap up"\nenabled = false\n',
     )
   })
 
@@ -570,6 +570,18 @@ describe('the morning brief the assistant ships with', () => {
     expect(setRoutine(on, 'morning-brief', { enabled: false }).routines).toEqual([expect.objectContaining({ tz: 'Europe/London', enabled: false, readsOnly: true })])
     expect(removeRoutine(on, 'morning-brief').routines).toEqual([])
     expect(readFileSync(cfg, 'utf8')).toBe(before.slice(0, before.indexOf('\n\n[[routines]]') + 1))
+  })
+
+  // A routine recorded for the assistant is added after the brief's end note.
+  it('keeps its end note when a routine added after it is taken out, and takes it along when it is taken out itself', () => {
+    const dir = copy()
+    const cfg = join(dir, 'bot.toml')
+    const before = readFileSync(cfg, 'utf8')
+    const pay = { id: 'pay', cron: '0 9 * * 1', prompt: 'pay the weekly invoice' }
+    removeRoutine(appendRoutine(loadPersona(dir), pay), 'pay')
+    expect(readFileSync(cfg, 'utf8')).toBe(before)
+    expect(removeRoutine(appendRoutine(loadPersona(dir), pay), 'morning-brief').routines.map((r) => r.id)).toEqual(['pay'])
+    expect(readFileSync(cfg, 'utf8')).not.toContain("# A setting of the bot's own")
   })
 
   // The setup page saves a model as a new key, which goes just above the first

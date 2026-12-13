@@ -3743,10 +3743,14 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await list.waitFor()
       await still(list)
       expect(await list.locator('.pick').count()).toBe(5)
-      const end = await list.evaluate((el) => {
-        el.scrollTop = el.scrollHeight
-        return document.getElementById('bots-panel')!.getBoundingClientRect().bottom
+      // It scrolls inside the dialog, never the dialog itself, so a click on
+      // the dialog, a scroll bar's too, is only ever the backdrop.
+      const [scrolled, itself, end] = await list.evaluate((el) => {
+        const inner = el.querySelector('.picks-in')!
+        inner.scrollTop = inner.scrollHeight
+        return [inner.scrollTop, el.scrollHeight - el.clientHeight, document.getElementById('bots-panel')!.getBoundingClientRect().bottom]
       })
+      expect([scrolled > 0, itself]).toEqual([true, 0])
       expect(end).toBeLessThanOrEqual(375)
       await side.close()
     })

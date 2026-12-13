@@ -486,14 +486,16 @@ dialog::backdrop { background: var(--veil); }
 .picker {
   position: fixed; inset: auto; margin: 0; top: var(--at-top, 64px); left: var(--at-left, 16px);
   width: min(320px, calc(100vw - 24px)); padding: 0; border-radius: 14px;
-  /* To 12 px above the window's bottom, from wherever it starts: a long list scrolls. */
+  /* To 12 px above the window's bottom, from wherever it starts. A long list
+     scrolls in the inner box: a scroll bar on the dialog itself would take a
+     click as the backdrop's. */
   max-height: calc(100dvh - var(--at-top, 64px) - 12px);
   background: var(--raised); box-shadow: var(--shadow);
   transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 .picker::backdrop { background: transparent; }
 @starting-style { .picker[open] { opacity: 0; transform: translateY(-4px); } }
-.picks-in { padding: 6px; }
+.picks-in { padding: 6px; max-height: inherit; overflow-y: auto; }
 .picks-title { font-size: var(--t-foot); font-weight: 500; color: var(--ink-2); margin: 4px 10px 2px; }
 .picks { list-style: none; margin: 0; padding: 0; }
 .pick {

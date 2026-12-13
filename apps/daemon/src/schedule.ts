@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   appendRoutine,
   BRIEF_READS,
@@ -148,12 +149,16 @@ export class Schedule {
     return p
   }
 
-  // The bot with its routines as bot.toml has them now, for a change to that
-  // file: one added or taken out by hand since the bots were last read would
-  // otherwise be added a second time, or not be found.
-  private onDisk(bot: string | undefined): Persona {
+  // The bot as bot.toml has it now. One whose routines were added, changed or
+  // taken out by hand since the bots were last read is read again first, so
+  // the page shows the file and changes what is in it, and the scheduler runs
+  // that too, armed as the page's changes are.
+  private current(bot: string | undefined): Persona {
     const p = this.bot(bot)
-    return { ...p, routines: loadPersona(p.dir).routines }
+    if (isDeepStrictEqual(loadPersona(p.dir).routines, p.routines)) return p
+    this.deps.reload(p.id)
+    this.deps.scheduler.arm(this.now)
+    return this.bot(p.id)
   }
 
   // The routine a change names, which can only be the morning brief: the one
@@ -166,7 +171,7 @@ export class Schedule {
   }
 
   list(bot?: string) {
-    const p = this.bot(bot)
+    const p = this.current(bot)
     const now = this.now
     const brief = p.routines.find((r) => r.id === BRIEF)
     return {
@@ -200,8 +205,13 @@ export class Schedule {
   // Turns the brief on or off, or moves it. A bot without one gets the
   // shipped one, with its prompt and its limits as they were measured.
   set(bot: string | undefined, id: string, body: unknown) {
-    const p = this.onDisk(bot)
+    // The bots as last read are what the page last showed.
+    const shown = this.bot(bot)
+    const p = this.current(bot)
     const brief = this.brief(p, id)
+    // Taken out of bot.toml by hand since the page showed it on or paused:
+    // written back, even paused, it would undo that.
+    if (!brief && ['on', 'paused'].includes(briefState(shown))) throw gone(p)
     const change = body as Record<string, unknown>
     const extra = Object.keys(change).find((k) => !['time', 'days', 'tz', 'enabled'].includes(k))
     if (extra) throw refuse(`${extra} can't be set here: the page sets the brief's time, days, zone and whether it's on`, { kind: 'invalid' })
@@ -258,7 +268,7 @@ export class Schedule {
   // Neither takes the shipped block, never set up: the page offers it as a
   // missing brief, with nothing to remove or run.
   remove(bot: string | undefined, id: string) {
-    const p = this.onDisk(bot)
+    const p = this.current(bot)
     const brief = this.brief(p, id)
     if (!brief || fresh(brief)) throw gone(p)
     removeRoutine(p, BRIEF)
@@ -273,7 +283,7 @@ export class Schedule {
   // its own. While one is going, or waits in the bot's queue, the scheduler
   // starts no other.
   run(bot: string | undefined, id: string): { ok: true } {
-    const p = this.bot(bot)
+    const p = this.current(bot)
     const brief = this.brief(p, id)
     if (!brief || fresh(brief)) throw gone(p)
     if (!this.deps.scheduler.runNow(p, BRIEF)) throw refuse("It's running now.", { kind: 'running' })

@@ -376,15 +376,36 @@ describe('turning the brief on, moving it and pausing it', () => {
   })
 
   // Without a reload, the bots as last read are not the file.
-  it('changes the brief as bot.toml has it now, when it was added or taken out by hand since the bots were read', () => {
+  it('shows and changes the brief as bot.toml has it now, when it was added or taken out by hand since the bots were read', () => {
     const h = harness()
     h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
     const cfg = join(h.botsDir, 'scout', 'bot.toml')
     appendFileSync(cfg, `${brief("cron = \"0 8 * * 1-5\"\ntz = \"UTC\"\nenabled = false\n")}`.replace('id = "morning-brief"', "id = 'morning-brief'"))
+    expect(h.schedule.list('scout').brief.state).toBe('paused')
     h.schedule.set('scout', 'morning-brief', { enabled: true })
     expect(loadPersona(join(h.botsDir, 'scout')).routines.map((r) => [r.id, r.enabled, r.prompt])).toEqual([['morning-brief', true, 'brief me']])
     writeFileSync(cfg, 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
     expect(refusal(() => h.schedule.remove('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page." })
+    // The page reloaded, as it was told to.
+    expect(h.schedule.list('scout')).toMatchObject({ brief: { state: 'offer' }, routines: [] })
+  })
+
+  // A page still open from before shows it on: pausing it there would write
+  // it back, and running it would run what the file no longer has.
+  it('takes a brief out of bot.toml by hand out of the scheduler too, and refuses to pause or run it from a page that still shows it', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    const cfg = join(h.botsDir, 'scout', 'bot.toml')
+    const before = h.toml('scout')
+    h.schedule.set('scout', 'morning-brief', { tz: 'UTC', enabled: true })
+    const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
+    expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
+    writeFileSync(cfg, before)
+    const gone = { error: "There's no morning brief for Scout any more: reload the page." }
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { enabled: false }))).toEqual(gone)
+    expect(refusal(() => h.schedule.run('scout', 'morning-brief'))).toEqual(gone)
+    expect([h.toml('scout'), h.running.size, armed(), h.reloads]).toEqual([before, 0, [], ['scout', 'scout']])
+    expect(h.schedule.list('scout')).toMatchObject({ brief: { state: 'offer' }, routines: [] })
   })
 
   it('runs the brief now, paused or on, one run at a time', () => {

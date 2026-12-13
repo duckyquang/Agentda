@@ -829,14 +829,18 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     for (const [cause, tool, input, why] of cards) {
       const run = randomUUID()
       queue.startRun(run, { cause })
-      const decided = queue.request({ bot: BOT, chat: CHAT, tool, input, run }, { ...defaultPolicy('auto'), grants: ['*'] })
-      const card = page.locator('article.card')
-      await card.waitFor()
-      expect(await card.locator('.why').textContent()).toBe(why)
-      await card.getByRole('button', { name: 'Deny' }).click()
-      await expect(decided).resolves.toMatchObject({ decision: 'deny' })
-      await card.waitFor({ state: 'detached' })
-      queue.endRun(run)
+      // Ended however this goes: a card left open would answer the next test.
+      try {
+        const decided = queue.request({ bot: BOT, chat: CHAT, tool, input, run }, { ...defaultPolicy('auto'), grants: ['*'] })
+        const card = page.locator('article.card')
+        await card.waitFor()
+        expect(await card.locator('.why').textContent()).toBe(why)
+        await card.getByRole('button', { name: 'Deny' }).click()
+        await expect(decided).resolves.toMatchObject({ decision: 'deny' })
+        await card.waitFor({ state: 'detached' })
+      } finally {
+        queue.endRun(run)
+      }
     }
   })
 

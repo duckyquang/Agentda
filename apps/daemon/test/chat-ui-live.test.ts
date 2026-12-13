@@ -172,9 +172,9 @@ const setup = {
 }
 
 // A routine's run, as the daemon puts it on what the run leaves in its
-// thread (RoutineMeta): the slot it ran for, its zone, and whether it ran
-// late or a person asked for it.
-type Run = { id: string; occurrence: string; tz?: string; late?: 'asleep' | 'stopped'; manual?: true }
+// thread (RoutineMeta): the slot it ran for, its zone, whether it ran late or
+// a person asked for it, and whether it only reads, as the brief does.
+type Run = { id: string; occurrence: string; tz?: string; late?: 'asleep' | 'stopped'; manual?: true; readsOnly?: true }
 
 // A routine as Scheduled's read lists it (Schedule.list).
 type Listed = {
@@ -2198,7 +2198,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       return view
     }
 
-    const brief = (over: Partial<Run> = {}): Run => ({ id: 'morning-brief', occurrence: '2026-12-14T08:00:00.000Z', tz: ZONE, ...over })
+    const brief = (over: Partial<Run> = {}): Run => ({ id: 'morning-brief', occurrence: '2026-12-14T08:00:00.000Z', tz: ZONE, readsOnly: true, ...over })
+    // A routine of a bot.toml's own that has the brief's id: the page can't run it.
+    const own = { id: 'morning-brief', occurrence: '2026-12-14T08:00:00.000Z', tz: ZONE }
     // A brief's reply as the daemon logs it: with its steps, and the line a
     // later turn hears in the person's place.
     const briefReply = (routine: Run, meta: Record<string, unknown> = {}) => ({
@@ -2953,9 +2955,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         skipped("(skipped: Agentda wasn't running)", brief()),
         skipped("(skipped: GitHub isn't connected)", brief({ occurrence: 'run-now:2026-12-14T10:20:00.000Z', manual: true })),
         skipped('(skipped: the run before it was still going)', brief()),
+        // Run now counts against the cap too, and would only be skipped again.
+        skipped('(skipped: soft budget reached: 50 turns per day (estimate))', brief(), { turn: randomUUID() }),
         skipped('assistant is recording a routine right now — stop the recording first.', brief()),
         skipped('(skipped: missed while this computer was asleep)', { id: 'day-summary', occurrence: '2026-12-14T18:00:00.000Z' }),
         skipped('(skipped: quiet hours (23:00–7:00))', brief({ occurrence: '2026-12-14T13:00:00.000Z', tz: 'America/New_York' }), { turn: randomUUID() }),
+        skipped("(skipped: Agentda wasn't running)", own),
       ]
       const note = (i: number) => tab.locator(`[data-id="${notes[i].id}"]`)
       await note(notes.length - 1).waitFor()
@@ -2964,9 +2969,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         ["Morning brief didn't run at 8:00 AM: Agentda wasn't running.", 'Run now'],
         ["Morning brief didn't run: GitHub isn't connected.", 'Open Connections'],
         ["Morning brief didn't run at 8:00 AM: the run before it was still going."],
+        ["Morning brief didn't run at 8:00 AM: soft budget reached: 50 turns per day (estimate)."],
         ["Morning brief didn't run at 8:00 AM: assistant is recording a routine right now — stop the recording first."],
         ["Day summary didn't run at 6:00 PM: missed while this computer was asleep."],
         ["Morning brief didn't run at 8:00 AM (America/New York time): quiet hours (23:00–7:00).", 'Run now'],
+        ["Morning brief didn't run at 8:00 AM: Agentda wasn't running."],
       ])
       // Not read out: nothing waits on the person.
       await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
@@ -2994,9 +3001,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const auth = failed('auth: The provider refused this API key. Check it on the settings page or enter a new one.', 'auth', brief())
       const other = failed('other: GitHub answered 502 Bad Gateway. See https://www.githubstatus.com', 'other', brief())
       const asked = failed('auth: The provider refused this API key. Check it on the settings page or enter a new one.', 'auth')
+      const custom = failed('other: GitHub answered 502 Bad Gateway.', 'other', own)
       const note = (m: { id: number }) => tab.locator(`[data-id="${m.id}"]`)
-      await note(asked).waitFor()
+      await note(custom).waitFor()
       expect(await note(auth).getByRole('button').allTextContents()).toEqual(['Open Connections', 'Run now'])
+      expect(await note(custom).getByRole('button').count()).toBe(0)
       // On one line, the fix first, with a gap between.
       const [fix, again] = await note(auth).getByRole('button').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()))
       expect([fix.top === again.top, Math.round(again.left - fix.right)]).toEqual([true, 8])
@@ -3005,6 +3014,26 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await note(other).locator('p').first().textContent(), await note(other).locator('a').count()]).toEqual(['GitHub answered 502 Bad Gateway. See https://www.githubstatus.com', 0])
       await note(auth).getByRole('button', { name: 'Run now' }).click()
       await expect.poll(() => scheduled).toEqual([{ method: 'run', bot: BOT }])
+    })
+
+    it('marks a note that a brief failed with the slot it ran for, over its turn, live and from the log, and reads the mark out first', async () => {
+      const tab = await open()
+      const refused = `${PROVIDERS.find((p) => p.id === 'openai-api')!.label} refused the API key. Open Connections to check it, or add a new one.`
+      // Each mark and what it is over.
+      const marks = () =>
+        tab.locator('#list').evaluate((list) => [...list.querySelectorAll('.routine-mark')].map((mark) => `${mark.textContent!.replace(/ /g, ' ')} / ${mark.nextElementSibling!.className}`))
+      const t = startTurn(BOT, brief())
+      t.act('tool', { name: 'mcp__github__issues_search', input: {} })
+      t.act('tool-done', { name: 'mcp__github__issues_search', ok: true })
+      await tab.locator('.turn .steps > summary', { hasText: 'Writing your morning brief' }).waitFor()
+      const m = logAt('2026-12-14T08:00:40Z', 'note', 'auth: The provider refused this API key. Check it on the settings page or enter a new one.', { kind: 'error', error: 'auth', provider: 'openai-api', turn: t.id, routine: brief() })
+      t.end()
+      await tab.locator(`[data-id="${m.id}"]`).waitFor()
+      await expect.poll(async () => plain(await tab.locator('#shout').textContent())).toBe(`Morning brief, scheduled for 8:00 AM. ${refused}`)
+      expect(await marks()).toEqual(['Morning brief · scheduled for 8:00 AM / turn'])
+      await tab.reload()
+      await tab.locator(`[data-id="${m.id}"]`).waitFor()
+      expect(await marks()).toEqual(['Morning brief · scheduled for 8:00 AM / note bad'])
     })
 
     it('heads a running brief Writing your morning brief, live and after a reload, with an ink hint that what is sent waits, and leaves the title alone', async () => {
@@ -3650,6 +3679,23 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
       await view.locator('form.routine').waitFor()
       expect(await brief.isVisible()).toBe(false)
+    })
+
+    it('says which routine failed when its note comes while the thread it goes in could not be read', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      const m = log('note', 'auth: The provider refused this API key.', { kind: 'error', error: 'auth', provider: 'openai-api', turn: randomUUID(), routine: { id: 'morning-brief', occurrence: new Date().toISOString(), readsOnly: true } }, 'dev')
+      await expect.poll(async () => plain(await page.locator('#shout').textContent())).toMatch(new RegExp(`^Morning brief, scheduled for [^.]+\\. ${openai.label} refused the API key\\.`))
+      // Read again for it, the thread has it, under its mark.
+      await page.locator(`[data-id="${m.id}"]`).waitFor()
+      expect(await page.locator(`[data-id="${m.id}"]`).evaluate((el) => el.previousElementSibling?.className)).toBe('routine-mark')
     })
 
     it('takes the question whether to remove a brief away with the bot it is about', async () => {

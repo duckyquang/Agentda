@@ -61,6 +61,7 @@ export function routineRunner(d: {
       ...(routine?.tz && { tz: routine.tz }),
       ...(run.late && { late: run.late }),
       ...(run.manual && { manual: true }),
+      ...(routine?.readsOnly && { readsOnly: true }),
     }
     const refusal = routine?.steps ? refuseReplayOnCodex(persona) : undefined
     if (refusal) return { status: 'error', detail: refusal }

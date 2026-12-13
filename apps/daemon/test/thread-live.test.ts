@@ -620,7 +620,7 @@ describe.runIf(live)('a scheduled brief', () => {
     expect([reply.role, reply.text, reply.meta.routine]).toEqual([
       'bot',
       'Not saved.',
-      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', heard: 'Morning brief (scheduled)' },
+      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', readsOnly: true, heard: 'Morning brief (scheduled)' },
     ])
     // The prompt alone, under the section that holds the run to its reads,
     // and then what the gate said of the note.
@@ -675,7 +675,7 @@ describe.runIf(live)('a scheduled brief', () => {
       held.shift()?.()
     }
     await idle('briefer')
-    const routine = { id: 'morning-brief', occurrence: running.occurrence, tz: 'UTC' }
+    const routine = { id: 'morning-brief', occurrence: running.occurrence, tz: 'UTC', readsOnly: true }
     expect(read.routine).toEqual(routine)
     const start = d().seen.slice(from).find((e) => e.event === 'activity' && e.data.bot === 'briefer' && e.data.kind === 'start')
     expect(start?.data.routine).toEqual(routine)
@@ -703,7 +703,7 @@ describe.runIf(live)('a scheduled brief', () => {
     }
     expect(row).toMatchObject({ routine: 'morning-brief', status: 'skipped', detail: "GitHub isn't connected" })
     expect((await thread('reader')).map((m) => [m.role, m.text, m.meta])).toEqual([
-      ['note', "(skipped: GitHub isn't connected)", { kind: 'skipped', routine: { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC' } }],
+      ['note', "(skipped: GitHub isn't connected)", { kind: 'skipped', routine: { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', readsOnly: true } }],
     ])
     expect(sent.slice(asked).filter((m) => m[0].content.startsWith('You are reader.'))).toEqual([])
   }, 90_000)
@@ -774,7 +774,7 @@ describe.runIf(live)('a scheduled brief', () => {
     expect([reply.role, reply.text, reply.meta.routine]).toEqual([
       'bot',
       'Waiting',
-      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', manual: true, heard: 'Morning brief (run now)' },
+      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', manual: true, readsOnly: true, heard: 'Morning brief (run now)' },
     ])
   }, 90_000)
 
@@ -1609,7 +1609,7 @@ describe.runIf(live)('a brief missed while Agentda was stopped', () => {
     await idle('briefer')
     expect(row).toMatchObject({ routine: 'morning-brief', status: 'done', detail: LATE.stopped })
     const reply = (await thread('briefer')).filter((m) => m.role === 'bot').at(-1)
-    expect(reply.meta.routine).toEqual({ id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', late: 'stopped', heard: 'Morning brief (scheduled)' })
+    expect(reply.meta.routine).toEqual({ id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', late: 'stopped', readsOnly: true, heard: 'Morning brief (scheduled)' })
   }, 200_000)
 })
 

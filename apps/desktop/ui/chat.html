@@ -1584,11 +1584,15 @@ const toEnd = () => {
 // ---------------------------------------------- what routines leave in it
 
 // A routine runs on its own, so what it leaves says which one it was and
-// when, in its own zone. Only the brief can be run from here.
+// when, in its own zone. Only the brief can be run from here: the one that
+// only reads, as a routine in bot.toml can have its id too.
 const BRIEF = 'morning-brief'
-// What the daemon says for a brief with nothing it could read, and for a slot
-// that came while the run before it was going, whose brief is on its way.
+const isBrief = (r) => r?.id === BRIEF && !!r.readsOnly
+// What the daemon says for a brief with nothing it could read, for one a turn
+// cap held back, as it holds Run now, and for a slot that came while the run
+// before it was going, whose brief is on its way.
 const NOTHING_TO_READ = "GitHub isn't connected"
+const CAPPED = 'soft budget reached:'
 const STILL_GOING = 'the run before it was still going'
 const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 // A zone this browser can say a time in. One the daemon's cron reader takes,
@@ -1641,13 +1645,12 @@ function routineLabel(r, ts) {
   return `${name} · scheduled for ${day}${at(slot, tz)}${late}${tz === here() ? '' : ` (${zoneName(tz)} time)`}`
 }
 
-const routineMark = (r, ts) => h('p', { class: 'routine-mark' }, icon('clock'), h('span', {}, routineLabel(r, ts)))
+// Over what a routine left, or the turn it is in.
+const markRoutine = (el, r, ts) => (el.closest('.turn') ?? el).before(h('p', { class: 'routine-mark' }, icon('clock'), h('span', {}, routineLabel(r, ts))))
 
-// What a reply reads out: a routine's says first which one it was.
-const saidAloud = (m, b) => {
-  const r = m.meta?.routine
-  return `${r ? `${routineLabel(r, m.ts).replace(' · ', ', ')}. ` : ''}${botName(true, b)} said: ${m.text.slice(0, 600)}`
-}
+// What a reply or a note reads out: a routine's says first which one it was.
+const aloud = (m, said) => `${m.meta?.routine ? `${routineLabel(m.meta.routine, m.ts).replace(' · ', ', ')}. ` : ''}${said}`
+const saidAloud = (m, b) => aloud(m, `${botName(true, b)} said: ${m.text.slice(0, 600)}`)
 
 const connections = () => h('button', { class: 'btn', type: 'button', onclick: (e) => openDrawer(e.currentTarget) }, 'Open Connections')
 
@@ -1676,7 +1679,8 @@ function runNow() {
 // A routine that didn't run says when it should have and why, in a sentence
 // of its own. Its note comes as "(skipped: why)", or, from a bot that was
 // recording, as the reason alone. The brief can be run now from it, unless
-// its last run is still going or the recording has to stop first.
+// its last run is still going, a turn cap holds Run now back as well, or the
+// recording has to stop first.
 function skipNote(m) {
   const r = m.meta.routine
   const skipped = /^\(skipped: ([\s\S]*)\)$/.exec(m.text)
@@ -1684,7 +1688,7 @@ function skipNote(m) {
   const slot = Date.parse(r.occurrence)
   const tz = zoned(r.tz)
   const when = r.manual || !Number.isFinite(slot) ? '' : ` at ${at(slot, tz)}${tz === here() ? '' : ` (${zoneName(tz)} time)`}`
-  const fix = r.id !== BRIEF ? [] : why === NOTHING_TO_READ ? [connections()] : skipped && why !== STILL_GOING ? runNow() : []
+  const fix = !isBrief(r) ? [] : why === NOTHING_TO_READ ? [connections()] : skipped && why !== STILL_GOING && !why.startsWith(CAPPED) ? runNow() : []
   return h('div', { class: 'note' }, icon('alert'), h('div', {}, h('p', {}, `${routineName(r.id)} didn't run${when}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`), fix))
 }
 
@@ -1852,7 +1856,7 @@ function errorNote(m) {
   if (meta.error === 'auth') text = `${provider?.label ?? 'The provider'} refused the API key. Open Connections to check it, or add a new one.`
   const fix = meta.error === 'auth' || meta.error === 'limit' ? connections() : null
   // The brief can be run again from where it failed, once what failed is fixed.
-  const [again, refused] = meta.routine?.id === BRIEF ? runNow() : []
+  const [again, refused] = isBrief(meta.routine) ? runNow() : []
   return h('div', { class: 'note bad' }, icon('alert'), h('div', {}, h('p', {}, inline(cap(text), meta.routine ? onGitHub : true)), again ? h('div', { class: 'inline' }, fix, again) : fix, refused))
 }
 
@@ -1902,7 +1906,7 @@ function addMessage(m, { quietly = false } = {}) {
     } else if (meta.tools?.length) list.append(h('div', { class: 'turn' }, stepsSummary(meta.tools), el))
     else list.append(el)
     // Over the steps too: nobody asked for any of it in this thread.
-    if (r) (el.closest('.turn') ?? el).before(routineMark(r, m.ts))
+    if (r) markRoutine(el, r, m.ts)
     if (!quietly) announce(saidAloud(m))
   } else {
     el = note(m)
@@ -1910,7 +1914,10 @@ function addMessage(m, { quietly = false } = {}) {
     const t = meta.turn && turns.get(meta.turn)
     if (t) inTurn(t, el)
     else list.append(el)
-    if (!quietly && (meta.kind === 'error' || meta.kind === 'warning')) announce(el.querySelector('p').textContent, meta.kind === 'error')
+    // A routine that failed is named as one that replied is. One that didn't
+    // run says which it was in its sentence.
+    if (meta.kind === 'error' && meta.routine) markRoutine(el, meta.routine, m.ts)
+    if (!quietly && (meta.kind === 'error' || meta.kind === 'warning')) announce(aloud(m, el.querySelector('p').textContent), meta.kind === 'error')
   }
   el.dataset.id = m.id
   seen.set(m.id, el)
@@ -4078,7 +4085,7 @@ function handle(type, d) {
       const m = d.message
       const kind = m?.meta?.kind
       if (m?.role === 'bot') announce(saidAloud(m, named))
-      else if (m?.role === 'note' && (kind === 'error' || kind === 'warning')) announce(note(m).querySelector('p').textContent, kind === 'error')
+      else if (m?.role === 'note' && (kind === 'error' || kind === 'warning')) announce(aloud(m, note(m).querySelector('p').textContent), kind === 'error')
       else if (m?.role === 'user' && drafts.has(m.meta?.clientId)) drafts.get(m.meta.clientId).dataset.id = m.id
       reload()
     }

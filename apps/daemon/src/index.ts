@@ -1082,10 +1082,10 @@ const scheduler = new Scheduler(
     // Today's slot of a routine that didn't run, said once, in the bot's own
     // thread: the chat page offers Run now there, and no bridge hears it.
     missed: (persona, routineId, occurrence, reason) => {
-      const tz = persona.routines.find((r) => r.id === routineId)?.tz
+      const routine = persona.routines.find((r) => r.id === routineId)
       log(persona.id, `desktop:${persona.id}`, 'note', `(skipped: ${reason})`, {
         kind: 'skipped',
-        routine: { id: routineId, occurrence, ...(tz && { tz }) },
+        routine: { id: routineId, occurrence, ...(routine?.tz && { tz: routine.tz }), ...(routine?.readsOnly && { readsOnly: true }) },
       })
     },
   },

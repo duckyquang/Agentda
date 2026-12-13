@@ -15,8 +15,9 @@ export type Card = ApprovalRequest & { replaces?: string }
 // The routine a turn runs for, as the turn under way and what it leaves in
 // its bot's thread carry it, so the page can say which one it was and when:
 // the slot it ran for, the zone its time is in if it names one, and whether
-// it ran late or a person asked for it.
-export type RoutineMeta = RoutineRun & { id: string; tz?: string }
+// it ran late or a person asked for it. readsOnly: the brief the page sets
+// and runs, rather than a routine of the bot.toml's that shares its id.
+export type RoutineMeta = RoutineRun & { id: string; tz?: string; readsOnly?: boolean }
 
 // Loopback-only control API for the desktop app.
 //

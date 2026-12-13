@@ -357,11 +357,14 @@ plus the counts in [docs/connectors.md](docs/connectors.md).
 > **Decided (2026-12-10): a short list, by name.** The CLIs start with the daemon's
 > environment less three kinds of name (`packages/core/src/cli-env.ts`): every name that
 > looks like a secret (one ending in `_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASS`,
-> `_CREDENTIALS` and the like), every `AGENTDA_*` name, and the other variables Agentda
-> reads for a service, such as `JIRA_EMAIL`. Each CLI keeps what it logs in with:
-> `ANTHROPIC_*` and `CLAUDE_*` for `claude`, plus the AWS, Azure and Google Cloud
-> credentials while a `CLAUDE_CODE_USE_*` switch is set, and `CODEX_*` for `codex`, which
-> doesn't read `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK`
+> `_CREDENTIALS` and the like, or since 2026-12-12 starting `AWS_BEARER_TOKEN_`,
+> `TF_TOKEN_` or `npm_config__auth`), every `AGENTDA_*` name, and the other variables
+> Agentda reads for a service, such as `JIRA_EMAIL`. Each CLI keeps what it logs in with:
+> `ANTHROPIC_*` and `CLAUDE_*` for `claude`, plus a cloud's credentials while that cloud's
+> `CLAUDE_CODE_USE_*` switch is on (since 2026-12-12 only for `1`, `true`, `yes` or `on`,
+> as Claude reads it, and only that cloud's; before, any `CLAUDE_CODE_USE_*` name that
+> wasn't empty kept all three clouds'), and `CODEX_*` for `codex`, which doesn't read
+> `OPENAI_API_KEY`. `PATH`, `HOME`, proxies, CA bundles and `SSH_AUTH_SOCK`
 > still get through; `GITHUB_TOKEN` and `GH_TOKEN` don't, so `gh` in a bot's shell uses
 > its own login. It goes by name only, so a secret under a harmless name, such as a
 > `DATABASE_URL` with a password in it, still gets through. Neither CLI is installed here,
@@ -681,7 +684,8 @@ longer limit means a server that hangs holds the turn longer.
 
 > **Decided (2026-12-10): 11 minutes.** A tool call on an API key or Ollama now gets 11
 > minutes, a minute past the longest a shipped tool runs on its own clock (`bash`, up to
-> 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says when it's set. A call still
+> 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says when it's set to a whole
+> number above 0 in digits (since 2026-12-12; any other value gets 11 minutes). A call still
 > going then comes back to the model as `Tool failed: no answer within 11 minutes; what it
 > started may still be running, so check before you run it again.` The cost is the one
 > above: a server that hangs holds its bot's turn for up to 11 minutes a call. To reverse:
@@ -700,8 +704,10 @@ to refuse that change for such a bot, or to rewrite the tables.
 > written, and the error names the `bot.toml` to edit. A save that keeps the chain, as the
 > panel's Save does every time, saves the rest and leaves the tables as they are. On the
 > chat page a key is still saved; only the switch to it is refused. To reverse: remove the
-> `[[providers]]` check in `updatePersona()` in `packages/core/src/persona.ts`, which brings
-> the broken file back.
+> `[[providers]]` check in `updatePersona()` and the parse check at the end of
+> `setConfigValues()`, both in `packages/core/src/persona.ts`, which brings the broken file
+> back. With only the first removed, since 2026-12-12 every save that sends the chain is
+> refused for such a bot instead, with a vaguer error, and the panel's Save always sends it.
 
 **`hook-server-live` in CI.** It checks that the gate's shim still takes an allow given
 after 5 minutes. It needs only Node, but it takes about 5 minutes, so it runs only by hand.
@@ -721,8 +727,13 @@ to the code server and on to its git, with a test.
 
 > **Decided (2026-12-10): hand both over.** The daemon hands `GIT_SSH_COMMAND` and
 > `GIT_SSH`, when it has them, to the code server, which gives them to `git push` alone;
-> `bash` and the other git commands get neither. It's tested with a stand-in ssh and a
-> local bare repository, not against a real remote. To reverse: take the two names out of
+> `bash` and the other git commands get neither. Whatever the push runs gets them too,
+> though: the ssh command itself, whose errors can quote it whole, the repository's
+> `pre-push` hook, and any program its `.git/config` names for a push, which the bot can
+> change with its file tools. What those print goes back to the model, so a password in
+> `GIT_SSH_COMMAND` (`sshpass -p …`) can reach it. [docs/coding.md](docs/coding.md) says to
+> keep keys in the ssh agent and per-host settings in `~/.ssh/config` instead. It's tested
+> with a stand-in ssh and a local bare repository, not against a real remote. To reverse: take the two names out of
 > `git_push()` in `packages/mcp-code/src/tools.ts` and out of the code server's entry in
 > `apps/daemon/src/servers.ts`.
 

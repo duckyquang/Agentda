@@ -412,6 +412,18 @@ That lasts until you start the conversation over, with Start new chat on the cha
 members who speak after one of them has read something, and every member while the room's
 board holds a note marked `(outside content)`.
 
+Taking that mark off isn't the whole of it: every member turn while the note was marked
+also marked that member's conversation in the room's chat, so once the mark is off, start
+the room's conversation over too.
+
+If you upgrade from a version before 2026-12-10, which kept no such marks, the first start
+marks every conversation already in `agentda.db`: each one asks until you start it over,
+and its card says it started before Agentda kept track of outside content. A database a
+2026-12-10 version already opened keeps its older conversations unmarked, so start over any
+of those that read mail, an issue or a page. Board notes pinned before then carry no mark
+either: read each room's `board.md`, and delete a note you don't trust or put
+`(outside content)` in front of it.
+
 Ask is still the plainer choice for a bot that reads untrusted content (email, the web).
 Auto's rule goes by tool name, so outside content that comes in some other way, such as a
 shell command that downloads a page or text you paste in, doesn't make its writes ask, and

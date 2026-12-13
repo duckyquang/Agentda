@@ -87,7 +87,11 @@ web page, or spoke after one that did, or was already marked when it spoke) star
 `(outside content)`. While a note marked that way is on the board, every member turn in
 the room starts as if it had read it, so its writes ask in Auto too, in every later
 discussion and from every chat. Read the note, and if it is fine, delete the mark from
-`board.md` by hand: that is how you say you have checked it.
+`board.md` by hand: that is how you say you have checked it. Then start the room's
+conversation over (see below): every member turn while the mark was there marked that
+member's conversation in the room's chat, and it keeps asking until it starts over. Notes
+pinned before 2026-12-10 carry no mark whatever they came from, so read a board from before
+then yourself.
 
 ## Safety is not relaxed in a room
 
@@ -103,8 +107,9 @@ what it said. So every turn of a discussion is one task: once any member's turn 
 outside content, the writes of every member who speaks after it ask, even in Auto, with
 the reason on the card. A member whose turn was marked, this way or by the board, stays
 marked in the room's chat too, until it starts over: `/new` in a bridge chat, or the "new
-conversation" link on the room in the control panel, which is there while the room is not
-discussing.
+conversation" link on the room in the control panel. Neither works while a discussion is
+going on there: `/new` answers that a reply is still in progress, and the link only shows
+while the room is not discussing.
 
 ## Using a room
 

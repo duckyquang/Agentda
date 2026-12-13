@@ -138,7 +138,9 @@ reads. A connector gets its credentials and the optional variables its spec read
 pack its `env_required` and `env_optional`, and Agentda's own servers what
 `apps/daemon/src/servers.ts` lists for each, each variable only when it is set. The code
 server gets `SSH_AUTH_SOCK`, `GIT_SSH_COMMAND` and `GIT_SSH`, and hands them to `git push`
-alone. The desktop server gets the Docker variables and `XDG_RUNTIME_DIR`, where rootless
+alone, though whatever that push runs sees them too, the repository's `pre-push` hook and a
+program its own `.git/config` names included, and what it prints goes back to the model
+([coding](../coding.md)). The desktop server gets the Docker variables and `XDG_RUNTIME_DIR`, where rootless
 Docker and Podman keep their socket. The browser
 server gets `PLAYWRIGHT_BROWSERS_PATH`, `XDG_CACHE_HOME`, and the display variables of X11
 and Wayland (`DISPLAY`, `XAUTHORITY`, `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`). None of these

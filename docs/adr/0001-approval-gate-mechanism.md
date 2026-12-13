@@ -111,8 +111,9 @@ deny / allow / timeout-to-deny end to end against the real binary.
   `agentda.db`, and its task, in memory. A later run starts marked when its
   conversation is, when its task is (a handoff, a coordinator's last turn, a room
   discussion), or when its room's board holds a note pinned as `(outside content)`. The
-  reason on the card names which, and how to clear it: a new conversation (Start new
-  chat, `/new`, or the room's "new conversation" link) or taking the mark off the note.
+  reason on the card names which, and for a conversation's or a board's mark, how to
+  clear it: a new conversation (Start new chat, `/new`, or the room's "new
+  conversation" link) or taking the mark off the note.
   With the per-run mark alone, the next turn wrote unasked, though a CLI resumes the
   session that holds what was read word for word. Run before this change with the real
   runner, store and queue and a stand-in provider (`packages/core/test/runner.test.ts`),
@@ -120,3 +121,19 @@ deny / allow / timeout-to-deny end to end against the real binary.
   (`apps/daemon/test/thread-live.test.ts`): a turn that read nothing ran a write in Auto
   with no card, after an earlier turn in its chat had read mail, or a webhook turn had
   run there. A replayed routine neither takes a mark nor leaves one.
+- **2026-12-12: what the marks missed.** A database from before `tainted_chats` held
+  conversations whose reads were never recorded, and all of them started unmarked. The
+  first start that creates the table now marks every conversation in `sessions` and
+  `chat_messages` with `since = 'untracked'`, and its card says the conversation started
+  before Agentda kept track of outside content, so it asks until it starts over. A
+  database that already has the table (one a 2026-12-10 version opened) is left as it is,
+  and board notes pinned before then still carry no mark. A task now stays marked until a
+  day goes by with no marked turn on it, instead of while it is among the newest 500
+  marked tasks: with the cap, a room member that waited its turn while 501 webhook turns
+  ended wrote unasked. The board's card now says the conversation has to start over as
+  well as the mark come off, since every member turn while the mark was there marked its
+  own conversation. And a database error while marking a conversation no longer leaves
+  the turn's cards open: the task is marked first, in memory, and the cards are withdrawn
+  whatever happens. Tested with stand-in providers, a faked clock and a database built
+  with the old schema (`packages/core/test/runner.test.ts`, `store.test.ts`); not run on
+  the real `claude` or `codex` CLI.

@@ -966,9 +966,22 @@ describe('POST /api/setup/bot', () => {
   })
 
   it('refuses on the field at fault a name or words it cannot keep, or a key or token in either, refuses anything else sent, and writes nothing', async () => {
-    const h = await harness({ env: { DB_PASSWORD: 'hunter2-hunter2' } })
+    const h = await harness({ env: { DB_PASSWORD: 'hunter2-hunter2', PROBE_SERVICE_TOKEN: 'synthetic-service-token', APP_SECRET: 'synthetic-app-secret' } })
     h.secrets.set('OPENAI_API_KEY', KEY)
     const before = tree(h.botsDir)
+    // One of each shape, made up: GitHub's two, xAI's, Google's three, Slack's
+    // bot and app-level tokens, and a Telegram bot's.
+    const tokens = [
+      `ghp_${'a'.repeat(36)}`,
+      `github_pat_${'a'.repeat(40)}`,
+      `xai-${'a'.repeat(40)}`,
+      `AIza${'a'.repeat(35)}`,
+      `ya29.${'a'.repeat(40)}`,
+      `GOCSPX-${'a'.repeat(28)}`,
+      `xoxb-${'1'.repeat(12)}-${'a'.repeat(24)}`,
+      `xapp-1-${'A'.repeat(20)}`,
+      `7000000001:${'A'.repeat(35)}`,
+    ]
     const plain = 'the bot keeps this as a plain file, so leave keys and passwords out'
     const unkept = 'the name has a character it cannot keep, such as a direction mark: type it again'
     const cases: [unknown, string, ('name' | 'instructions')?][] = [
@@ -989,6 +1002,10 @@ describe('POST /api/setup/bot', () => {
       [{ name: 'Dev', instructions: `use ${KEY} for it` }, `that holds the value of OPENAI_API_KEY: ${plain}`, 'instructions'],
       [{ name: 'Dev', instructions: 'my key is sk-proj-abcdefghijklmnopqrstuvwx' }, `that looks like an API key or a token: ${plain}`, 'instructions'],
       [{ name: 'Dev', instructions: `the token is ${'ab'.repeat(24)}.` }, `that looks like an API key or a token: ${plain}`, 'instructions'],
+      ...tokens.map((t): [unknown, string, 'instructions'] => [{ name: 'Dev', instructions: `post with ${t} please` }, `that looks like an API key or a token: ${plain}`, 'instructions']),
+      [{ name: 'Dev', instructions: 'call it with synthetic-service-token' }, `that holds the value of PROBE_SERVICE_TOKEN: ${plain}`, 'instructions'],
+      [{ name: 'Dev', instructions: 'sign with synthetic-app-secret' }, `that holds the value of APP_SECRET: ${plain}`, 'instructions'],
+      [{ name: 'Dev', instructions: 'fine\u{D800}' }, 'what it should do has a character it cannot keep: type it again', 'instructions'],
       [{ name: 'Dev', mode: 'auto' }, 'mode cannot be set here: a bot made on this page gets the rules the assistant has, in Ask mode'],
       [{ name: 'Dev', packs: ['github'] }, 'packs cannot be set here: a bot made on this page gets the rules the assistant has, in Ask mode'],
       [['Dev'], 'send a name, and what the bot should do'],

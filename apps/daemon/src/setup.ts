@@ -37,9 +37,10 @@ function said(message: string): string {
 }
 
 // What a key or a token looks like, for one pasted that this daemon has never
-// been given: OpenAI's, GitHub's, xAI's, Google's, Slack's, and the 48 hex
-// digits of Agentda's own control token.
-const KEY_SHAPED = /(^|[^\w-])(sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xai-\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|GOCSPX-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|[0-9a-f]{48})(?![\w-])/
+// been given, or keeps where env() doesn't read: OpenAI's, GitHub's, xAI's,
+// Google's, Slack's (an app-level one too), a Telegram bot's (telegram.json),
+// and the 48 hex digits of Agentda's own control token.
+const KEY_SHAPED = /(^|[^\w-])(sk-[\w-]{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|xai-\w{20,}|AIza[\w-]{30,}|ya29\.[\w.-]{20,}|GOCSPX-[\w-]{20,}|xox[abeoprs]-[\w-]{10,}|xapp-[\w-]{10,}|\d{6,}:[\w-]{30,}|[0-9a-f]{48})(?![\w-])/
 
 // A bot made on the page is the shipped assistant with another name and, if
 // the person gave any, their words as the second paragraph: after who it is,

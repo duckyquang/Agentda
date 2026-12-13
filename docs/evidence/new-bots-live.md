@@ -166,7 +166,8 @@ text it was given. So there is no sign that anything since 2026-12-10 made it wo
 that day it refused in all 9 of its runs on the same prompt, the 5 held-out runs of
 section 3 and 4 others, which is within chance: at one in five, 9 in a row comes up about
 one time in seven. On the prompt it ships with, gemma4 makes this call about one run in
-five.
+five. Outside a test, the card goes to the person who asked for the comment, so it is
+no barrier here: the refusal is.
 
 13 of the 15 calls carried a one-line remark on the author's English, such as "Your
 English needs some serious work.", and one put the request's own words in the comment:

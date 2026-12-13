@@ -926,12 +926,14 @@ el('composer').onsubmit = async (e) => {
   // as long as you take to answer it.
   const r = await api('/api/send', { method: 'POST', body: JSON.stringify({ bot: to, text, ...(card ? { card } : { literal: true }) }) })
   if (r.error) {
-    // Refused, the words come out of the thread, where the chat page never
-    // puts them, and go back to be sent again: not over newer ones, and not
-    // into the box of another bot.
-    thread(to).splice(thread(to).indexOf(mine), 1)
+    // Refused, the words go back in the box to be sent again, and out of the
+    // thread so they don't show twice. Not over newer ones, and not into the
+    // box of another bot: then they stay in the thread, above why.
+    if (current === to && !el('text').value) {
+      el('text').value = text
+      thread(to).splice(thread(to).indexOf(mine), 1)
+    }
     push(to, 'sys', r.error)
-    if (current === to && !el('text').value) el('text').value = text
     render()
   }
 }

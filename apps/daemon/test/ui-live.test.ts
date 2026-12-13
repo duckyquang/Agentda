@@ -736,7 +736,7 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await page.unroute('**/api/send')
   })
 
-  it('leaves the box as it is when words come back refused after new ones were typed, or once another bot is open', async () => {
+  it('leaves the box as it is, and the words in the thread above why, when they come back refused after new ones were typed, or once another bot is open', async () => {
     const answers: (() => void)[] = []
     const words = ['not this time', 'not that either']
     await page.route('**/api/send', async (route) => {
@@ -762,6 +762,10 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     expect(await page.inputValue('#text')).toBe('')
     await page.unroute('**/api/send')
     await page.locator('.bot', { hasText: 'Chief' }).click()
+    // Neither went back in a box, so neither is lost.
+    await expect
+      .poll(async () => (await page.locator('#view .msg').allTextContents()).slice(-4))
+      .toEqual(['first thoughts', 'not this time', 'yes', 'not that either'])
   })
 
   // map() hands approvalCard each card's index as well, which it took as

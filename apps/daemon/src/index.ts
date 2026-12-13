@@ -334,6 +334,7 @@ const schedule = new Schedule({
   scheduler: {
     runNow: (p, id) => scheduler.runNow(p, id),
     isRunning: (bot, id) => scheduler.isRunning(bot, id),
+    arm: (now) => scheduler.arm(now),
   },
 })
 
@@ -618,11 +619,9 @@ const api = new ControlApi({
     }))
   },
   reload: () => {
-    personas = readPersonas()
-    syncBridges()
-    syncWatches()
+    const n = reloadBots()
     api.emit('bots', { changed: null })
-    return personas.length
+    return n
   },
   // The desktop mic goes through the same transcriber as a Telegram voice note
   // (ADR 0004). The route then sends what was heard the way typed words go,
@@ -1015,15 +1014,20 @@ async function handleCommand(cmd: string, args: string, chat: string, reply: (s:
     )
     return reply(rows.length ? `${rows.join('\n')}\nWebhook secrets are in the app, never in chat.` : 'no triggers — add [[triggers]] to a bot.toml')
   }
-  if (cmd === 'reload') {
-    personas = readPersonas()
-    syncBridges()
-    syncWatches()
-    return reply(`reloaded ${personas.length} bot(s)`)
-  }
+  if (cmd === 'reload') return reply(`reloaded ${reloadBots()} bot(s)`)
   return reply(
     'commands: /new /bots /room /triggers /mode <bot> ask|auto /pause /resume /audit /members /invite [member|approver|owner] /routines /record <bot> <url> /stop-recording <bot> <name> /reload',
   )
+}
+
+// Every bot.toml read again after a hand edit, from the panel or by /reload
+// in a chat. A routine turned on there is armed now, as the page's is.
+function reloadBots(): number {
+  personas = readPersonas()
+  scheduler.arm()
+  syncBridges()
+  syncWatches()
+  return personas.length
 }
 
 // Where a routine or a trigger posts: the bot's home chat, while a bridge that

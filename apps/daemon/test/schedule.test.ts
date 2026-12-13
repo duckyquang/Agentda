@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { decide, installPersona, LATE, loadPersona, loadPersonas, openDb, type Persona, RUN_NOW, withPacks } from '@agentda/core'
+import { decide, installPersona, LATE, loadPersona, loadPersonas, openDb, type Persona, RUN_NOW, Scheduler, withPacks } from '@agentda/core'
 import { connectorPacks } from '@agentda/mcp-connectors'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { canRead, Schedule } from '../src/schedule'
@@ -56,7 +56,8 @@ const MONDAY = new Date('2026-12-14T06:00:00Z')
 
 // A bots folder and a database of their own, read as the daemon reads them,
 // with GitHub connected, and a scheduler that only keeps what it was asked to
-// run: one run of a routine at a time, as the real one does.
+// run: one run of a routine at a time, as the real one does. It arms routines
+// as the real one does too, and never looks for one that is due.
 function harness(from = shipped) {
   const home = mkdtempSync(join(root, 'home-'))
   const botsDir = join(home, 'bots')
@@ -66,6 +67,7 @@ function harness(from = shipped) {
   let personas: Persona[] = []
   const reloads: string[] = []
   const running = new Set<string>()
+  const scheduler = new Scheduler(db, () => personas, async () => {})
   const schedule = new Schedule({
     personas: () => personas,
     reload: (bot) => {
@@ -81,6 +83,7 @@ function harness(from = shipped) {
         return true
       },
       isRunning: (bot, id) => running.has(`${bot}/${id}`),
+      arm: (now) => scheduler.arm(now),
     },
     now: () => MONDAY,
   })
@@ -316,6 +319,20 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(set({ days: [6, 0] })).toEqual(['on', '45 6 * * 0,6', 'Europe/London', '2026-12-19T06:45:00.000Z'])
     expect(set({ days: [0, 1, 2, 3, 4, 5, 6], tz: 'America/New_York' })).toEqual(['on', '45 6 * * *', 'America/New_York', '2026-12-14T11:45:00.000Z'])
     expect(h.reloads).toEqual(['scout', 'scout', 'scout', 'scout', 'scout'])
+  })
+
+  // The scheduler's next look may come after the lid has closed.
+  it('arms the brief as it turns it on or moves it, and forgets it as it pauses it, without waiting for the scheduler to look', () => {
+    const h = harness()
+    h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)
+    const armed = () => h.db.prepare('SELECT bot, routine, schedule, since FROM routine_armed').all()
+    const row = { bot: 'scout', routine: 'morning-brief', since: MONDAY.getTime() }
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    expect(armed()).toEqual([{ ...row, schedule: '0 8 * * 1-5|UTC' }])
+    h.schedule.set('scout', 'morning-brief', { time: '07:00' })
+    expect(armed()).toEqual([{ ...row, schedule: '0 7 * * 1-5|UTC' }])
+    h.schedule.set('scout', 'morning-brief', { enabled: false })
+    expect(armed()).toEqual([])
   })
 
   // The scheduler never runs a cron or a zone it can't read, so no run of one

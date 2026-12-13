@@ -118,7 +118,7 @@ export class Schedule {
       // The repo's bots/assistant, whose brief is the one a bot without one gets.
       shipped: string
       db: Db
-      scheduler: Pick<Scheduler, 'runNow' | 'isRunning'>
+      scheduler: Pick<Scheduler, 'runNow' | 'isRunning' | 'arm'>
       now?: () => Date
     },
   ) {}
@@ -230,6 +230,9 @@ export class Schedule {
     if (brief) setRoutine(p, BRIEF, { cron, tz: zone, enabled: on })
     else appendRoutine(p, { id: BRIEF, cron: cron ?? base.cron, tz: zone, enabled: on, prompt: base.prompt, catchUpMinutes: base.catchUpMinutes, readsOnly: base.readsOnly })
     this.deps.reload(p.id)
+    // Now, not at the scheduler's next look, which may come after the lid has
+    // closed: a slot slept through is caught up only if it was on by then.
+    this.deps.scheduler.arm(this.now)
     return this.list(p.id)
   }
 

@@ -273,6 +273,23 @@ describe('a slot missed while asleep or stopped', () => {
     expect(next.missed).toEqual([])
   })
 
+  // Turned on at 7:50:10, between two looks: the daemon arms it then, and the
+  // lid closes, or Agentda quits, before the next look.
+  it('catches a slot up after a sleep or a stop that began right after the routine was turned on', async () => {
+    for (const late of ['asleep', 'stopped'] as const) {
+      const routines = daily({ catchUpMinutes: 180, enabled: false })
+      const on = scheduled(routines)
+      await on.s.tick(at(7, 50))
+      routines[0].enabled = true
+      on.s.arm(at(7, 50, 10))
+      const { db, s, ran } = late === 'asleep' ? on : scheduled(routines, { db: on.db })
+      for (const t of [at(9, 10), at(9, 10, 30), at(9, 11)]) await s.tick(t)
+      await s.drain()
+      expect(ran, late).toEqual([['brief', { occurrence: at(8).toISOString(), late }]])
+      expect(ledger(db), late).toEqual([{ occurrence: at(8).toISOString(), status: 'done', detail: LATE[late] }])
+    }
+  })
+
   it('catches up only the newest of the slots it missed', async () => {
     const { db, s, ran } = scheduled([{ id: 'hourly', cron: '0 * * * *', prompt: 'go', enabled: true, catchUpMinutes: 180 }])
     await s.tick(at(8, 59, 30))

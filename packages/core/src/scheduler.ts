@@ -127,22 +127,11 @@ export class Scheduler {
     // last tick is a wake.
     if (this.lastTick !== undefined && t - this.lastTick > grace) this.wokeAt = t
     this.lastTick = t
-    const armed = (this.armed ??= new Map(
-      (this.db.prepare('SELECT bot, routine, schedule, since FROM routine_armed').all() as Armed[]).map((a) => [`${a.bot}/${a.routine}`, a]),
-    ))
-    const seen = new Set<string>()
+    this.arm(now)
     for (const p of this.personas()) {
       for (const r of p.routines) {
         if (!r.enabled) continue
         const key = `${p.id}/${r.id}`
-        const schedule = `${r.cron}|${r.tz ?? ''}`
-        seen.add(key)
-        let a = armed.get(key)
-        if (a?.schedule !== schedule) {
-          a = { bot: p.id, routine: r.id, schedule, since: t }
-          this.db.prepare('INSERT OR REPLACE INTO routine_armed (bot, routine, schedule, since) VALUES (@bot, @routine, @schedule, @since)').run(a)
-          armed.set(key, a)
-        }
         let due: Date
         try {
           // The most recent scheduled slot at or before now, in the routine's zone.
@@ -154,7 +143,7 @@ export class Scheduler {
         let late: RoutineRun['late']
         if (age > grace) {
           // From before it was on with this schedule: nothing was missed.
-          if (due.getTime() < a.since) continue
+          if (due.getTime() < (this.armed?.get(key)?.since ?? t)) continue
           const why = due.getTime() >= started ? 'asleep' : 'stopped'
           if (!r.catchUpMinutes || age > r.catchUpMinutes * 60_000) {
             this.skip(p, r, due, now, SKIPPED[why])
@@ -172,8 +161,31 @@ export class Scheduler {
         this.launch(p, r, { occurrence: due.toISOString(), ...(late && { late }) })
       }
     }
-    // Paused, removed or moved: armed afresh when next seen, so a slot it had
-    // while off is never caught up.
+  }
+
+  // Notes when each routine on now was turned on with its schedule. One
+  // paused, removed or moved is forgotten, to be armed afresh when next seen,
+  // so a slot it had while off is never caught up. Each tick does this, and
+  // the daemon as soon as it reads a change: armed only at the next tick, a
+  // routine turned on just before the lid closed would be armed on waking, and
+  // the slot it slept through would read as one from before it was on.
+  arm(now = new Date()): void {
+    const armed = (this.armed ??= new Map(
+      (this.db.prepare('SELECT bot, routine, schedule, since FROM routine_armed').all() as Armed[]).map((a) => [`${a.bot}/${a.routine}`, a]),
+    ))
+    const seen = new Set<string>()
+    for (const p of this.personas()) {
+      for (const r of p.routines) {
+        if (!r.enabled) continue
+        const key = `${p.id}/${r.id}`
+        const schedule = `${r.cron}|${r.tz ?? ''}`
+        seen.add(key)
+        if (armed.get(key)?.schedule === schedule) continue
+        const a = { bot: p.id, routine: r.id, schedule, since: now.getTime() }
+        this.db.prepare('INSERT OR REPLACE INTO routine_armed (bot, routine, schedule, since) VALUES (@bot, @routine, @schedule, @since)').run(a)
+        armed.set(key, a)
+      }
+    }
     for (const [key, a] of armed) {
       if (seen.has(key)) continue
       armed.delete(key)

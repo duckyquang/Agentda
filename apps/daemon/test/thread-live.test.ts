@@ -702,22 +702,30 @@ describe.runIf(live)('a scheduled brief', () => {
     expect(sent.slice(asked).filter((m) => m[0].content.startsWith('You are reader.'))).toEqual([])
   }, 90_000)
 
-  // Turned on, or moved, after its time today: nothing was missed.
-  it('leaves nothing for a slot from before it was turned on', async () => {
+  // Turned on, or moved, after its time today: nothing was missed. Armed as
+  // the reload reads it, not at the scheduler's next look, which may come
+  // after the lid has closed. reader's brief, turned on with it, is skipped
+  // at that look, which says the scheduler has looked at both.
+  it('arms a brief turned on by hand at the reload, and leaves nothing for a slot from before', async () => {
     const before = [(await ledger('briefer')).length, (await thread('briefer')).length]
+    const looked = await ledger('reader')
     const past = new Date(Date.now() - 2 * 60_000)
-    searcher(brief('remember what is waiting', `${past.getUTCMinutes()} ${past.getUTCHours()} * * *`))
-    expect((await d().api('POST', '/api/reload')).status).toBe(200)
-    // Once the scheduler has looked: it notes when it first sees a routine on.
+    const cron = `${past.getUTCMinutes()} ${past.getUTCHours()} * * *`
+    searcher(brief('remember what is waiting', cron))
+    autoBot('reader', brief('remember what is waiting'))
     const db = openDb(join(root, 'agentda.db'))
-    const armed = db.prepare(`SELECT 1 FROM routine_armed WHERE bot = 'briefer' AND routine = 'morning-brief' AND schedule = ?`)
+    let armed: unknown
     try {
-      await until(() => (armed.get(`${past.getUTCMinutes()} ${past.getUTCHours()} * * *|UTC`) ? true : undefined), 45_000, 'the scheduler')
+      expect((await d().api('POST', '/api/reload')).status).toBe(200)
+      armed = db.prepare(`SELECT schedule FROM routine_armed WHERE bot = 'briefer' AND routine = 'morning-brief'`).get()
+      await ended('reader', looked)
     } finally {
       db.close()
       searcher()
+      autoBot('reader')
       await d().api('POST', '/api/reload')
     }
+    expect(armed).toEqual({ schedule: `${cron}|UTC` })
     expect([(await ledger('briefer')).length, (await thread('briefer')).length]).toEqual(before)
   }, 60_000)
 

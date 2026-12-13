@@ -437,8 +437,10 @@ export class Setup {
   }
 
   // The name goes into bot.toml, the page's heading and the prompt's first
-  // line, as typed but for its white space.
-  private checkName(raw: unknown): string {
+  // line, as typed but for its white space. The panel's form and its rename
+  // name a bot by these rules too. self is the bot a rename is for: one
+  // keeping its name, in other capitals say, is no duplicate of itself.
+  checkName(raw: unknown, self?: string): string {
     const bad = (message: string) => refuse(message, { kind: 'invalid', field: 'name' })
     const name = (typeof raw === 'string' ? raw : '').trim().replace(/\s+/g, ' ')
     if (!name) throw bad('name the bot first')
@@ -458,7 +460,7 @@ export class Setup {
     const plain = (s: string) =>
       s.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()
     if (!/[\p{L}\p{N}]/u.test(plain(name))) throw bad('give the name at least one letter or digit')
-    const same = this.deps.personas().find((p) => plain(p.name) === plain(name))
+    const same = this.deps.personas().find((p) => p.id !== self && plain(p.name) === plain(name))
     if (same) throw bad(`you already have a bot called ${same.name}: pick another name`)
     this.noSecret(name, 'name')
     return name

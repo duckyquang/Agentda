@@ -1209,6 +1209,58 @@ describe.runIf(live)('a bot made on the chat page', () => {
   }, 30_000)
 })
 
+// The panel's own routes, with the chat page's rules for a name: the page
+// shows a name made there as it shows any other.
+describe.runIf(live)('a bot made or renamed in the panel', () => {
+  const refused = (error: string) => ({ status: 400, body: { error } })
+  const unkept = 'the name has a character it cannot keep, such as a direction mark: type it again'
+  const settings = async () => (await d().api('GET', '/api/bots/ops')).body
+
+  it('is refused a name the chat page refuses, and writes nothing for it', async () => {
+    const before = readdirSync(join(root, 'bots')).sort()
+    const cases: [unknown, string][] = [
+      ['', 'name the bot first'],
+      ['  ', 'name the bot first'],
+      ['Ops\u{202E}', unkept],
+      ['x'.repeat(41), 'keep the name to 40 characters'],
+      ['\u{3164}', 'give the name at least one letter or digit'],
+      ['ASSISTANT', 'you already have a bot called Assistant: pick another name'],
+      [`sk-${'a'.repeat(24)}`, 'that looks like an API key or a token: the bot keeps this as a plain file, so leave keys and passwords out'],
+    ]
+    for (const [name, error] of cases) expect(await d().api('POST', '/api/bots', { id: 'ops', name }), String(name)).toEqual(refused(error))
+    expect(readdirSync(join(root, 'bots')).sort()).toEqual(before)
+  }, 30_000)
+
+  it('squeezes the white space in a name, refuses a rename the chat page refuses, takes a bot’s own name in other capitals, and saves a bot named before these rules', async () => {
+    try {
+      expect(await d().api('POST', '/api/bots', { id: 'ops', name: ' Front  Desk ' })).toEqual({ status: 200, body: { bot: 'ops' } })
+      expect((await settings()).name).toBe('Front Desk')
+      const cases: [string, string][] = [
+        ['', 'name the bot first'],
+        ['Desk\u{2066}', unkept],
+        ['Assistant', 'you already have a bot called Assistant: pick another name'],
+      ]
+      for (const [name, error] of cases) expect(await d().api('POST', '/api/bots/ops', { name, browser: true }), name).toEqual(refused(error))
+      expect(await settings()).toMatchObject({ name: 'Front Desk', browser: false })
+      expect(await d().api('POST', '/api/bots/ops', { name: 'FRONT DESK' })).toEqual({ status: 200, body: { ok: true } })
+      expect(await d().api('POST', '/api/bots/ops', { name: 'Desk' })).toEqual({ status: 200, body: { ok: true } })
+      // A bot given no name goes by its id, which is a name like any other.
+      expect(await d().api('POST', '/api/bots', { id: 'desk' })).toEqual(refused('you already have a bot called Desk: pick another name'))
+      expect(existsSync(join(root, 'bots', 'desk'))).toBe(false)
+      // Written by hand, or saved before the panel checked names.
+      const toml = join(root, 'bots', 'ops', 'bot.toml')
+      const old = 'The desk that answers the night shift\u{2019}s questions'
+      writeFileSync(toml, readFileSync(toml, 'utf8').replace(/^name = .*$/m, `name = ${JSON.stringify(old)}`))
+      expect((await d().api('POST', '/api/reload', {})).status).toBe(200)
+      expect(await d().api('POST', '/api/bots/ops', { name: old, browser: true })).toEqual({ status: 200, body: { ok: true } })
+      expect(await settings()).toMatchObject({ name: old, browser: true })
+      expect(await d().api('POST', '/api/bots/ops', { name: `${old}!` })).toEqual(refused('keep the name to 40 characters'))
+    } finally {
+      await d().api('DELETE', '/api/bots/ops')
+    }
+  }, 30_000)
+})
+
 describe.runIf(live)('the daemon stopping', () => {
   it('notes the card it denies on its way out, and every note is there after a restart', async () => {
     const card = await ask('remember that my manager is Lena Park')

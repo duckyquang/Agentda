@@ -504,11 +504,16 @@ const api = new ControlApi({
     if (on) queue.denyAll('paused by the owner')
   },
   isPaused: () => paused,
-  createBot: makeBot,
+  // The panel names a bot by the chat page's rules, which every page that
+  // shows a name counts on. One given no name goes by its id.
+  createBot: (spec) => makeBot({ ...spec, name: setup.checkName(spec.name ?? spec.id) }),
   updateBot: (botId, patch) => {
     const p = personas.find((x) => x.id === botId)
     if (!p) throw new Error(`no bot named ${botId}`)
-    const next = updatePersona(p, patch)
+    // The panel sends the name with every save, so only a new one is checked:
+    // a bot named before these rules still saves its other settings.
+    const name = patch.name === undefined || patch.name === p.name ? patch.name : setup.checkName(patch.name, p.id)
+    const next = updatePersona(p, { ...patch, name })
     personas = readPersonas()
     api.emit('bots', { changed: botId })
     return next

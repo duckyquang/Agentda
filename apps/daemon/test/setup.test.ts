@@ -1132,3 +1132,14 @@ describe('POST /api/setup/bot', () => {
     await h.close()
   })
 })
+
+// The panel's form and its rename go through the same check (index.ts), and
+// thread-live drives them on a real daemon.
+describe('a name from the panel', () => {
+  it('is no duplicate of the bot a rename is for, but is of any other', async () => {
+    const h = await harness({ bots: 'scout' })
+    expect(h.setup.checkName(' SCOUT ', 'scout')).toBe('SCOUT')
+    for (const self of [undefined, 'chief']) expect(() => h.setup.checkName('SCOUT', self), self).toThrow('you already have a bot called Scout: pick another name')
+    await h.close()
+  })
+})

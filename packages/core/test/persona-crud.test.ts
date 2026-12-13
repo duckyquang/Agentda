@@ -12,6 +12,7 @@ import {
   loadPersonas,
   readMemory,
   setConfigValues,
+  setPersonaMode,
   updatePersona,
   writeMemory,
 } from '../src/index'
@@ -274,6 +275,34 @@ describe('creating and editing a bot from the app', () => {
       expect(readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8'), what).toBe(prompt)
       expect(loadPersona(p.dir).providers.map((x) => x.provider), what).toEqual(['claude', 'ollama'])
     }
+  })
+
+  // /mode and the panel's switch both come here. A mode line set above "mode"
+  // in quotes set the key twice, and the next load dropped every bot.
+  it('refuses a mode switch that would leave bot.toml unable to load, and writes nothing', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief' })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    const src = 'id = "chief"\n"mode" = "ask"\n'
+    writeFileSync(cfg, src)
+    const loaded = loadPersona(p.dir)
+
+    expect(() => setPersonaMode(loaded, 'auto')).toThrow(`${cfg} would no longer load after this change, so nothing was written`)
+    expect(readFileSync(cfg, 'utf8')).toBe(src)
+    expect(loaded.policy.mode).toBe('ask')
+    expect(loadPersonas(bots).map((x) => x.policy.mode)).toEqual(['ask'])
+  })
+
+  it('switches the bot\'s own mode, not a key of that name inside a routine', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief' })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    const routine = '[[routines]]\nid = "am"\nmode = "quiet"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n'
+    writeFileSync(cfg, `id = "chief"\n\n${routine}`)
+
+    setPersonaMode(loadPersona(p.dir), 'auto')
+    expect(readFileSync(cfg, 'utf8')).toBe(`id = "chief"\n\nmode = "auto"\n${routine}`)
+    expect(loadPersona(p.dir).policy.mode).toBe('auto')
   })
 
   it('appends a recorded routine without disturbing a byte of what came before', () => {

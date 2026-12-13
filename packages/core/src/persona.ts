@@ -185,14 +185,10 @@ export function writeMemory(p: Persona, file: string, content: string): { path: 
 }
 
 // Mode changes persist by rewriting the one line in bot.toml, so what the user
-// sees in the file is always the truth (NFR-7).
+// sees in the file is always the truth (NFR-7). setConfigValues finds the bot's
+// own line, and refuses a switch that would leave the file unable to load.
 export function setPersonaMode(p: Persona, mode: Mode): void {
-  const cfgPath = join(p.dir, 'bot.toml')
-  const src = readFileSync(cfgPath, 'utf8')
-  const next = /^\s*mode\s*=/m.test(src)
-    ? src.replace(/^\s*mode\s*=.*$/m, `mode = "${mode}"`)
-    : `mode = "${mode}"\n${src}`
-  writeFileSync(cfgPath, next)
+  setConfigValues(join(p.dir, 'bot.toml'), { mode })
   p.policy.mode = mode
 }
 

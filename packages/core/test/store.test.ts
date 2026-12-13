@@ -96,12 +96,16 @@ it('marks every conversation a database from before the marks holds, once, since
   session.run('b', 'room:launch', 'openai-api', 'api')
   // A thread on the chat page whose every turn failed, so it saved no session.
   old.prepare(`INSERT INTO chat_messages (bot, chat, role, text, ts) VALUES ('c', 'desktop:c', 'user', 'what did Anna send?', 0)`).run()
+  // And one that saved a session, as most do, so it is in both tables.
+  session.run('e', 'desktop:e', 'claude', 's5')
+  old.prepare(`INSERT INTO chat_messages (bot, chat, role, text, ts) VALUES ('e', 'desktop:e', 'user', 'file the invoice', 0)`).run()
   old.close()
 
   let store = new SessionStore(path)
   expect(store.tainted('a', 'tg:1')).toBe(UNTRACKED)
   expect(store.tainted('b', 'room:launch')).toBe(UNTRACKED)
   expect(store.tainted('c', 'desktop:c')).toBe(UNTRACKED)
+  expect(store.tainted('e', 'desktop:e')).toBe(UNTRACKED)
   expect(store.tainted('b', 'tg:1')).toBeUndefined()
   store.set('d', 'tg:2', 'claude', 's2') // begun after the upgrade
   store.close()

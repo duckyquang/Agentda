@@ -77,13 +77,14 @@ describe('what the claude CLI is handed', () => {
 
 describe('which cloud’s credentials claude keeps', () => {
   // A name or more under each prefix a switch keeps, so dropping any one fails
-  // here, and some of the daemon's own.
+  // here, and some of the daemon's own. Its Google connector's
+  // GOOGLE_OAUTH_CREDENTIALS fails a Google switch that keeps all of GOOGLE_*.
   const clouds = {
     aws: ['AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK'],
     google: ['GOOGLE_APPLICATION_CREDENTIALS'],
     azure: ['AZURE_CLIENT_SECRET', 'MSI_SECRET'],
   }
-  const daemon = ['OPENAI_API_KEY', 'NOTION_TOKEN', 'GITHUB_TOKEN', 'AGENTDA_IMAP_PASS', 'JIRA_EMAIL']
+  const daemon = ['OPENAI_API_KEY', 'NOTION_TOKEN', 'GITHUB_TOKEN', 'AGENTDA_IMAP_PASS', 'JIRA_EMAIL', 'GOOGLE_OAUTH_CREDENTIALS']
   const secrets = Object.fromEntries([...Object.values(clouds).flat(), ...daemon].map((k) => [k, `made-up-${k}`]))
   // Only names are compared, so a failure prints no value.
   const kept = (name: string, value: string) => Object.keys(claudeEnv({ ...secrets, [name]: value, PATH: '/usr/bin' })).sort()

@@ -1212,10 +1212,11 @@ function trimUrl(url) {
 const loose = (s, start, after) => !/\w/.test(s[start - 1] ?? '') && !/\w/.test(s[after] ?? '')
 
 // links: false for none, or a check that a safe address must pass as well to
-// be one. An address it refuses is shown, as text: behind a label, a planted
+// be one, given what the link would show: its label's text, or the address as
+// written. An address it refuses is shown, as text: behind a label, a planted
 // one would look like wherever the label says.
 function inline(s, links = true) {
-  const linked = (href) => !!href && (links === true || links(href))
+  const linked = (href, label) => !!href && (links === true || links(href, label))
   const out = document.createDocumentFragment()
   let buf = ''
   const put = (node) => {
@@ -1260,7 +1261,7 @@ function inline(s, links = true) {
         const target = s.slice(close + 2, end).trim().split(/\s+/)[0].replace(/^<|>$/g, '')
         const href = safeUrl(target)
         const label = inline(s.slice(i + 1, close), false)
-        put(linked(href) ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : h('span', {}, label, href && ` (${href})`))
+        put(linked(href, label.textContent) ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, label) : h('span', {}, label, href && ` (${href})`))
         i = end + 1
         continue
       }
@@ -1269,7 +1270,7 @@ function inline(s, links = true) {
       AUTOLINK.lastIndex = i
       const m = AUTOLINK.exec(s)
       const href = m && safeUrl(m[1])
-      if (linked(href)) {
+      if (linked(href, m?.[1])) {
         put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, m[1]))
         i += m[0].length
         continue
@@ -1296,7 +1297,7 @@ function inline(s, links = true) {
       const m = BARE.exec(s)
       const url = m && trimUrl(m[0])
       const href = url && safeUrl(url)
-      if (linked(href)) {
+      if (linked(href, url)) {
         put(h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, url))
         i += url.length
         continue
@@ -1612,8 +1613,20 @@ function dayOf(when, tz) {
   return Date.UTC(p.year, p.month - 1, p.day) / 864e5
 }
 // What a routine leaves was written with nobody there, from what strangers
-// wrote, such as on GitHub: it links there and nowhere else.
-const onGitHub = (href) => new URL(href).hostname === 'github.com'
+// wrote, such as on GitHub: it links to an issue or a pull request there and
+// nowhere else, with nothing after it. Any other page on github.com can ask
+// for something, such as an app's sign-in that hands it the person's repos.
+// The link shows the item's own name, as the brief writes it, octo/app#41, or
+// the address just as it opens, whatever the capitals, as a note's first is
+// made one: written with dots or escapes the browser takes out, one could read
+// as a sign-in and open an issue.
+const onGitHub = (href, shown) => {
+  const u = new URL(href)
+  const item = /^\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)\/?$/.exec(u.pathname)
+  if (u.protocol !== 'https:' || u.host !== 'github.com' || u.username || u.password || u.search || u.hash || !item) return false
+  const s = shown.trim().toLowerCase()
+  return s === href.toLowerCase() || s === `${item[1]}/${item[2]}#${item[3]}`.toLowerCase()
+}
 
 // Above a routine's reply, the slot it ran for, and when it ran if that was
 // late. ts: when the reply came, the nearest the chat has to when it ran.

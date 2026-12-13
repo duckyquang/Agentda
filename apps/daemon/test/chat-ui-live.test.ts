@@ -2881,38 +2881,67 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await tab.locator('#list .me').count()).toBe(0)
     })
 
-    it('links a brief to GitHub alone, as it streams and once it is in, and shows any other address after its label as text', async () => {
+    it('links a brief to GitHub issues and pull requests alone, each behind its own name or as its own address, as it streams and once it is in, and shows any other address as text', async () => {
       const tab = await open()
+      const oauth = 'https://github.com/login/oauth/authorize?client_id=Iv1.stranger&scope=repo'
+      // The browser takes the dots out: it opens octo/app#46.
+      const dotted = 'https://github.com/login/oauth/authorize/../../../octo/app/issues/46'
       const text = [
-        'Waiting for your review (1)',
+        'Waiting for your review (3)',
         '[octo/app#41](https://github.com/octo/app/pull/41) Fix login redirect',
+        `[Octo/App#7](https://github.com/octo/app/issues/7/) Sign in again at ${oauth}`,
+        '[octo/app#8](https://github.com/evil/app/issues/8) Looks like one of ours',
+        `https://github.com/octo/app/issues/43 Flaky CI, as at ${dotted}, <https://github.com:443/octo/app/issues/42> or [octo/app#50](https://github.com/octo/app/issues/50#${oauth}), and HTTPS://GitHub.com/octo/app/issues/44`,
         '',
         'Worth a look',
         '',
-        'octo/api#12 asks you to [sign in again](http://login.evil.example/session) at <https://evil.example/a> or https://paste.example/x',
+        `octo/api#12 asks you to [sign in again](http://login.evil.example/session) at <https://evil.example/a>, [authorize](${oauth}) or https://paste.example/x`,
       ].join('\n')
       const links = (l: Locator) => l.locator('a').evaluateAll((as) => as.map((a) => `${a.textContent} ${a.getAttribute('href')}`))
+      // Its own items, by their names or their addresses as they open,
+      // whatever the capitals: the planted sign-in, a label that names another
+      // repo's item, an address that opens other than it reads, one with more
+      // after it, and every other address are text.
+      const items = [
+        'octo/app#41 https://github.com/octo/app/pull/41',
+        'Octo/App#7 https://github.com/octo/app/issues/7/',
+        'https://github.com/octo/app/issues/43 https://github.com/octo/app/issues/43',
+        'HTTPS://GitHub.com/octo/app/issues/44 https://github.com/octo/app/issues/44',
+      ]
+      const said = [
+        'Octo/App#7 Sign in again at https://github.com/login/oauth/authorize?client_id=Iv1.stranger&scope=repo',
+        'octo/app#8 (https://github.com/evil/app/issues/8) Looks like one of ours',
+        `https://github.com/octo/app/issues/43 Flaky CI, as at ${dotted}, <https://github.com:443/octo/app/issues/42> or octo/app#50 (https://github.com/octo/app/issues/50#${oauth}), and HTTPS://GitHub.com/octo/app/issues/44`,
+        'Worth a look',
+        `octo/api#12 asks you to sign in again (http://login.evil.example/session) at <https://evil.example/a>, authorize (${oauth}) or https://paste.example/x`,
+      ]
       const t = startTurn(BOT, brief())
       t.act('text', { text })
       const live = tab.locator('.turn .reply').last()
       await live.getByText('Worth a look').waitFor()
-      expect(await links(live)).toEqual(['octo/app#41 https://github.com/octo/app/pull/41'])
-      const worth = 'octo/api#12 asks you to sign in again (http://login.evil.example/session) at <https://evil.example/a> or https://paste.example/x'
-      expect(await live.locator('p').last().textContent()).toBe(worth)
+      expect([await links(live), (await reads(live)).slice(-5)]).toEqual([items, said])
 
       const m = log('bot', text, briefReply(brief(), { turn: t.id }))
       t.end()
       const done = tab.locator(`.reply[data-id="${m.id}"]`)
       await done.waitFor()
-      expect([await links(done), await done.locator('p').last().textContent()]).toEqual([['octo/app#41 https://github.com/octo/app/pull/41'], worth])
+      expect([await links(done), (await reads(done)).slice(-5)]).toEqual([items, said])
       // A reply the person asked for keeps its links.
       const asked = log('bot', text)
       const reply = tab.locator(`.reply[data-id="${asked.id}"]`)
       await reply.waitFor()
       expect(await links(reply)).toEqual([
-        'octo/app#41 https://github.com/octo/app/pull/41',
+        ...items.slice(0, 2),
+        `${oauth} ${oauth}`,
+        'octo/app#8 https://github.com/evil/app/issues/8',
+        items[2],
+        `${dotted} https://github.com/octo/app/issues/46`,
+        'https://github.com:443/octo/app/issues/42 https://github.com/octo/app/issues/42',
+        `octo/app#50 https://github.com/octo/app/issues/50#${oauth}`,
+        items[3],
         'sign in again http://login.evil.example/session',
         'https://evil.example/a https://evil.example/a',
+        `authorize ${oauth}`,
         'https://paste.example/x https://paste.example/x',
       ])
     })
@@ -3082,7 +3111,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
 
       await view.getByRole('button', { name: 'Done' }).click()
       const long = 'https://github.com/a-very-long-organisation-name/a-repository-with-a-long-name/pull/12345'
-      log('bot', `[octo/app#41](${long}) Fix login redirect, and [sign in again](http://login.evil.example/session/with/a/long/path/that/does/not/wrap)`, briefReply(brief()))
+      log('bot', `[a-very-long-organisation-name/a-repository-with-a-long-name#12345](${long}) Fix login redirect, and [sign in again](http://login.evil.example/session/with/a/long/path/that/does/not/wrap)`, briefReply(brief()))
       const note = log('note', "(skipped: Agentda wasn't running)", { kind: 'skipped', routine: brief() })
       await small.locator(`[data-id="${note.id}"]`).waitFor()
       expect(await fits()).toEqual([0, [], []])

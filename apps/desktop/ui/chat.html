@@ -857,9 +857,9 @@ let bot = (() => { try { return sessionStorage.getItem(BOT_KEY) } catch { return
 const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
 // A change goes to the bot in view only once its status is in: until then
 // what a step shows is the last bot's, and what is chosen there would land
-// on this one.
+// on this one. A check changes no bot, and answers with this one's status.
 const setupPath = (p = '') => {
-  if (p && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
+  if (p && p !== '/check' && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
   return `/api/setup${p}?bot=${encodeURIComponent(bot)}`
 }
 let firstRun = false
@@ -3347,8 +3347,10 @@ async function reload() {
       grow()
       renderThread({})
       if (routed) {
-        // Nothing begun for the gone bot lands on this one. New chat's
-        // question names the bot it was asked about, so it stays.
+        // Nothing begun for the gone bot lands on this one: the card its row
+        // was waiting with is not this one's. New chat's question names the
+        // bot it was asked about, so it stays.
+        if (switching) switching.toCard = false
         drawerEl.close()
         if (view === 'setup') openChat()
         announce(`${chosen ? `${isolated(named)} was removed` : 'The bot you had open was removed'}. This is ${isolated(status.assistant)}.`)
@@ -3384,13 +3386,13 @@ async function reload() {
     // A switch whose thread could not be read says so where the thread goes,
     // once: read again on a reconnect and failed again, it replaces the last.
     if (drawn !== bot) {
-      const retry = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
+      const fix = h('button', { class: 'btn', type: 'button', onclick: () => switchTo(named, to ?? {}) }, 'Try again')
       $('thread-failed')?.remove()
-      list.append(h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), retry)))
+      list.append(h('div', { class: 'note bad', id: 'thread-failed' }, icon('alert'), h('div', {}, h('p', {}, cap(err.message)), fix)))
       // Begun from the New bot form, the switch shows the chat, as land() would.
       if (to && view !== 'chat') openChat()
       // Tried again from here, focus went with the note it replaced.
-      if (document.activeElement === document.body) retry.focus()
+      if (document.activeElement === document.body) fix.focus()
     }
   } finally {
     loading = false

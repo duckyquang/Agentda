@@ -2026,7 +2026,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // Listed by a page: a bot it lists for the first time counts as read.
     const listed = (p: Page, ids: string[]) => p.waitForFunction((ids) => ids.every((id) => id in JSON.parse(localStorage.getItem('agentda-seen') ?? '{}')), ids)
 
-    // Made or removed as the control panel does it.
+    // Made or removed as the control panel does it. One removed is still
+    // cleared after the test, with what it left in its thread.
+    const gone: string[] = []
     async function add(...made: Persona[]) {
       bots.push(...made)
       api.emit('bots', { changed: null })
@@ -2034,6 +2036,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     }
     function remove(id: string) {
       bots.splice(bots.findIndex((b) => b.id === id), 1)
+      gone.push(id)
       api.emit('bots', { changed: id })
     }
 
@@ -2074,7 +2077,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     // new tab: what a page has read can't then count as read in the next test.
     afterEach(async () => {
       queue.denyAll('left open by a test')
-      for (const b of bots.splice(1)) chatLog.clear(b.id, `desktop:${b.id}`)
+      // The note each card denied leaves is logged once its request resumes,
+      // and is cleared with the rest.
+      await new Promise((r) => setImmediate(r))
+      for (const id of [...bots.splice(1).map((b) => b.id), ...gone.splice(0)]) chatLog.clear(id, `desktop:${id}`)
       busy.clear()
       running.clear()
       await page.close()
@@ -3047,6 +3053,23 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await page.locator('#setup').isVisible(), await page.locator('#bot-model').textContent()]).toEqual([true, `${MODELS[1]} · ${openai.label}`])
     })
 
+    it('checks every key for a bot whose status could not be read, and shows that bot’s status the check brings back', async () => {
+      // With no Anthropic key, Scout can't answer.
+      await add(persona('scout', 'Scout', 'anthropic-api'))
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'scout',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) }),
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('scout').click()
+      await page.locator('#list .note.bad').waitFor()
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#bot-model').textContent()]).toEqual(['Scout', ''])
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Check all now' }).click()
+      await expect.poll(() => page.locator('#bot-model').textContent()).toBe('Not set up yet')
+    })
+
     it('keeps the New bot form open when a switch begun before it lands', async () => {
       await add(persona('aria', 'Aria'))
       const status = await hold((url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria')
@@ -3077,6 +3100,19 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       remove('aria')
       status.go()
       await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Aria')} was removed. This is ${iso('Assistant')}.`)
+    })
+
+    it('lands in the box, not on a card of the default bot, when a bot whose row said it was waiting is gone once chosen', async () => {
+      await add(persona('dev', 'Dev'))
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes for Dev', body: 'Attached.' }, 'dev')
+      await ask('mcp__gmail__message_send', { to: 'ben@example.com', subject: 'Minutes for the assistant', body: 'Attached.' })
+      await page.locator('article.card').waitFor()
+      await page.locator('#bot-switch').click()
+      await expect.poll(() => row('dev').textContent()).toBe('Dev, Waiting for you')
+      remove('dev')
+      await row('dev').click()
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Dev')} was removed. This is ${iso('Assistant')}.`)
+      await expect.poll(() => page.locator('#input:focus').count()).toBe(1)
     })
 
     it('says in the thread when a bot’s thread could not be read, once, and reads it again when asked to, when the daemon comes back or when that bot is chosen again', async () => {

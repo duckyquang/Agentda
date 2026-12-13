@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ChatLog, openDb } from '../src/index'
 
-// SYNTHETIC: the bots, chats and messages are made up here, and so is the
-// tool name attached to a reply. The log they go into is a real SQLite file in
-// a temp folder.
+// SYNTHETIC: the bots, chats and messages are made up here, and so are the
+// tool name and the routine attached to a reply. The log they go into is a
+// real SQLite file in a temp folder.
 
 // Made in beforeAll: a file whose tests are all skipped never runs its afterAll.
 let dir: string
@@ -93,6 +93,19 @@ describe('the newest message the chat page counts as unread', () => {
     log.add('scout', 'desktop:chief', 'bot', 'not chief')
     expect(log.newest('chief', 'desktop:chief')).toBe(warning.id)
     expect(log.newest('scout', 'desktop:scout')).toBeNull()
+  })
+
+  it('leaves out a routine’s note that it was skipped, which waits on nobody, but not a turn’s skip or a routine’s error', () => {
+    const log = fresh()
+    const routine = { id: 'morning-brief', occurrence: '2026-12-11T13:00:00.000Z' }
+    const reply = log.add('chief', 'desktop:chief', 'bot', 'Two meetings.')
+    log.add('chief', 'desktop:chief', 'note', '(skipped: missed while this computer was asleep)', { kind: 'skipped', routine })
+    expect(log.newest('chief', 'desktop:chief')).toBe(reply.id)
+
+    const capped = log.add('chief', 'desktop:chief', 'note', '(skipped: soft budget reached: 50 turns per day (estimate))', { kind: 'skipped', turn: 't1' })
+    expect(log.newest('chief', 'desktop:chief')).toBe(capped.id)
+    const failed = log.add('chief', 'desktop:chief', 'note', 'auth: the key was rejected', { kind: 'error', error: 'auth', routine })
+    expect(log.newest('chief', 'desktop:chief')).toBe(failed.id)
   })
 })
 
@@ -183,6 +196,50 @@ describe('the history a provider replays', () => {
       'Nice to meet you, Ana.',
       'Your name is Ana.',
     ])
+  })
+
+  // A routine's reply answers nothing the person typed, and is logged with
+  // the line that goes in their place.
+  const brief = (log: ChatLog, text: string, heard = 'Morning brief (scheduled)') =>
+    log.add('bot', 'chat', 'bot', text, { routine: { id: 'morning-brief', occurrence: '2026-12-11T13:00:00.000Z', heard } })
+
+  it('puts a routine’s line in the person’s place in front of its reply, so a thread that opens on one keeps it', () => {
+    const log = fresh()
+    brief(log, 'Nothing is waiting on you.')
+    log.add('bot', 'chat', 'user', 'thanks')
+    log.add('bot', 'chat', 'bot', 'Any time.')
+    brief(log, 'One review is waiting.', 'Morning brief (run now)')
+    expect(log.history('bot', 'chat')).toEqual([
+      { role: 'user', content: 'Morning brief (scheduled)' },
+      { role: 'assistant', content: 'Nothing is waiting on you.' },
+      { role: 'user', content: 'thanks' },
+      { role: 'assistant', content: 'Any time.' },
+      { role: 'user', content: 'Morning brief (run now)' },
+      { role: 'assistant', content: 'One review is waiting.' },
+    ])
+  })
+
+  it('keeps two routine replies in a row alternating, and a message of the person’s that got no reply before them', () => {
+    const log = fresh()
+    log.add('bot', 'chat', 'user', 'is anyone there?')
+    brief(log, 'Brief one.')
+    brief(log, 'Brief two.')
+    expect(log.history('bot', 'chat')).toEqual([
+      { role: 'user', content: 'is anyone there?' },
+      { role: 'user', content: 'Morning brief (scheduled)' },
+      { role: 'assistant', content: 'Brief one.' },
+      { role: 'user', content: 'Morning brief (scheduled)' },
+      { role: 'assistant', content: 'Brief two.' },
+    ])
+  })
+
+  it('counts a routine’s line against maxChars with its reply, and keeps or drops the two together', () => {
+    const log = fresh()
+    log.add('bot', 'chat', 'user', 'hi')
+    // 20 characters of reply and 25 of 'Morning brief (scheduled)'.
+    brief(log, 'x'.repeat(20))
+    expect(log.history('bot', 'chat', { maxChars: 45 }).map((m) => m.content)).toEqual(['Morning brief (scheduled)', 'x'.repeat(20)])
+    expect(log.history('bot', 'chat', { maxChars: 44 })).toEqual([])
   })
 
   it('holds to 40 turns and 24,000 characters unless told otherwise', () => {

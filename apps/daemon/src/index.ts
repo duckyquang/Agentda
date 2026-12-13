@@ -8,6 +8,7 @@ import {
   ApprovalQueue,
   type ApprovalRequest,
   archivePersona,
+  BRIEF_READS,
   ChatLog,
   type ChatMessage,
   createPersona,
@@ -33,6 +34,8 @@ import {
   type PersonaPatch,
   refuseReplayOnCodex,
   type Resolution,
+  routineName,
+  type RoutineOutcome,
   Scheduler,
   SessionStore,
   setPersonaMode,
@@ -50,13 +53,14 @@ import { CodexAdapter } from '@agentda/provider-codex'
 import { ApiAdapter, ollamaAdapter } from '@agentda/provider-api'
 import { ReplayAdapter } from '@agentda/watch'
 import { CONNECTORS, connectorPacks, untrustedTools } from '@agentda/mcp-connectors'
-import { ControlApi } from './api'
+import { ControlApi, type RoutineMeta } from './api'
 import { briefing } from './briefing'
 import { createDiscordBridge } from './discord'
 import { createSlackBridge } from './slack'
 import { Recordings } from './recording'
 import { RoomHub } from './rooms'
 import { handsOffFrom, planDispatch, Serial, type Speaker, Speakers } from './routing'
+import { canRead, NOTHING_TO_READ } from './schedule'
 import { ownServers } from './servers'
 import { Setup } from './setup'
 import { createBridge } from './telegram'
@@ -198,6 +202,8 @@ interface Running {
   steps: { name: string; input?: unknown; ok?: boolean; card?: 'denied' | 'withdrawn' }[]
   text: string
   seq: number
+  // So a page opened mid-turn can head it as the routine's, not as a reply.
+  routine?: RoutineMeta
 }
 const running = new Map<string, Running>()
 // The step each open card waits on, as the page draws it: the newest call of
@@ -476,7 +482,7 @@ const api = new ControlApi({
       return {
         messages: chatLog.list(botId, chat),
         busy: turns.isBusy(botId),
-        ...(now && { running: { turn: now.turn, steps: now.steps, text: now.text, seq: now.seq } }),
+        ...(now && { running: { turn: now.turn, steps: now.steps, text: now.text, seq: now.seq, routine: now.routine } }),
       }
     },
     clear: (botId) => {
@@ -491,8 +497,12 @@ const api = new ControlApi({
     },
     peek: (botId) => {
       const chat = `desktop:${botId}`
+      // A reply always counts as unread, so when the newest message is the
+      // brief's, it is the one the picker's New stands for: "New brief".
+      const [newest] = chatLog.list(botId, chat, 1)
+      const brief = newest?.role === 'bot' && (newest.meta?.routine as RoutineMeta | undefined)?.id === 'morning-brief'
       // Working… means a turn in this thread, not the bot busy somewhere else.
-      return { busy: replying(chat), last: chatLog.newest(botId, chat) }
+      return { busy: replying(chat), last: chatLog.newest(botId, chat), brief }
     },
   },
   setMode: (botId, mode) => {
@@ -1018,28 +1028,59 @@ function homeChat(p: Persona): string {
 const scheduler = new Scheduler(
   db,
   () => personas,
-  async (persona, routineId, prompt) => {
-    const chat = homeChat(persona)
+  async (persona, routineId, prompt, run) => {
     const routine = persona.routines.find((r) => r.id === routineId)
+    // A reads-only routine, the morning brief, posts where the chat page
+    // shows it. Every other routine keeps its home chat (FR-32).
+    const chat = routine?.readsOnly ? `desktop:${persona.id}` : homeChat(persona)
+    const meta: RoutineMeta = {
+      id: routineId,
+      occurrence: run.occurrence,
+      ...(routine?.tz && { tz: routine.tz }),
+      ...(run.late && { late: run.late }),
+      ...(run.manual && { manual: true }),
+    }
     const refusal = routine?.steps ? refuseReplayOnCodex(persona) : undefined
     if (refusal) return { status: 'error' as const, detail: refusal }
+    // With none of its reads let through, a turn would only say so.
+    if (routine?.readsOnly && !canRead(persona)) {
+      log(persona.id, chat, 'note', `(skipped: ${NOTHING_TO_READ})`, { kind: 'skipped', routine: meta })
+      return { status: 'skipped' as const, detail: NOTHING_TO_READ }
+    }
 
+    // Kept only when a daemon on its way out starts nothing.
+    let outcome: RoutineOutcome = { status: 'skipped', detail: 'Agentda stopped before it ran' }
     // Same path as a chat message, so a routine gets the live checklist, the
     // activity stream and, outside a bot's own thread in the app, handoffs,
     // and so chatFor is set for the approval card this run may raise. Awaited
     // here — unlike a chat message — because the ledger row is the outcome of
     // this run.
     await enqueueTurn(persona, chat, prompt, `${routineId}:${randomUUID()}`, {
-      scheduled: true,
+      // Run now isn't held to quiet hours: the person who asked is right there.
+      scheduled: !run.manual,
       // The thread as it is now. A message sent from here on waits behind
       // this run for a turn of its own, and heard here too it would be acted
       // on twice.
       answering: (chatLog.list(persona.id, chat, 1)[0]?.id ?? 0) + 1,
+      routine: meta,
+      readsOnly: routine?.readsOnly,
+      outcome: (o) => (outcome = o),
       // A routine with a recorded script replays it; one without is a prompt,
       // as routines have always been.
       ...(routine?.steps ? { replay: replayOptions(persona, routine.steps) } : {}),
     })
-    return { status: 'done' as const }
+    return outcome
+  },
+  {
+    // Today's slot of a routine that didn't run, said once, in the bot's own
+    // thread: the chat page offers Run now there, and no bridge hears it.
+    missed: (persona, routineId, occurrence, reason) => {
+      const tz = persona.routines.find((r) => r.id === routineId)?.tz
+      log(persona.id, `desktop:${persona.id}`, 'note', `(skipped: ${reason})`, {
+        kind: 'skipped',
+        routine: { id: routineId, occurrence, ...(tz && { tz }) },
+      })
+    },
   },
 )
 
@@ -1069,7 +1110,17 @@ function enqueueTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { scheduled?: boolean; replay?: unknown; silent?: boolean; untrusted?: boolean; outside?: string; answering?: number } = {},
+  opts: {
+    scheduled?: boolean
+    replay?: unknown
+    silent?: boolean
+    untrusted?: boolean
+    outside?: string
+    answering?: number
+    routine?: RoutineMeta
+    readsOnly?: boolean
+    outcome?: (o: RoutineOutcome) => void
+  } = {},
 ): Promise<string> {
   // Read as the turn is queued, not as it starts: it can wait for longer than
   // a task's mark lasts, and starts on what reached the task all the same.
@@ -1082,7 +1133,8 @@ function enqueueTurn(
     const current = personas.find((x) => x.id === persona.id) ?? persona
     if (recordings.has(current.id)) {
       const m = `${current.id} is recording a routine right now — stop the recording first.`
-      await post(current, chat, 'note', m, { kind: 'skipped' })
+      opts.outcome?.({ status: 'skipped', detail: m })
+      await post(current, chat, 'note', m, { kind: 'skipped', ...(opts.routine && { routine: opts.routine }) })
       return m
     }
     return runTurn(current, chat, input, task, { ...opts, taskMarked })
@@ -1106,7 +1158,20 @@ async function runTurn(
   chat: string,
   input: string,
   task: string,
-  opts: { silent?: boolean; scheduled?: boolean; replay?: unknown; untrusted?: boolean; outside?: string; taskMarked?: boolean; answering?: number } = {},
+  opts: {
+    silent?: boolean
+    scheduled?: boolean
+    replay?: unknown
+    untrusted?: boolean
+    outside?: string
+    taskMarked?: boolean
+    answering?: number
+    // A routine's run: the routine, kept on what the turn leaves in the
+    // thread; whether it may only read; and where to say how it came out.
+    routine?: RoutineMeta
+    readsOnly?: boolean
+    outcome?: (o: RoutineOutcome) => void
+  } = {},
 ): Promise<string> {
   chatFor.set(persona.id, chat)
   // Ties what streams during the turn to what is logged at its end. Text a
@@ -1114,7 +1179,7 @@ async function runTurn(
   // message with the same turn is, and the page puts it in place of the text.
   const turn = randomUUID()
   // What the turn has done so far, for a page that opens while it runs.
-  const now: Running = { chat, turn, steps: [], text: '', seq: 0 }
+  const now: Running = { chat, turn, steps: [], text: '', seq: 0, routine: opts.routine }
   // The desktop renders a live checklist off these, so they are emitted as the
   // turn happens rather than summarised at the end. Chat gets the same thing as
   // one message edited in place. Each one is numbered and sent in the same
@@ -1129,16 +1194,18 @@ async function runTurn(
   // or a watched file gets none, since a stranger wrote its input. Its reply
   // still joins the thread, and on a CLI it resumes the chat's session and
   // saves its own over it, so the runner marks the chat: writes there ask
-  // until it starts over.
+  // until it starts over. A reads-only routine, the brief, gets none either:
+  // it asks for nothing the thread could help with. On a CLI it still resumes
+  // the chat's session, as any turn does.
   const history =
-    chat === `desktop:${persona.id}` && !opts.silent && !opts.replay && !opts.untrusted
+    chat === `desktop:${persona.id}` && !opts.silent && !opts.replay && !opts.untrusted && !opts.readsOnly
       ? chatLog.history(persona.id, chat, { answering: opts.answering, maxChars: persona.provider === 'ollama' ? 6_000 : undefined })
       : undefined
   const warnings: string[] = []
   let res: TurnResult
   // Only now, so the finally below is sure to take it out again.
   running.set(turn, now)
-  activity({ kind: 'start' })
+  activity({ kind: 'start', ...(opts.routine && { routine: opts.routine }) })
   try {
     res = await runner
       .run(persona, chat, input, {
@@ -1148,6 +1215,9 @@ async function runTurn(
         task,
         taskMarked: opts.taskMarked,
         history,
+        // Nobody may be there to answer a card, so the gate refuses anything
+        // but the brief's own reads, at once.
+        reads: opts.readsOnly ? BRIEF_READS : undefined,
         ...(opts.replay ? { provider: 'replay', adapterOptions: { replay: opts.replay } } : {}),
         onEvent: (e) => {
           if (e.type === 'result') sessionOwner.set(e.sessionId, persona.id)
@@ -1180,20 +1250,39 @@ async function runTurn(
         liveLists.delete(persona.id)
         await list?.finish()
       })
+    // A routine's ledger row says what came of it, not only that it ran.
+    opts.outcome?.(
+      res.skipped
+        ? { status: 'skipped', detail: res.skipped }
+        : res.error
+          ? { status: 'error', detail: res.error.hint ?? res.error.message }
+          : res.text.trim()
+            ? { status: 'done' }
+            : { status: 'error', detail: 'no reply' },
+    )
     for (const n of res.notices ?? []) await post(persona, chat, 'note', n, { kind: 'notice', turn }) // e.g. a provider switch
-    if (res.skipped) await post(persona, chat, 'note', `(skipped: ${res.skipped})`, { kind: 'skipped', turn })
+    if (res.skipped) await post(persona, chat, 'note', `(skipped: ${res.skipped})`, { kind: 'skipped', turn, ...(opts.routine && { routine: opts.routine }) })
     else if (res.error) {
       await post(persona, chat, 'note', `${res.error.kind}: ${res.error.hint ?? res.error.message}`, {
         kind: 'error',
         error: res.error.kind,
         provider: res.provider,
         turn,
+        ...(opts.routine && { routine: opts.routine }),
       })
     } else {
       // ok is left out for a provider that runs tools inside its own binary
       // and never says how they went, and card unless a card stopped the step.
+      // heard is what a later turn hears in the person's place
+      // (ChatLog.history): nobody typed the routine's prompt.
       if (res.text.trim()) {
-        await post(persona, chat, 'bot', res.text, { turn, tools: now.steps.map(({ name, ok, card }) => ({ name, ok, card })) })
+        await post(persona, chat, 'bot', res.text, {
+          turn,
+          tools: now.steps.map(({ name, ok, card }) => ({ name, ok, card })),
+          ...(opts.routine && {
+            routine: { ...opts.routine, heard: `${routineName(opts.routine.id)} (${opts.routine.manual ? 'run now' : 'scheduled'})` },
+          }),
+        })
         for (const w of warnings) log(persona.id, chat, 'note', w, { kind: 'warning', turn })
       } else if (warnings.length) {
         // Why there is nothing, which "(no reply)" would leave unsaid.

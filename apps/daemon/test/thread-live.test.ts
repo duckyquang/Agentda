@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadPersona, openDb, OUTSIDE, SessionStore } from '@agentda/core'
+import { LATE, loadPersona, openDb, OUTSIDE, READS_ONLY, SessionStore, SKIPPED } from '@agentda/core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PAGE_BOTS } from './assistant-requests'
 
@@ -30,12 +30,14 @@ const CHAT = '/api/chat/assistant'
 // "remember …" asks to keep a note, and says how that went. "look …" reads
 // the notes twice, says something, and then holds the reply open until the
 // test lets it finish or the daemon goes away, and "wait for it" holds it
-// at once. "pass …" ends the reply on a line handing work to relay. The bots
-// added further down go by the name their prompt gives them: lead ends what
-// it says of a webhook on a line handing it to keeper, and in a room pins a
-// note and calls on keeper; keeper keeps a note of whatever reaches it;
-// triage reads issue 7 and keeps a note of what it says; clerk keeps a note
-// of every file it is told came in.
+// at once. "pass …" ends the reply on a line handing work to relay. "say
+// nothing" gets a reply with no words in it, and "over the limit" the 429 a
+// provider over its quota answers with. The bots added further down go by
+// the name their prompt gives them: lead ends what it says of a webhook on a
+// line handing it to keeper, and in a room pins a note and calls on keeper;
+// keeper keeps a note of whatever reaches it; triage reads issue 7 and keeps
+// a note of what it says; clerk keeps a note of every file it is told came
+// in.
 const held: (() => void)[] = []
 // What the model was sent, request by request.
 const sent: { role: string; content: string; tool_name?: string }[][] = []
@@ -64,6 +66,7 @@ const model = createServer((req, res) => {
         res.end()
       })
     }
+    if (asked === 'over the limit') return void res.writeHead(429).end(JSON.stringify({ error: 'too many requests' }))
     res.writeHead(200, { 'content-type': 'application/x-ndjson' })
     if (last.role === 'tool' && asked.startsWith('look')) return hold('Still looking')
     if (asked === 'wait for it') return hold('Waiting')
@@ -88,7 +91,7 @@ const model = createServer((req, res) => {
       const read = { function: { name: 'mcp__agentda__memory_read', arguments: {} } }
       line({ content: 'Let me look.', tool_calls: [read, read] })
     } else if (asked.startsWith('pass')) line({ content: 'Passing this on.\n@relay: say hello' })
-    else line({ content: 'Hello.' })
+    else if (asked !== 'say nothing') line({ content: 'Hello.' })
     line({}, true)
     res.end()
   })
@@ -500,13 +503,223 @@ describe.runIf(live)('a routine for a bot nobody has talked to', () => {
         'the routine',
       )
       expect(row).toMatchObject({ routine: 'digest', status: 'done', detail: null })
-      // The next run may have begun by now, which says the same.
-      expect(((await d().api('GET', '/api/chat/briefer')).body.messages as any[]).map((m) => [m.role, m.text])[0]).toEqual(['bot', 'Hello.'])
+      // The next run may have begun by now, which says the same. Nobody typed
+      // the routine's prompt, so no row stands for it: the reply carries the
+      // line a later turn hears in the person's place.
+      const [first] = (await d().api('GET', '/api/chat/briefer')).body.messages as any[]
+      expect([first.role, first.text, first.meta.routine]).toEqual(['bot', 'Hello.', { id: 'digest', occurrence: expect.any(String), heard: 'Digest (scheduled)' }])
+      // A reply like any other: the picker's New for it isn't "New brief".
+      expect((await picker('briefer')).brief).toBe(false)
     } finally {
       autoBot('briefer')
       await d().api('POST', '/api/reload')
     }
   }, 90_000)
+})
+
+const ledger = async (bot: string) => (await d().api('GET', `/api/routines?bot=${bot}`)).body.rows as any[]
+const thread = async (bot: string) => (await d().api('GET', `/api/chat/${bot}`)).body.messages as any[]
+const picker = async (bot: string) => ((await d().api('GET', '/api/chats')).body.bots as any[]).find((b) => b.id === bot)
+
+// Four bots whose routines come due on the same look of the scheduler, and
+// none of which gets a reply: one with no turns a day left, one on a
+// provider whose key was never saved, one on a model over its quota, and one
+// whose model says nothing. The ledger says which, not just that each ran.
+describe.runIf(live)('a routine that gets no reply', () => {
+  it('is recorded as skipped or as an error, with why, and its note in the thread names the routine', async () => {
+    const bots = ['capped', 'keyless', 'limited', 'mute']
+    const routine = (prompt: string) => `\n[[routines]]\nid = "digest"\ncron = "*/5 * * * * *"\nprompt = "${prompt}"\n`
+    autoBot('capped', `daily_turn_cap = 0\n${routine('routine: write the digest')}`)
+    autoBot('keyless', routine('routine: write the digest'))
+    const keyless = join(root, 'bots', 'keyless', 'bot.toml')
+    writeFileSync(keyless, readFileSync(keyless, 'utf8').replace('provider = "ollama"', 'provider = "openai-api"'))
+    autoBot('limited', routine('over the limit'))
+    autoBot('mute', routine('say nothing'))
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    let rows: any[]
+    try {
+      rows = await until(async () => {
+        const finished = await Promise.all(bots.map(async (bot) => (await ledger(bot)).find((r) => r.status !== 'running')))
+        return finished.every(Boolean) ? finished : undefined
+      }, 45_000, 'the four routines')
+    } finally {
+      for (const bot of bots) autoBot(bot)
+      await d().api('POST', '/api/reload')
+    }
+    expect(rows.map((r) => [r.status, r.detail])).toEqual([
+      ['skipped', 'soft budget reached: 0 turns per day (estimate)'],
+      ['error', 'no adapter for openai-api'],
+      // The provider's hint, which says what to do, over its message.
+      ['error', expect.stringMatching(/^This API key is over its rate limit/)],
+      ['error', 'no reply'],
+    ])
+    const said = await Promise.all(bots.map(async (bot) => (await thread(bot)).map((m) => [m.role, m.text, m.meta.kind, m.meta.routine])))
+    const digest = (i: number) => ({ id: 'digest', occurrence: rows[i].occurrence })
+    expect(said).toEqual([
+      [['note', '(skipped: soft budget reached: 0 turns per day (estimate))', 'skipped', digest(0)]],
+      [['note', 'other: no adapter for openai-api', 'error', digest(1)]],
+      [['note', `limit: ${rows[2].detail}`, 'error', digest(2)]],
+      [['note', '(no reply)', 'warning', undefined]],
+    ])
+  }, 90_000)
+})
+
+// The morning brief as the page writes it, with a zone, here on a cron of
+// every 5 seconds: the scheduler looks every 30 s, and finds a slot due each
+// time it looks.
+const brief = (prompt: string, cron = '*/5 * * * * *') =>
+  `\n[[routines]]\nid = "morning-brief"\ncron = "${cron}"\ntz = "UTC"\nreads_only = true\nprompt = "${prompt}"\n`
+
+// briefer with a GitHub of its own: the stand-in server above, its one tool
+// the search a brief may make, granted and auto-approved as the GitHub pack
+// does it.
+function searcher(routines = '') {
+  writeFileSync(join(root, 'search.mjs'), GITHUB.replace("name: 'issue_get'", "name: 'issues_search'"))
+  autoBot('briefer', `mcp_config = "mcp.json"\nauto_approve = ["mcp__github__issues_search"]\n${routines}`)
+  writeFileSync(join(root, 'bots', 'briefer', 'mcp.json'), JSON.stringify({ mcpServers: { github: { command: process.execPath, args: [join(root, 'search.mjs')] } } }))
+}
+
+// The first run of a bot's brief that the ledger didn't hold before, once
+// it has ended.
+const ended = (bot: string, before: any[]) =>
+  until(
+    async () => (await ledger(bot)).find((r) => r.routine === 'morning-brief' && r.status !== 'running' && !before.some((b) => b.occurrence === r.occurrence)),
+    45_000,
+    `${bot}’s brief`,
+  )
+
+describe.runIf(live)('a scheduled brief', () => {
+  // The stand-in keeps a note when told to remember, and says "Not saved."
+  // when the call is refused.
+  it('has a write refused at once, with no card, tells the model why, and sends it nothing said before', async () => {
+    searcher()
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    expect((await d().api('POST', '/api/send', { bot: 'briefer', text: 'hello' })).status).toBe(202)
+    await idle('briefer')
+    const before = await ledger('briefer')
+    const from = d().seen.length
+    const asked = sent.length
+    searcher(brief('remember what is waiting'))
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    let row: any
+    try {
+      row = await ended('briefer', before)
+    } finally {
+      searcher()
+      await d().api('POST', '/api/reload')
+    }
+    await idle('briefer')
+    expect(row).toMatchObject({ status: 'done', detail: null })
+    expect(d().seen.slice(from).filter((e) => e.event === 'approval')).toEqual([])
+    const audit = ((await d().api('GET', '/api/audit?bot=briefer')).body.rows as any[]).filter((r) => r.tool === 'mcp__agentda__memory_write')
+    expect(audit.map((r) => [r.decision, r.source, r.reason, r.decided_by])).toEqual([['deny', 'auto-class', READS_ONLY, null]])
+    expect(existsSync(memory('briefer', 'people.md'))).toBe(false)
+    const messages = await thread('briefer')
+    expect(messages.filter((m) => m.meta?.kind === 'approval')).toEqual([])
+    const reply = messages.at(-1)
+    expect([reply.role, reply.text, reply.meta.routine]).toEqual([
+      'bot',
+      'Not saved.',
+      { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', heard: 'Morning brief (scheduled)' },
+    ])
+    // The prompt alone, under the section that holds the run to its reads,
+    // and then what the gate said of the note.
+    const [first, second] = sent.slice(asked)
+    expect(first.slice(1)).toEqual([{ role: 'user', content: 'remember what is waiting' }])
+    expect(first[0].content).toContain('\n# This run\n')
+    expect(second.at(-1)).toEqual({ role: 'tool', content: `Error: Denied: ${READS_ONLY}`, tool_name: 'mcp__agentda__memory_write' })
+  }, 90_000)
+
+  // Heard as the person's, "only read" could turn down a write they ask for.
+  it('is heard by the next chat turn as a line in the person’s place and its reply, and never by its prompt or its rules', async () => {
+    expect((await picker('briefer')).brief).toBe(true)
+    const asked = sent.length
+    expect((await d().api('POST', '/api/send', { bot: 'briefer', text: 'what did you find?' })).status).toBe(202)
+    await idle('briefer')
+    const [turn] = sent.slice(asked)
+    const said = turn.slice(-3).map((m) => [m.role, m.content])
+    expect(said).toEqual([
+      ['user', 'Morning brief (scheduled)'],
+      ['assistant', 'Not saved.'],
+      ['user', 'what did you find?'],
+    ])
+    expect(JSON.stringify(turn)).not.toContain('remember what is waiting')
+    expect(turn[0].content).not.toContain('# This run')
+    expect((await picker('briefer')).brief).toBe(false)
+  }, 60_000)
+
+  it('heads the run under way as the brief’s, and skips a slot that comes due before it ends, at once, with a note that isn’t unread', async () => {
+    const before = await ledger('briefer')
+    const from = d().seen.length
+    searcher(brief('wait for it'))
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    let running: any
+    let busy: any
+    let read: any
+    let picked: any
+    try {
+      await until(() => (held.length ? true : undefined), 45_000, 'the held brief')
+      running = (await ledger('briefer')).find((r) => r.status === 'running')
+      read = (await d().api('GET', '/api/chat/briefer')).body.running
+      busy = await until(async () => (await ledger('briefer')).find((r) => r.status === 'skipped' && !before.some((b) => b.occurrence === r.occurrence)), 45_000, 'the next slot')
+      picked = await picker('briefer')
+    } finally {
+      searcher()
+      await d().api('POST', '/api/reload')
+      held.shift()?.()
+    }
+    await idle('briefer')
+    const routine = { id: 'morning-brief', occurrence: running.occurrence, tz: 'UTC' }
+    expect(read.routine).toEqual(routine)
+    const start = d().seen.slice(from).find((e) => e.event === 'activity' && e.data.bot === 'briefer' && e.data.kind === 'start')
+    expect(start?.data.routine).toEqual(routine)
+    expect(busy).toMatchObject({ routine: 'morning-brief', detail: SKIPPED.busy })
+    const messages = await thread('briefer')
+    const note = messages.find((m) => m.meta?.routine?.occurrence === busy.occurrence)
+    expect([note.role, note.text, note.meta]).toEqual(['note', `(skipped: ${SKIPPED.busy})`, { kind: 'skipped', routine: { ...routine, occurrence: busy.occurrence } }])
+    // The newest message then was the note, which the picker neither counts
+    // nor calls a brief.
+    expect(picked.last).toBe(messages.filter((m) => m.role === 'bot' && m.id < note.id).at(-1).id)
+    expect(picked.brief).toBe(false)
+    expect((await ledger('briefer')).find((r) => r.occurrence === running.occurrence)).toMatchObject({ status: 'done', detail: null })
+  }, 120_000)
+
+  it('skips a brief that has nothing to read, with a note, before any turn', async () => {
+    autoBot('reader', brief('remember what is waiting'))
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    const asked = sent.length
+    let row: any
+    try {
+      row = await ended('reader', [])
+    } finally {
+      autoBot('reader')
+      await d().api('POST', '/api/reload')
+    }
+    expect(row).toMatchObject({ routine: 'morning-brief', status: 'skipped', detail: "GitHub isn't connected" })
+    expect((await thread('reader')).map((m) => [m.role, m.text, m.meta])).toEqual([
+      ['note', "(skipped: GitHub isn't connected)", { kind: 'skipped', routine: { id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC' } }],
+    ])
+    expect(sent.slice(asked).filter((m) => m[0].content.startsWith('You are reader.'))).toEqual([])
+  }, 90_000)
+
+  // Turned on, or moved, after its time today: nothing was missed.
+  it('leaves nothing for a slot from before it was turned on', async () => {
+    const before = [(await ledger('briefer')).length, (await thread('briefer')).length]
+    const past = new Date(Date.now() - 2 * 60_000)
+    searcher(brief('remember what is waiting', `${past.getUTCMinutes()} ${past.getUTCHours()} * * *`))
+    expect((await d().api('POST', '/api/reload')).status).toBe(200)
+    // Once the scheduler has looked: it notes when it first sees a routine on.
+    const db = openDb(join(root, 'agentda.db'))
+    const armed = db.prepare(`SELECT 1 FROM routine_armed WHERE bot = 'briefer' AND routine = 'morning-brief' AND schedule = ?`)
+    try {
+      await until(() => (armed.get(`${past.getUTCMinutes()} ${past.getUTCHours()} * * *|UTC`) ? true : undefined), 45_000, 'the scheduler')
+    } finally {
+      db.close()
+      searcher()
+      await d().api('POST', '/api/reload')
+    }
+    expect([(await ledger('briefer')).length, (await thread('briefer')).length]).toEqual(before)
+  }, 60_000)
 })
 
 describe.runIf(live)('two cards open in one thread', () => {
@@ -1259,6 +1472,37 @@ describe.runIf(live)('a bot made or renamed in the panel', () => {
       await d().api('DELETE', '/api/bots/ops')
     }
   }, 30_000)
+})
+
+// The brief was on before Agentda stopped, and its time came while it was
+// down. Back up, the scheduler waits until it has been running for a minute,
+// so the network is back, and runs the newest missed slot once.
+describe.runIf(live)('a brief missed while Agentda was stopped', () => {
+  it('runs once Agentda has been back a minute, and says it ran late', async () => {
+    const slot = new Date(Math.floor((Date.now() - 10 * 60_000) / 60_000) * 60_000)
+    const cron = `${slot.getUTCMinutes()} ${slot.getUTCHours()} * * *`
+    searcher(`${brief('remember what is waiting', cron)}catch_up_minutes = 180\n`)
+    expect(await d().stop()).toBe(0)
+    const db = openDb(join(root, 'agentda.db'))
+    try {
+      // On since an hour ago, as the scheduler keeps it across a restart.
+      db.prepare('INSERT OR REPLACE INTO routine_armed (bot, routine, schedule, since) VALUES (?, ?, ?, ?)').run('briefer', 'morning-brief', `${cron}|UTC`, Date.now() - 60 * 60_000)
+    } finally {
+      db.close()
+    }
+    daemon = await start()
+    let row: any
+    try {
+      row = await until(async () => (await ledger('briefer')).find((r) => r.occurrence === slot.toISOString() && r.status !== 'running'), 150_000, 'the late brief')
+    } finally {
+      searcher()
+      await d().api('POST', '/api/reload')
+    }
+    await idle('briefer')
+    expect(row).toMatchObject({ routine: 'morning-brief', status: 'done', detail: LATE.stopped })
+    const reply = (await thread('briefer')).filter((m) => m.role === 'bot').at(-1)
+    expect(reply.meta.routine).toEqual({ id: 'morning-brief', occurrence: row.occurrence, tz: 'UTC', late: 'stopped', heard: 'Morning brief (scheduled)' })
+  }, 200_000)
 })
 
 describe.runIf(live)('the daemon stopping', () => {

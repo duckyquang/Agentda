@@ -4,12 +4,18 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { amendmentReason, parseApprovalReply, safeMemoryName } from '@agentda/core'
-import type { ApprovalQueue, ApprovalRequest, ChatMessage, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec } from '@agentda/core'
+import type { ApprovalQueue, ApprovalRequest, ChatMessage, Db, Persona, PersonaPatch, Room, RoomMessage, RoomSpec, RoutineRun } from '@agentda/core'
 import type { Setup } from './setup'
 
 // An open approval as a page is shown it. replaces: what the memory file a
 // memory_write would replace holds now.
 export type Card = ApprovalRequest & { replaces?: string }
+
+// The routine a turn runs for, as the turn under way and what it leaves in
+// its bot's thread carry it, so the page can say which one it was and when:
+// the slot it ran for, the zone its time is in if it names one, and whether
+// it ran late or a person asked for it.
+export type RoutineMeta = RoutineRun & { id: string; tz?: string }
 
 // Loopback-only control API for the desktop app.
 //
@@ -35,19 +41,21 @@ export interface ApiDeps {
   setup?: Setup
   // A bot's desktop thread as the daemon logged it. busy: a turn of this bot
   // runs or waits, in any chat. running: the turn under way in this thread,
-  // if any, with its tool steps, the text streamed so far, and the seq of the
-  // newest of its activity events these hold. clear() starts a new
-  // conversation and throws while a turn is running. peek() is what the chat
-  // page's picker shows of the thread: busy there means a turn runs in it, and
-  // last is the id of its newest message that counts as unread (ChatLog.newest).
+  // if any, with its tool steps, the text streamed so far, the seq of the
+  // newest of its activity events these hold, and the routine it runs for.
+  // clear() starts a new conversation and throws while a turn is running.
+  // peek() is what the chat page's picker shows of the thread: busy there
+  // means a turn runs in it, last is the id of its newest message that counts
+  // as unread (ChatLog.newest), and brief that the thread's newest message is
+  // the morning brief's reply.
   chat?: {
     read: (botId: string) => {
       messages: ChatMessage[]
       busy: boolean
-      running?: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number }
+      running?: { turn: string; steps: { name: string; input?: unknown; ok?: boolean }[]; text: string; seq: number; routine?: RoutineMeta }
     }
     clear: (botId: string) => number
-    peek: (botId: string) => { busy: boolean; last: number | null }
+    peek: (botId: string) => { busy: boolean; last: number | null; brief?: boolean }
   }
   // What a voice note from the desktop mic says. It only transcribes: the
   // route sends what was heard the way /api/send sends typed words, except

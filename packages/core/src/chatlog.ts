@@ -44,13 +44,17 @@ export class ChatLog {
       .map(fromRow)
   }
 
-  // The newest message in a thread that the person did not write and that is
-  // not how a card ended: what the chat page counts as a reply nobody has read.
+  // The newest message in a thread that the person did not write, that is not
+  // how a card ended, and that is not a routine's note that it was skipped,
+  // which waits on nobody: what the chat page counts as a reply nobody has
+  // read.
   newest(bot: string, chat: string): number | null {
     const row = this.db
       .prepare(
         `SELECT id FROM chat_messages WHERE bot = ? AND chat = ?
-         AND (role = 'bot' OR (role = 'note' AND json_extract(meta_json, '$.kind') IS NOT 'approval')) ORDER BY id DESC LIMIT 1`,
+         AND (role = 'bot' OR (role = 'note' AND json_extract(meta_json, '$.kind') IS NOT 'approval'))
+         AND NOT (role = 'note' AND json_extract(meta_json, '$.kind') IS 'skipped' AND json_extract(meta_json, '$.routine') IS NOT NULL)
+         ORDER BY id DESC LIMIT 1`,
       )
       .get(bot, chat) as { id: number } | undefined
     return row?.id ?? null
@@ -70,6 +74,12 @@ export class ChatLog {
   // and any the person sent after it are not history yet, but replies logged
   // after it arrived are: a message sent while the bot was busy waits its
   // turn, and by then the reply it was waiting behind is part of the thread.
+  //
+  // Nobody typed what a routine's reply answers, and nothing is logged as the
+  // person's that they didn't type. So the reply carries a fixed line to go in
+  // their place, such as "Morning brief (scheduled)": the history still
+  // alternates, and the routine's prompt, which may say "only read", is never
+  // heard by a later turn as something the person asked.
   history(
     bot: string,
     chat: string,
@@ -77,17 +87,18 @@ export class ChatLog {
   ): { role: 'user' | 'assistant'; content: string }[] {
     const newestFirst = this.db
       .prepare(
-        `SELECT role, text FROM chat_messages WHERE bot = ? AND chat = ? AND role IN ('user', 'bot')
-         AND NOT (role = 'user' AND id >= ?) ORDER BY id DESC LIMIT ?`,
+        `SELECT role, text, json_extract(meta_json, '$.routine.heard') AS heard FROM chat_messages
+         WHERE bot = ? AND chat = ? AND role IN ('user', 'bot') AND NOT (role = 'user' AND id >= ?) ORDER BY id DESC LIMIT ?`,
       )
-      .all(bot, chat, opts.answering ?? Number.MAX_SAFE_INTEGER, opts.maxMessages ?? 40) as { role: 'user' | 'bot'; text: string }[]
+      .all(bot, chat, opts.answering ?? Number.MAX_SAFE_INTEGER, opts.maxMessages ?? 40) as { role: 'user' | 'bot'; text: string; heard: string | null }[]
     const out: { role: 'user' | 'assistant'; content: string }[] = []
     let chars = 0
     for (const r of newestFirst) {
       if (!r.text.trim()) continue
-      chars += r.text.length
+      chars += r.text.length + (r.heard?.length ?? 0)
       if (chars > (opts.maxChars ?? 24_000)) break
       out.unshift({ role: r.role === 'bot' ? 'assistant' : 'user', content: r.text })
+      if (r.heard) out.unshift({ role: 'user', content: r.heard })
     }
     while (out[0]?.role === 'assistant') out.shift()
     return out

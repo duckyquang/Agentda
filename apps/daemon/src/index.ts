@@ -80,7 +80,8 @@ const tokens = new TokenStore(join(home, 'telegram.json'))
 // API keys and service tokens saved from the setup page. They reach the code
 // that uses them through env() and are never put in process.env, which child
 // processes inherit, the vendor CLIs less only what cliEnv can tell by its
-// name. A value saved here wins over one from the shell.
+// name or by a password in a URL. A value saved here wins over one from the
+// shell.
 const secrets = new SecretStore(join(home, 'secrets.json'))
 const env = () => secrets.env()
 

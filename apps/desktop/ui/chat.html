@@ -859,7 +859,7 @@ const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
 // what a step shows is the last bot's, and what is chosen there would land
 // on this one.
 const setupPath = (p = '') => {
-  if (p && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose is still loading: try again in a moment')
+  if (p && st?.assistant && st.assistant.id !== bot) throw new Error('the bot you chose has not loaded yet: wait a moment, or reload the page')
   return `/api/setup${p}?bot=${encodeURIComponent(bot)}`
 }
 let firstRun = false
@@ -3332,8 +3332,8 @@ async function reload() {
     // Switched meanwhile: the bot now in view is read next.
     if (asked !== bot) return void (again = true)
     // About another bot than the one asked for: that one is gone, and the
-    // daemon answered for the default bot. Its words go with it, and the box
-    // has the default bot's back.
+    // daemon answered for the default bot. Its words and its thread go with
+    // it, and the box has the default bot's back.
     if (status.assistant && status.assistant.id !== bot) {
       typed.delete(bot)
       bot = status.assistant.id
@@ -3341,6 +3341,7 @@ async function reload() {
       input.value = typed.get(bot) ?? ''
       notSent()
       grow()
+      renderThread({})
       if (routed) {
         // Nothing begun for the gone bot lands on this one. New chat's
         // question names the bot it was asked about, so it stays.
@@ -3369,6 +3370,9 @@ async function reload() {
     } else if (view === 'gate') openChat()
     if (to) land(to)
   } catch (err) {
+    // Read again next, for the bot in view: that read says how it went, and a
+    // switch begun meanwhile lands with it.
+    if (again) return
     const to = switching
     switching = null
     if (err.status === 401) return

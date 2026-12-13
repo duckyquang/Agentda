@@ -3004,7 +3004,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
       await local.locator('.row-head').click()
       await local.getByRole('button', { name: 'Use this model' }).click()
-      await local.getByText('The bot you chose is still loading: try again in a moment', { exact: true }).waitFor()
+      await local.getByText('The bot you chose has not loaded yet: wait a moment, or reload the page', { exact: true }).waitFor()
       expect([state.provider, state.model, bots.find((b) => b.id === 'scout')?.provider]).toEqual(['openai-api', MODELS[1], 'anthropic-api'])
 
       // Once the assistant's status is in, the step is the assistant's, and stays open.
@@ -3070,6 +3070,51 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await thread
       await expect.poll(() => page.locator('#list .note.bad').isVisible()).toBe(true)
       expect([await form.isVisible(), await page.locator('#bot-label').textContent()]).toEqual([false, 'Scribe'])
+    })
+
+    it('lands a switch begun while the last one was still being read, even when that read fails', async () => {
+      await add(persona('dev', 'Dev'), persona('aria', 'Aria'))
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
+      await expect.poll(() => page.locator('#elsewhere').textContent()).toBe(`${iso('Dev')} is waiting for you.`)
+      // Aria's status is refused, but only once Dev has been chosen.
+      let asking!: () => void
+      const asked = new Promise<void>((r) => (asking = r))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await page.route(
+        (url) => url.pathname === '/api/setup' && url.searchParams.get('bot') === 'aria',
+        async (route) => {
+          asking()
+          await going
+          await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The status could not be read.' }) })
+        },
+        { times: 1 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('aria').click()
+      await asked
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      const thread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      go()
+      await thread
+      // On Dev's card, as its row said, with nothing of Aria's failure in Dev's thread.
+      await expect.poll(() => page.locator('article.card h2:focus').count()).toBe(1)
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#list .note.bad').count()]).toEqual(['Dev', 0])
+    })
+
+    it('takes a removed bot’s thread off the page at once, even when the default bot’s can’t be read', async () => {
+      log('bot', 'Dev’s own thread.', undefined, 'dev')
+      await add(persona('dev', 'Dev'))
+      await choose('dev')
+      await page.route(
+        (url) => url.pathname === `/api/chat/${BOT}`,
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 1 },
+      )
+      remove('dev')
+      await page.locator('#list .note.bad').waitFor()
+      expect([await page.locator('#bot-label').textContent(), await inOrder(page)]).toEqual(['Assistant', ['The thread could not be read.Try again']])
     })
 
     it('counts a reply another tab of this browser has on screen as read here too', async () => {

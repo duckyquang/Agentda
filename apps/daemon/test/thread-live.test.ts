@@ -539,7 +539,8 @@ describe.runIf(live)('a CLI killed with its cards open', () => {
 })
 
 describe.runIf(live)('the panel’s mic', () => {
-  // The route sends what was heard the way typed words go. A transcriber that
+  // The route sends what was heard the way typed words go, except that a
+  // recording that names no card is words for the bot. A transcriber that
   // sent it as well put every spoken message in the thread, and before the
   // model, twice.
   it('puts what was heard in the thread once, and before the model once', async () => {

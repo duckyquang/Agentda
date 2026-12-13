@@ -191,6 +191,10 @@ const persona = (id = BOT, name = 'Assistant', provider = 'openai-api'): Persona
 
 const origin = () => api.url().split('/?')[0]
 
+// A bot's name as the page puts it in a sentence: isolated, so a direction
+// mark in it can't turn the words after it round.
+const iso = (name: string) => `\u2068${name}\u2069`
+
 // Logged the way the daemon logs to a desktop thread: stored, then sent.
 function log(role: 'user' | 'bot' | 'note', text: string, meta?: Record<string, unknown>, bot = BOT) {
   const message = chatLog.add(bot, `desktop:${bot}`, role, text, meta)
@@ -1255,12 +1259,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
     api.emit('setup', { changed: 'assistant' })
     await page.getByRole('heading', { name: 'Maya', exact: true }).waitFor()
     expect(await words()).toEqual([
-      'Maya looks things up on its own. Anything that sends, changes or deletes waits here for your approval.',
-      'Message Maya',
-      `Maya runs on ${MODELS[1]} from OpenAI.`,
-      'Lets Maya read your repositories, issues and pull requests. Anything it would post or change waits for your approval.',
+      `${iso('Maya')} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`,
+      `Message ${iso('Maya')}`,
+      `${iso('Maya')} runs on ${MODELS[1]} from OpenAI.`,
+      `Lets ${iso('Maya')} read your repositories, issues and pull requests. Anything it would post or change waits for your approval.`,
     ])
-    expect(await said()).toBe('Maya said:')
+    expect(await said()).toBe(`${iso('Maya')} said:`)
 
     state.name = 'Assistant'
     api.emit('setup', { changed: 'assistant' })
@@ -2140,8 +2144,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#input:focus').waitFor()
       expect(made.slice(before)).toEqual([`?bot=${BOT} ${JSON.stringify({ name: 'Dev', instructions: 'Keep me on top of my pull requests.' })}`])
       expect([await page.locator('#bot-label').textContent(), await inOrder(page)]).toEqual(['Dev', []])
-      expect(await page.locator('#empty-untested').textContent()).toBe('Dev hasn’t been tested the way the assistant has: look over its answers.')
-      await expect.poll(() => page.locator('#say').textContent()).toBe('Made Dev.')
+      expect(await page.locator('#empty-untested').textContent()).toBe(`${iso('Dev')} hasn’t been tested the way the assistant has: look over its answers.`)
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`Made ${iso('Dev')}.`)
       // On the model of the bot it was made from.
       expect(bots.find((b) => b.id === 'dev')).toMatchObject({ name: 'Dev', provider: state.provider, model: state.model })
 
@@ -2150,7 +2154,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await picker().getByRole('button', { name: 'New bot' }).click()
       await heading.waitFor()
       expect([await name.inputValue(), await words.inputValue(), await name.getAttribute('aria-invalid'), await form.locator('.error:not([hidden])').count()]).toEqual(['', '', null, 0])
-      expect(await form.locator('.about').textContent()).toBe(`It runs on ${state.model} from ${openai.label}, like Dev. It reaches GitHub now, and Gmail, Calendar and Drive once Google is connected.`)
+      expect(await form.locator('.about').textContent()).toBe(`It runs on ${state.model} from ${openai.label}, like ${iso('Dev')}. It reaches GitHub now, and Gmail, Calendar and Drive once Google is connected.`)
       await form.getByRole('button', { name: 'Cancel' }).click()
       await page.locator('#input:focus').waitFor()
     })
@@ -2176,7 +2180,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await page.getByRole('heading', { name: 'Dev', exact: true }).count()).toBe(1)
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
       expect(await input.inputValue()).toBe('')
-      expect(await input.getAttribute('placeholder')).toBe('Message Dev')
+      expect(await input.getAttribute('placeholder')).toBe(`Message ${iso('Dev')}`)
       expect(await page.locator('#bot-model').textContent()).toBe(`${openai.defaultModel} · ${openai.label}`)
       // This tab's, as the token is.
       expect(await page.evaluate(() => sessionStorage.getItem('agentda-bot'))).toBe('dev')
@@ -2240,11 +2244,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const elsewhere = () => page.locator('#elsewhere').textContent()
       expect(await page.title()).toBe('Agentda')
       await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes for Dev', body: 'Attached.' }, 'dev')
-      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      await expect.poll(elsewhere).toBe(`${iso('Dev')} is waiting for you.`)
       expect(await dot.isVisible()).toBe(true)
       expect(await dot.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(28, 61, 124)')
       expect(await page.title()).toBe('Waiting for you · Agentda')
-      await expect.poll(() => page.locator('#say').textContent()).toBe('Dev is waiting for you.')
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`${iso('Dev')} is waiting for you.`)
       // Heard with the switch, and nothing of it in this thread.
       expect(await page.locator('#bot-switch').getAttribute('aria-describedby')).toBe('elsewhere')
       expect(await page.getByText('Minutes for Dev').count()).toBe(0)
@@ -2260,7 +2264,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await page.title()).toBe('Waiting for you · Agentda')
 
       await choose(BOT)
-      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      await expect.poll(elsewhere).toBe(`${iso('Dev')} is waiting for you.`)
       // Denied in another tab, where Dev is in view.
       const other = watch(await browser.newPage())
       await other.goto(api.url())
@@ -2290,19 +2294,19 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Logged after them: once Dev shows as new, the page has read them too.
       log('bot', 'The review is done.', undefined, 'dev')
       const elsewhere = () => page.locator('#elsewhere').textContent()
-      await expect.poll(elsewhere).toBe('New reply from Dev.')
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Dev')}.`)
       // Not blue: nothing waits on the person.
       expect(await page.locator('#bot-dot').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(29, 29, 31)')
       expect(await page.title()).toBe('Agentda')
 
       const reply = log('bot', 'Your week is clear.', undefined, 'coach')
-      await expect.poll(elsewhere).toBe('New reply from Coach and Dev.')
-      await expect.poll(() => page.locator('#say').textContent()).toBe('New reply from Coach.')
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Coach')} and ${iso('Dev')}.`)
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`New reply from ${iso('Coach')}.`)
       // Kept by this browser, not by the page, and not spoken on load: the
       // switch's description says it.
       await page.reload()
       await page.locator('#input:focus').waitFor()
-      await expect.poll(elsewhere).toBe('New reply from Coach and Dev.')
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Coach')} and ${iso('Dev')}.`)
       await page.evaluate(() => new Promise((r) => setTimeout(r, 100)))
       expect(await page.locator('#say').textContent()).toBe('')
 
@@ -2316,7 +2320,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await choose(BOT)
       await page.reload()
       await page.locator('#input:focus').waitFor()
-      await expect.poll(elsewhere).toBe('New reply from Dev.')
+      await expect.poll(elsewhere).toBe(`New reply from ${iso('Dev')}.`)
       await page.locator('#bot-switch').click()
       expect(await picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Coach', 'Dev, New'])
       await page.keyboard.press('Escape')
@@ -2392,7 +2396,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await add(persona('dev', 'Dev'))
       const elsewhere = () => page.locator('#elsewhere').textContent()
       const { id } = await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
-      await expect.poll(elsewhere).toBe('Dev is waiting for you.')
+      await expect.poll(elsewhere).toBe(`${iso('Dev')} is waiting for you.`)
       // Read while the card waits, and let in after the read made once it was answered.
       let took!: () => void
       const taken = new Promise<void>((r) => (took = r))
@@ -2446,10 +2450,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const before = chatLog.list(BOT, CHAT)
       await choose('dev')
       await page.getByRole('button', { name: 'New chat' }).click()
-      const sheet = page.getByRole('dialog', { name: 'Start a new chat with Dev?' })
+      const sheet = page.getByRole('dialog', { name: `Start a new chat with ${iso('Dev')}?` })
       await sheet.waitFor()
       expect(await page.locator('#confirm-text').textContent()).toBe(
-        'This clears the conversation here, and Dev forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay. Your other bots’ conversations stay as they are.',
+        `This clears the conversation here, and ${iso('Dev')} forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay. Your other bots’ conversations stay as they are.`,
       )
       await sheet.getByRole('button', { name: 'Start new chat' }).click()
       await sheet.waitFor({ state: 'hidden' })
@@ -2457,7 +2461,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(chatLog.list('dev', 'desktop:dev')).toEqual([])
       expect(chatLog.list(BOT, CHAT)).toEqual(before)
       // Dev was never measured the way the assistant was.
-      expect(await page.locator('#empty-untested').textContent()).toBe('Dev hasn’t been tested the way the assistant has: look over its answers.')
+      expect(await page.locator('#empty-untested').textContent()).toBe(`${iso('Dev')} hasn’t been tested the way the assistant has: look over its answers.`)
 
       // Removed in the control panel while the question is open: the page goes
       // back to the assistant, and the answer is still for Dev's thread.
@@ -2494,7 +2498,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         },
       )
       await page.getByRole('button', { name: 'New chat' }).click()
-      await page.getByRole('dialog', { name: 'Start a new chat with Coach?' }).getByRole('button', { name: 'Start new chat' }).click()
+      await page.getByRole('dialog', { name: `Start a new chat with ${iso('Coach')}?` }).getByRole('button', { name: 'Start new chat' }).click()
       await emptied
       remove('coach')
       await page.locator(`[data-id="${kept.id}"]`).waitFor()
@@ -2510,9 +2514,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.locator('#bot-switch').click()
       await row('aria').click()
       await status.asked
-      expect(await page.locator('#input').getAttribute('placeholder')).toBe('Message Aria')
+      expect(await page.locator('#input').getAttribute('placeholder')).toBe(`Message ${iso('Aria')}`)
       await page.getByRole('button', { name: 'New chat' }).click()
-      expect(await page.locator('#confirm-title').textContent()).toBe('Start a new chat with Aria?')
+      expect(await page.locator('#confirm-title').textContent()).toBe(`Start a new chat with ${iso('Aria')}?`)
       await page.locator('#confirm-cancel').click()
       status.go()
       await page.locator('#input:focus').waitFor()
@@ -2525,7 +2529,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       remove('dev')
       await page.locator(`[data-id="${kept.id}"]`).waitFor()
       expect(await page.locator('#bot-label').textContent()).toBe('Assistant')
-      await expect.poll(() => page.locator('#say').textContent()).toBe('The bot you had open was removed. This is Assistant.')
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`The bot you had open was removed. This is ${iso('Assistant')}.`)
       expect(await page.evaluate(() => sessionStorage.getItem('agentda-bot'))).toBe(BOT)
       // Removed while the tab was away: it opens on the default bot, quietly.
       await page.evaluate(() => sessionStorage.setItem('agentda-bot', 'dev'))
@@ -2559,14 +2563,14 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await page.reload()
       await page.locator('#input:focus').waitFor()
       expect(await page.locator('#setup').isVisible()).toBe(false)
-      expect(await page.locator('#banner-text').textContent()).toBe('Scout cannot answer yet: there is no Anthropic key. Add one, or choose another model.')
-      expect(await page.locator('#empty-untested').textContent()).toBe('Scout hasn’t been tested the way the assistant has: look over its answers.')
+      expect(await page.locator('#banner-text').textContent()).toBe(`${iso('Scout')} cannot answer yet: there is no Anthropic key. Add one, or choose another model.`)
+      expect(await page.locator('#empty-untested').textContent()).toBe(`${iso('Scout')} hasn’t been tested the way the assistant has: look over its answers.`)
       await page.getByRole('button', { name: 'Choose a model' }).click()
       expect(await page.locator('#setup-count').textContent()).toBe('')
       const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
       await local.locator('.row-head').click()
       await local.getByRole('button', { name: 'Use this model' }).click()
-      await local.getByText('Saved. Scout uses gemma4:latest now.').waitFor()
+      await local.getByText(`Saved. ${iso('Scout')} uses gemma4:latest now.`).waitFor()
       // Scout moved, and the assistant stayed where it was.
       expect(bots.find((b) => b.id === 'scout')).toMatchObject({ provider: 'ollama', model: 'gemma4:latest' })
       expect(state).toMatchObject({ provider: 'openai-api', model: MODELS[1] })
@@ -2587,10 +2591,10 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         return text
       }
       expect(await asked(`Remove the ${openai.label} key`)).toBe(
-        `Agentda forgets it. Assistant and Dev run on ${openai.label} now, so they cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+        `Agentda forgets it. ${iso('Assistant')} and ${iso('Dev')} run on ${openai.label} now, so they cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
       )
       expect(await asked('Remove the Anthropic key')).toBe(
-        'Agentda forgets it. Coach runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.',
+        `Agentda forgets it. ${iso('Coach')} runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
       )
       expect(await asked('Disconnect GitHub')).toBe('Agentda forgets the token, and none of your bots can reach GitHub. You can connect again with a token at any time.')
 
@@ -2631,12 +2635,19 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await status.asked
       await page.getByRole('button', { name: 'Connections', exact: true }).click()
       expect(await asked('Remove the Anthropic key')).toBe(
-        'Agentda forgets it. Mentor runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.',
+        `Agentda forgets it. ${iso('Mentor')} runs on Anthropic now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
       )
       await page.keyboard.press('Escape')
       await drawer.waitFor({ state: 'hidden' })
       status.go()
       await page.locator('#input:focus').waitFor()
+
+      // The default bot alone on a key is your assistant, whichever bot is in view.
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      expect(await asked(`Remove the ${openai.label} key`)).toBe(
+        `Agentda forgets it. Your assistant runs on ${openai.label} now, so it cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+      )
+      await page.keyboard.press('Escape')
       state.keys.delete('anthropic-api')
     })
 
@@ -2650,7 +2661,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Each state a row can be in, against the sheet.
       await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'dev')
       log('bot', 'Your week is clear.', undefined, 'coach')
-      await expect.poll(() => small.locator('#elsewhere').textContent()).toBe('Dev is waiting for you. New reply from Coach.')
+      await expect.poll(() => small.locator('#elsewhere').textContent()).toBe(`${iso('Dev')} is waiting for you. New reply from ${iso('Coach')}.`)
       const t = startTurn()
       // Short enough for the 44 px a finger needs, and no more.
       expect((await small.locator('header.bar').boundingBox())!.height).toBeLessThanOrEqual(80)
@@ -2703,6 +2714,142 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await small.emulateMedia({ reducedMotion: 'reduce' })
       expect(await moves()).toEqual(['opacity'])
       await phone.close()
+    })
+
+    it('puts a bot’s name on the page as text wherever it goes, markup and all', async () => {
+      const img = '<img src=x onerror="window.__pwned = 1">'
+      const ops = '<i>Ops</i> & co'
+      await add(persona('img', img), persona('ops', ops))
+      const elsewhere = () => page.locator('#elsewhere').textContent()
+      await ask('mcp__gmail__message_send', { to: 'anna@example.com', subject: 'Minutes', body: 'Attached.' }, 'img')
+      await expect.poll(elsewhere).toBe(`${iso(img)} is waiting for you.`)
+      log('bot', 'Done.', undefined, 'ops')
+      await expect.poll(elsewhere).toBe(`${iso(img)} is waiting for you. New reply from ${iso(ops)}.`)
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`New reply from ${iso(ops)}.`)
+      await page.locator('#bot-switch').click()
+      expect([await row('img').textContent(), await row('ops').textContent()]).toEqual([`${img}, Waiting for you`, `${ops}, New`])
+      await row('ops').click()
+      await page.locator('#input:focus').waitFor()
+      expect([await page.locator('#bot-label').textContent(), await page.locator('#input').getAttribute('placeholder')]).toEqual([ops, `Message ${iso(ops)}`])
+      await page.getByRole('button', { name: 'New chat' }).click()
+      expect([await page.locator('#confirm-title').textContent(), await page.locator('#confirm-text').textContent()]).toEqual([
+        `Start a new chat with ${iso(ops)}?`,
+        `This clears the conversation here, and ${iso(ops)} forgets it too, so outside content read in it no longer makes changes ask. Notes it saved to its memory stay. Your other bots’ conversations stay as they are.`,
+      ])
+      await page.locator('#confirm').getByRole('button', { name: 'Start new chat' }).click()
+      await page.locator('#empty').waitFor()
+      expect(await page.locator('#empty-untested').textContent()).toBe(`${iso(ops)} hasn’t been tested the way the assistant has: look over its answers.`)
+      // Every bot on the key, with no comma before the "and".
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: `Remove the ${openai.label} key`, exact: true }).click()
+      expect(await page.locator('#confirm-text').textContent()).toBe(
+        `Agentda forgets it. ${iso('Assistant')}, ${iso(ops)} and ${iso(img)} run on ${openai.label} now, so they cannot answer until you add a key or choose another model. API keys are shown only once, so keep a copy if you want it back.`,
+      )
+      await page.locator('#confirm').getByRole('button', { name: 'Cancel' }).click()
+      await page.keyboard.press('Escape')
+
+      const bold = '<b>Bold</b>'
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      await page.locator('#setup').getByLabel('Name', { exact: true }).fill(bold)
+      await page.locator('#setup').getByRole('button', { name: 'Create bot' }).click()
+      await page.locator('#input:focus').waitFor()
+      await expect.poll(() => page.locator('#say').textContent()).toBe(`Made ${iso(bold)}.`)
+      expect(await page.locator('#bot-label').textContent()).toBe(bold)
+      expect(await page.locator('img, i, b').count()).toBe(0)
+      expect(await page.evaluate(() => (window as { __pwned?: number }).__pwned)).toBeUndefined()
+    })
+
+    it('keeps the words after a bot’s name in their order, whatever direction mark the name ends in', async () => {
+      // Each letter of the words further right than the one before, as typed.
+      const leftToRight = (l: Locator, words: string) =>
+        l.evaluate((el, words) => {
+          const text = [...el.childNodes].find((n): n is Text => n.nodeType === Node.TEXT_NODE && (n as Text).data.includes(words))!
+          const at = text.data.indexOf(words)
+          const xs = [...words].map((_, i) => {
+            const r = document.createRange()
+            r.setStart(text, at + i)
+            r.setEnd(text, at + i + 1)
+            return r.getBoundingClientRect().left
+          })
+          return xs.every((x, i) => i === 0 || x > xs[i - 1])
+        }, words)
+      // On Anthropic, with no key: the banner says why it can't answer.
+      await add(persona('rlo', 'Dev\u202E', 'anthropic-api'))
+      // A name alone, in a row or the header, is a paragraph of its own, and
+      // the mark ends with it.
+      const t = startTurn('rlo')
+      await page.locator('#bot-switch').click()
+      await expect.poll(() => row('rlo').textContent()).toBe('Dev\u202E, Working…')
+      expect(await leftToRight(row('rlo').locator('.pick-state'), 'Working')).toBe(true)
+      t.end()
+      await row('rlo').click()
+      await page.locator('#empty').waitFor()
+      for (const [where, words] of [
+        ['#banner-text', 'cannot'],
+        ['#empty-text', 'looks'],
+        ['#empty-untested', 'hasn’t'],
+      ]) {
+        expect(await leftToRight(page.locator(where), words), where).toBe(true)
+      }
+      await page.getByRole('button', { name: 'New chat' }).click()
+      expect(await leftToRight(page.locator('#confirm-text'), 'forgets')).toBe(true)
+      await page.locator('#confirm-cancel').click()
+    })
+
+    it('calls a bot with a blank name by its id, and only the default bot your assistant', async () => {
+      await add(persona('quiet', '   '), persona('helper', 'Assistant'))
+      await page.locator('#bot-switch').click()
+      expect(await picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Assistant', 'quiet'])
+      await row('quiet').click()
+      await page.locator('#empty').waitFor()
+      const named = () =>
+        Promise.all([page.locator('#bot-label').textContent(), page.locator('#input').getAttribute('placeholder'), page.locator('#empty-untested').textContent()])
+      expect(await named()).toEqual(['quiet', `Message ${iso('quiet')}`, `${iso('quiet')} hasn’t been tested the way the assistant has: look over its answers.`])
+      await page.getByRole('button', { name: 'New chat' }).click()
+      expect(await page.locator('#confirm-title').textContent()).toBe(`Start a new chat with ${iso('quiet')}?`)
+      await page.locator('#confirm-cancel').click()
+      await choose('helper')
+      expect(await named()).toEqual(['Assistant', `Message ${iso('Assistant')}`, `${iso('Assistant')} hasn’t been tested the way the assistant has: look over its answers.`])
+    })
+
+    it('shows a refusal that repeats a bot’s name as it is, markdown and all', async () => {
+      const md = '[Ops](https://example.com)'
+      await add(persona('md', md))
+      // On the form, as a name in use.
+      await page.locator('#bot-switch').click()
+      await picker().getByRole('button', { name: 'New bot' }).click()
+      const form = page.locator('#setup')
+      await form.getByLabel('Name', { exact: true }).fill(md)
+      await form.getByRole('button', { name: 'Create bot' }).click()
+      const refusal = form.locator('.error:not([hidden])')
+      await refusal.waitFor()
+      expect([await refusal.textContent(), await refusal.locator('a').count()]).toEqual([`You already have a bot called ${md}: pick another name`, 0])
+      await form.getByRole('button', { name: 'Cancel' }).click()
+
+      // In the model step, as the bot that needs tools.
+      await choose('md')
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        (route) =>
+          route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: `gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again` }),
+          }),
+        { times: 1 },
+      )
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      const error = local.locator('.error:not([hidden])')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('a, code').count()]).toEqual([
+        `Gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again`,
+        0,
+      ])
     })
   })
 

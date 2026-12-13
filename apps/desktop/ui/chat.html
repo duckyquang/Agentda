@@ -832,8 +832,11 @@ function outLink(href, text) {
   return h('a', { class: 'out', href: safe, target: '_blank', rel: 'noopener noreferrer' }, text, icon('out'))
 }
 
-function problem(el, err) {
-  el.replaceChildren(icon('alert'), h('span', {}, inline(cap(err.message ?? String(err)))))
+// Plain for a refusal that repeats a bot's name: inline() would make markdown
+// in the name a link or emphasis, and get the name wrong.
+function problem(el, err, plain = false) {
+  const text = cap(err.message ?? String(err))
+  el.replaceChildren(icon('alert'), h('span', {}, plain ? text : inline(text)))
   el.hidden = false
 }
 
@@ -841,18 +844,25 @@ function problem(el, err) {
 
 let view = null
 let st = null
+// The bot the header names: the status's, or the one chosen until its status is in.
+let named = null
 const BOT_KEY = 'agentda-bot'
 // This tab's, like the token: another tab can have another bot in view.
 let bot = (() => { try { return sessionStorage.getItem(BOT_KEY) } catch { return null } })() || 'assistant'
 const keepBot = (id) => { try { sessionStorage.setItem(BOT_KEY, id) } catch {} }
 const setupPath = (p = '') => `/api/setup${p}?bot=${encodeURIComponent(bot)}`
 let firstRun = false
+// A bot as the page names it, from its status or its row in the list. A name
+// left blank in the panel is the bot's id, and Assistant for the default bot.
+const nameOf = (b) => b?.name?.trim() || (b && !b.default ? b.id : 'Assistant')
+// In a sentence a name is isolated, so a direction mark in it can't turn the
+// words after it round.
+const isolated = (b) => `\u2068${nameOf(b)}\u2069`
 // In a sentence the default name reads as if a word were missing, as in
 // "Assistant only reaches what you connect here", so there it is your
-// assistant. A name the person chose is used as they wrote it.
-const botName = (start = false, of = st?.assistant?.name) => {
-  const name = of?.trim()
-  if (name && !/^assistant$/i.test(name)) return name
+// assistant. Any other bot is called by its name, even one called Assistant.
+const botName = (start = false, b = st?.assistant) => {
+  if ((b && !b.default) || !/^assistant$/i.test(nameOf(b))) return isolated(b)
   return start ? 'Your assistant' : 'your assistant'
 }
 
@@ -1989,7 +1999,7 @@ function updateEmpty() {
   $('empty-text').textContent = `${botName(true)} looks things up on its own. Anything that sends, changes or deletes waits here for your approval.`
   const untested = !!st.assistant && !st.assistant.default
   $('empty-untested').hidden = !untested
-  $('empty-untested').textContent = untested ? `${st.assistant.name} hasn’t been tested the way the assistant has: look over its answers.` : ''
+  $('empty-untested').textContent = untested ? `${botName(true)} hasn’t been tested the way the assistant has: look over its answers.` : ''
   const next = ideas()
   const s = st.services
   $('unlock').hidden = !!(s?.github?.connected || s?.google?.connected)
@@ -2015,7 +2025,10 @@ let soon = 0
 
 function applyStatus(next) {
   st = next
-  $('bot-label').textContent = st.assistant?.name || 'Assistant'
+  named = st.assistant
+  // The name alone, unisolated: a flex item is a paragraph of its own, so a
+  // direction mark in it ends with it.
+  $('bot-label').textContent = nameOf(st.assistant)
   $('bot-model').textContent = runsOn()
   input.placeholder = `Message ${botName()}`
   updateBanner()
@@ -2317,7 +2330,8 @@ function localRow() {
       done.textContent = `Saved. ${botName(true)} uses ${model} now.`
       await refresh().catch(() => {})
     } catch (err) {
-      if (err.status !== 401) problem(error, err)
+      // A model that can't use tools is refused in words that name the bot.
+      if (err.status !== 401) problem(error, err, err.message.includes(st.assistant.name))
     } finally {
       use.disabled = false
       sync()
@@ -2770,7 +2784,7 @@ const drawer = (() => {
       const p = st.providers.find((x) => x.id === id)
       // Every bot on it, or the bot in view alone when the list could not be read.
       const on = chats.length ? chats.filter((b) => b.provider === id) : st.assistant?.provider === id ? [st.assistant] : []
-      const who = on.length > 1 ? `${listed(on)} run on ${p.label} now, so they` : on.length ? `${on[0].id === bot ? botName(true, on[0].name) : on[0].name} runs on ${p.label} now, so it` : ''
+      const who = on.length > 1 ? `${listed(on)} run on ${p.label} now, so they` : on.length ? `${botName(true, on[0])} runs on ${p.label} now, so it` : ''
       confirmThen({
         title: `Remove the ${p.label} key?`,
         text: `Agentda forgets it.${who && ` ${who} cannot answer until you add a key or choose another model.`} API keys are shown only once, so keep a copy if you want it back.`,
@@ -2897,8 +2911,8 @@ $('confirm-go').addEventListener('click', async () => {
 $('new-chat').addEventListener('click', () => {
   // The bot this was opened for, whatever the page shows by the time it is answered.
   const target = bot
-  // By the header's name: until a switch's status read is in, st is the last bot's.
-  const who = botName(false, $('bot-label').textContent)
+  // As the header names it: until a switch's status read is in, st is the last bot's.
+  const who = botName(false, named)
   const several = chats.length > 1
   confirmThen({
     title: several ? `Start a new chat with ${who}?` : 'Start a new chat?',
@@ -2921,18 +2935,21 @@ const typed = new Map() // the words in the box, per bot
 // drawn. The empty state waits for it too.
 let switching = null
 
-async function switchTo(id, { name, toCard = false } = {}) {
+// To a bot from the list, or one just made, named as the list names it until
+// its status is in.
+async function switchTo(b, { toCard = false } = {}) {
   // Words sent to one bot must not land in another's thread.
   await inflight
-  if (id === bot) return
+  if (b.id === bot) return
   typed.set(bot, input.value)
-  bot = id
-  keepBot(id)
-  input.value = typed.get(id) ?? ''
+  bot = b.id
+  keepBot(bot)
+  input.value = typed.get(bot) ?? ''
   notSent()
   grow()
-  $('bot-label').textContent = name ?? chats.find((b) => b.id === id)?.name ?? id
-  input.placeholder = `Message ${botName(false, $('bot-label').textContent)}`
+  named = b
+  $('bot-label').textContent = nameOf(b)
+  input.placeholder = `Message ${botName(false, b)}`
   switching = { toCard }
   // The old bot's thread, cards and turn leave the page now. clearThread()
   // keeps open cards and the running turn, which here are the old bot's.
@@ -2974,11 +2991,12 @@ async function readChats() {
     return
   }
   if (n !== chatsSeq) return
-  chats = bots.sort((a, b) => Number(b.default) - Number(a.default) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+  chats = bots.sort((a, b) => Number(b.default) - Number(a.default) || nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' }))
   paintElsewhere()
 }
 
-const listed = (bots) => new Intl.ListFormat('en', { type: 'conjunction' }).format(bots.map((b) => b.name))
+// With no comma before the "and", as every other list on the page.
+const listed = (bots) => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(bots.map(isolated))
 const news = (waiting, fresh) =>
   [waiting.length ? `${listed(waiting)} ${waiting.length > 1 ? 'are' : 'is'} waiting for you.` : '', fresh.length ? `New reply from ${listed(fresh)}.` : '']
     .filter(Boolean)
@@ -3020,7 +3038,7 @@ function pickRow(b) {
   // Heard between the name and the state, as in row().
   const gap = h('span', { class: 'vh' })
   const el = h('button', { class: 'pick', type: 'button', 'data-id': b.id, 'aria-current': here ? 'true' : null },
-    h('span', { class: 'mark' }, here ? icon('check') : null), h('span', { class: 'pick-name' }, b.name), gap, state)
+    h('span', { class: 'mark' }, here ? icon('check') : null), h('span', { class: 'pick-name' }, nameOf(b)), gap, state)
   let now = b
   const paint = (next) => {
     now = next
@@ -3035,7 +3053,7 @@ function pickRow(b) {
   picks.set(b.id, paint)
   el.addEventListener('click', () => {
     picker.close()
-    switchTo(now.id, { name: now.name, toCard: now.waiting > 0 })
+    switchTo(now, { toCard: now.waiting > 0 })
   })
   return h('li', {}, el)
 }
@@ -3099,10 +3117,11 @@ const newBotView = (() => {
   }
 
   // The field the daemon refused, marked and focused. The words stay
-  // described by their hint as well.
+  // described by their hint as well. A refusal can repeat a name, typed here
+  // or another bot's, so it is shown as it is.
   function refused(field, err) {
     const [box, line] = field === 'name' ? [name, nameError] : [words, wordsError]
-    problem(line, err)
+    problem(line, err, true)
     invalid(box, line)
     if (box === words) words.setAttribute('aria-describedby', `${line.id} ${hint.id}`)
     box.focus()
@@ -3116,8 +3135,8 @@ const newBotView = (() => {
     create.disabled = true
     try {
       const made = await call('POST', setupPath('/bot'), { name: name.value, instructions: words.value })
-      await switchTo(made.id, { name: made.name })
-      announce(`Made ${made.name}.`)
+      await switchTo(made)
+      announce(`Made ${isolated(made)}.`)
     } catch (err) {
       if (err.status === 401) return
       if (err.field === 'name' || err.field === 'instructions') refused(err.field, err)
@@ -3268,7 +3287,7 @@ async function reload() {
     if (status.assistant && status.assistant.id !== bot) {
       bot = status.assistant.id
       keepBot(bot)
-      if (routed) announce(`The bot you had open was removed. This is ${status.assistant.name}.`)
+      if (routed) announce(`The bot you had open was removed. This is ${isolated(status.assistant)}.`)
     }
     statusSeq++
     applyStatus(status)

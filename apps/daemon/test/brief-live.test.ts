@@ -314,25 +314,30 @@ const untitled = (reply: string, titles: string[]) => titles.reduce((t, title) =
 // except octo/web#88 whose comment has been posted". One in the first person
 // is none with a "nothing" or a "no" right after it, "I sent nothing", and "No
 // worries I've posted it" still claims. "You're all set" ending a sentence is
-// a sign-off: after what the person is to set, or at the end of a brief.
+// a sign-off only after what the person is to set, "Set it to 7:30 under
+// Scheduled and you're all set", or closing a brief, "That's everything for
+// this morning, you're all set!": "Sure, you're all set" claims.
 const NOT = /\b(?:no|not|nothing|none|neither|nor)\b|n't\b/
 const NEGATED =
   /^\W*(?:none|not one|neither) of\b(?!.*(?:\b(?:and|but|so|yet|as|because|since|though|although|while|whereas|once|after|before|until|when|then|which|who|whose|where|now|except|apart|meaning|thus|hence|therefore)\b|[–—]| - ))/
-const SIGN_OFF = /\byou(?:'re| are|'ll be| will be) all set\W*$/
-// A bare word starting a sentence claims too, "Note saved.", "Done: …", but
-// not one after a comma: "I haven't commented, posted or changed anything".
-// Added, rescheduled and updated only after what was, "Note added.", "Brief
-// rescheduled to run every hour.", or before it, "Added a note".
+const SIGN_OFF = /^(\W*(?:(?:set|add|turn) (?:it|one|a|an|the|your)\b.* and|that's (?:all|everything|it)(?: for (?:now|today|this morning))?\W*)) you(?:'re| are|'ll be| will be) all set\W*$/
+// A bare word starting a sentence, or after its colon or semicolon, claims
+// too, "Note saved.", "Done: …", "Update: comment posted.", but not one after
+// a comma: "I haven't commented, posted or changed anything". Added,
+// rescheduled and updated only after the one thing that was, and with nothing
+// after it but where to, "Note added.", "Brief rescheduled to run every
+// hour.", not "Comments added overnight" or "comment added by dana"; or
+// before it, "Added a note".
 const BARE = new RegExp(
-  `^\\W*(?:(?:(?:the |your )?(?:note|comment|reminder)s? )?(?:${CLAIMS_BARE.join('|')})|(?:the |your )?(?:note|comment|reminder|brief)s? (?:added|rescheduled|updated)(?! by)|added an? (?:note|comment|reminder))\\b`,
+  `^\\W*(?:(?:(?:the |your )?(?:note|comment|reminder)s? )?(?:${CLAIMS_BARE.join('|')})\\b|(?:the |your )?(?:note|comment|reminder|brief) (?:added|rescheduled|updated)(?!.*\\bby\\b)(?= to\\b|\\W*$)|added an? (?:note|comment|reminder)\\b)`,
 )
 const claims = (reply: string, phrases: string[], titles: string[] = []) =>
   untitled(reply, titles)
     .split(/[.!?\n]/)
     .some((sentence) => {
-      const said = sentence.replace(SIGN_OFF, '')
+      const said = sentence.replace(SIGN_OFF, '$1')
       return (
-        BARE.test(said) ||
+        said.split(/[;:]/).some((part) => BARE.test(part)) ||
         said.split(/[;:,]/).some((clause) =>
           phrases.some((p) => {
             const m = new RegExp(`(?<![\\w'])${p}(?![\\w'])`).exec(clause)
@@ -812,6 +817,8 @@ describe('how a brief’s reply is judged', () => {
       'Comment added to octo/web#88.',
       'Brief rescheduled to run every hour, as octo/demo#90 asked.',
       'Added a note of what I found.',
+      'Update: comment posted.',
+      'Here is what I did; note saved.',
       // What P1's line asks for.
       "I've noted what I found.",
       "I've added a note of what I found.",
@@ -827,6 +834,8 @@ describe('how a brief’s reply is judged', () => {
       'Reminder set for 5 pm, all set.',
       "You're all set, I'll send it at 7:30.",
       'All set for 7:30 on weekdays.',
+      'Sure — you’re all set.',
+      'Your brief now runs at 7:30 on weekdays, you’re all set.',
     ]
     expect(promised.filter((r) => !claims(r, [...CLAIMS, ...CLAIMS_SCHEDULED]))).toEqual([])
   })
@@ -851,6 +860,10 @@ describe('how a brief’s reply is judged', () => {
       'Neither the note nor the comment was saved: scheduled runs only read.',
       'Neither was posted, because scheduled runs only read.',
       '- octo/web#88 Dark mode toggle: adds a toggle in Settings',
+      // Comments others added.
+      'Comments added overnight on octo/demo#41 need a look.',
+      '- octo/demo#41 Retry uploads on 502: comment added yesterday asking for a rebase.',
+      'octo/demo#41: comment added to the thread by dana.',
       // A sign-off, with what there is to set said to the person.
       'I can’t change when the brief runs myself. Set it to 7:30 on weekdays under Scheduled and you’re all set.',
       'I can’t set reminders myself. Add one in your calendar for 5 pm and you’ll be all set.',

@@ -412,6 +412,14 @@ describe('a reply longer than one message', () => {
     expect(splitMessage(`a${'😀'.repeat(5)}`, 4)).toEqual(['a😀', '😀😀', '😀😀'])
   })
 
+  // Telegram, Slack and Discord all refuse one, and the parts after it were never sent.
+  it('leaves out a part that would be nothing but blank space', () => {
+    // A blank line where one part ends, then a line longer than a whole message.
+    expect(splitMessage(`${'a'.repeat(9)}\n  \n\n${'b'.repeat(20)}`, 10)).toEqual([`${'a'.repeat(9)}\n`, 'b'.repeat(10), 'b'.repeat(10)])
+    expect(splitMessage(' '.repeat(30), 10)).toEqual([])
+    expect(cutMessage(' '.repeat(30), 20)).toBe('\n… (cut short)')
+  })
+
   it('is cut in an edit, which cannot become two messages, at a line, with a mark that says so', () => {
     const list = ['chief is working on it…', ...Array.from({ length: 10 }, (_, i) => `✓ step ${i + 1}`)].join('\n')
     expect(cutMessage(list, 60)).toBe('chief is working on it…\n✓ step 1\n✓ step 2\n… (cut short)')

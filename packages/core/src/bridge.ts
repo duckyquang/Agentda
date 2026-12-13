@@ -63,8 +63,8 @@ export function cardBody(req: ApprovalRequest, limit = 3000): string {
 // A reply too long for one message, as several, each as long as the platform
 // takes. One ends after the last paragraph that fits, or else the last line,
 // and a line longer than a whole message is cut where the limit falls. Put
-// back together, the parts are the text, in order. Blank space left over at
-// the end is the one thing dropped: no platform sends a message of nothing.
+// back together, the parts are the text, in order, less any part that would
+// have been only blank space: no platform sends a message of nothing.
 export function splitMessage(text: string, limit: number): string[] {
   const parts: string[] = []
   let rest = text
@@ -78,8 +78,8 @@ export function splitMessage(text: string, limit: number): string[] {
     parts.push(rest.slice(0, at))
     rest = rest.slice(at)
   }
-  if (rest.trim()) parts.push(rest)
-  return parts
+  parts.push(rest)
+  return parts.filter((p) => p.trim())
 }
 
 // An edit in place cannot become two messages, so a text past the limit is
@@ -87,7 +87,8 @@ export function splitMessage(text: string, limit: number): string[] {
 export function cutMessage(text: string, limit: number): string {
   if (text.length <= limit) return text
   const mark = '\n… (cut short)'
-  return splitMessage(text, limit - mark.length)[0].trimEnd() + mark
+  const [first = ''] = splitMessage(text, limit - mark.length)
+  return first.trimEnd() + mark
 }
 
 // Who may run which command. Talking to the bots is what anyone paired may

@@ -681,8 +681,9 @@ export class CodeWorkspace {
   }
 
   // Push needs the user's ssh agent, and the ssh command they set, if any: a
-  // key per host, a jump host, a wrapper. Those are passed for this one
-  // command only. Credentials stay where git keeps them.
+  // key per host, a jump host, a wrapper. Those reach this one command, and so
+  // whatever it runs: the repo's hooks, and programs its config names
+  // (docs/coding.md). Credentials stay where git keeps them.
   async git_push(opts: { remote?: string; branch?: string } = {}): Promise<string> {
     const remote = this.refArg(opts.remote ?? 'origin', 'remote')
     const branch = opts.branch ? this.refArg(opts.branch, 'branch') : 'HEAD'

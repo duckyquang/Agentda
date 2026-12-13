@@ -3543,6 +3543,81 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
     })
 
+    it('gives words back to the box when they can’t be sent though their thread was cleared meanwhile, read or not', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 2 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      const input = page.locator('#input')
+      // Cleared from another tab while the send is on its way, which is then
+      // refused. Its route stays till then: with none left, as once the
+      // thread's is used up, Playwright would let the send through.
+      async function sendCleared(seen: () => Promise<unknown>) {
+        let refuse!: () => void
+        const refused = new Promise<void>((r) => (refuse = r))
+        await page.route('**/api/send', async (route) => {
+          await refused
+          await route.abort('connectionrefused')
+        })
+        const sent = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/send')
+        await input.fill('Still here.')
+        await input.press('Enter')
+        await sent
+        const cleared = seen()
+        api.emit('chat-cleared', { bot: 'dev', cleared: chatLog.clear('dev', 'desktop:dev') })
+        await cleared
+        refuse()
+        await expect.poll(() => Promise.all([input.inputValue(), page.locator('#unsent').isVisible()])).toEqual(['Still here.', true])
+        await page.unroute('**/api/send')
+      }
+      // Under the note, cleared means read again, which fails the same way.
+      await sendCleared(() => page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev'))
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
+      await page.locator('#thread-failed').getByRole('button', { name: 'Try again' }).click()
+      await page.locator('#input:focus').waitFor()
+      log('bot', 'Said before.', undefined, 'dev')
+      const before = page.locator('#list .reply', { hasText: 'Said before.' })
+      await before.waitFor()
+      await sendCleared(() => expect.poll(() => before.count()).toBe(0))
+    })
+
+    it('shows no words under the note of a thread that could not be read when they were logged and the thread cleared before their send was answered', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.route(
+        (url) => url.pathname === '/api/chat/dev',
+        (route) => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The thread could not be read.' }) }),
+        { times: 3 },
+      )
+      await page.locator('#bot-switch').click()
+      await row('dev').click()
+      await page.locator('#thread-failed').waitFor()
+      // Logged, so read again, while the answer is held.
+      let answer!: () => void
+      const answering = new Promise<void>((r) => (answer = r))
+      await page.route('**/api/send', async (route) => {
+        const response = await route.fetch()
+        await answering
+        await route.fulfill({ response })
+      })
+      const reread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      const input = page.locator('#input')
+      await input.fill('Still here.')
+      await input.press('Enter')
+      await reread
+      const cleared = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/chat/dev')
+      api.emit('chat-cleared', { bot: 'dev', cleared: chatLog.clear('dev', 'desktop:dev') })
+      await cleared
+      answer()
+      await expect.poll(() => input.inputValue()).toBe('')
+      expect(await inOrder(page)).toEqual(['The thread could not be read.Try again'])
+      await page.unroute('**/api/send')
+    })
+
     it('reads the thread again when a new chat is started with a bot whose thread could not be read, rather than lose the way to try again', async () => {
       await add(persona('dev', 'Dev'))
       log('bot', 'Dev’s own thread.', undefined, 'dev')

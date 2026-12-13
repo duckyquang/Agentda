@@ -1972,8 +1972,9 @@ async function sendNow() {
     failed = err
   }
   sending = false
-  // Unless its logged copy came back meanwhile, and only the answer was lost.
-  if (failed && drafts.get(clientId) === el) {
+  // Unless its logged copy came back and was drawn meanwhile, and only the
+  // answer was lost. A thread cleared meanwhile took the bubble, not the words.
+  if (failed && !el.dataset.id) {
     drafts.delete(clientId)
     if (failed.status !== 401) notSent(failed)
     return grow()

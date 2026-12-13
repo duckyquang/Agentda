@@ -2073,6 +2073,32 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       return { asked, go }
     }
 
+    // Uses the model on this computer from the model step, refused as Setup
+    // refuses one that can't use tools, naming the bot as who. The answer waits
+    // for until, if given. Returned: the line the refusal is shown in.
+    async function useLocal(who: string, until?: Promise<void>) {
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        async (route) => {
+          await until
+          await route.fulfill({
+            status: 400,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: `gemma4:latest cannot use tools, and ${who} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again` }),
+          })
+        },
+        { times: 1 },
+      )
+      await page.getByRole('button', { name: 'Connections', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
+      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
+      await local.locator('.row-head').click()
+      await local.getByRole('button', { name: 'Use this model' }).click()
+      return local.locator('.error:not([hidden])')
+    }
+    // That refusal as shown, with the command as code.
+    const toolless = (who: string) => `Gemma4:latest cannot use tools, and ${who} needs them to answer anything: pull one that can with ollama pull gemma4, then try again`
+
     // Each test makes the bots it needs, and leaves the assistant alone, in a
     // new tab: what a page has read can't then count as read in the next test.
     afterEach(async () => {
@@ -2886,29 +2912,32 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
 
       // In the model step, as the bot that needs tools.
       await choose('md')
-      await page.route(
-        (url) => url.pathname === '/api/setup/use',
-        (route) =>
-          route.fulfill({
-            status: 400,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: `gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with \`ollama pull gemma4\`, then try again` }),
-          }),
-        { times: 1 },
-      )
-      await page.getByRole('button', { name: 'Connections', exact: true }).click()
-      await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
-      const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
-      await local.locator('.row-head').click()
-      await local.getByRole('button', { name: 'Use this model' }).click()
-      const error = local.locator('.error:not([hidden])')
+      const error = await useLocal(md)
       await error.waitFor()
       // The rest of it as Setup wrote it, the command as code.
-      expect([await error.textContent(), await error.locator('a').count(), await error.locator('code').count()]).toEqual([
-        `Gemma4:latest cannot use tools, and ${md} needs them to answer anything: pull one that can with ollama pull gemma4, then try again`,
-        0,
-        1,
-      ])
+      expect([await error.textContent(), await error.locator('a').count(), await error.locator('code').count()]).toEqual([toolless(md), 0, 1])
+    })
+
+    it('keeps the command in a refusal as code when the bot’s name is part of it', async () => {
+      await add(persona('gemma', 'gemma'))
+      await choose('gemma')
+      const error = await useLocal('gemma')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('code').count()]).toEqual([toolless('gemma'), 1])
+    })
+
+    it('shows a refusal that repeats a bot’s name as it is when another bot was chosen before it came', async () => {
+      const md = '[Ops](https://example.com)'
+      await add(persona('md', md))
+      await choose('md')
+      let go!: () => void
+      const error = await useLocal(md, new Promise<void>((r) => (go = r)))
+      await page.getByRole('button', { name: 'Back to chat' }).click()
+      await choose(BOT)
+      go()
+      // In the step, out of view now.
+      await error.waitFor({ state: 'attached' })
+      expect([await error.textContent(), await error.locator('a').count()]).toEqual([toolless(md), 0])
     })
 
     it('draws the markup in a refusal about the default bot, which calls it the assistant, whatever its name', async () => {
@@ -2919,27 +2948,37 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       api.emit('setup', { changed: 'assistant' })
       await read
       state.name = 'Assistant'
-      await page.route(
-        (url) => url.pathname === '/api/setup/use',
-        (route) =>
-          route.fulfill({
-            status: 400,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: 'gemma4:latest cannot use tools, and the assistant needs them to answer anything: pull one that can with `ollama pull gemma4`, then try again' }),
-          }),
-        { times: 1 },
-      )
+      const error = await useLocal('the assistant')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('code').count()]).toEqual([toolless('the assistant'), 1])
+    })
+
+    it('sends a change of model once every bot is removed, and shows what the daemon says to it', async () => {
       await page.getByRole('button', { name: 'Connections', exact: true }).click()
       await page.getByRole('dialog', { name: 'Connections' }).getByRole('button', { name: 'Change model' }).click()
       const local = page.locator('#setup .row').filter({ hasText: /^A model on this computer/ })
       await local.locator('.row-head').click()
+      // Every bot archived from the control panel: the status read on that
+      // news describes none, and the step stays open.
+      await page.route(
+        (url) => url.pathname === '/api/setup',
+        async (route) => {
+          const res = await route.fetch()
+          await route.fulfill({ response: res, json: { ...(await res.json()), assistant: null } })
+        },
+        { times: 1 },
+      )
+      api.emit('bots', { changed: BOT })
+      await expect.poll(() => page.locator('#bot-model').textContent()).toBe('')
+      await page.route(
+        (url) => url.pathname === '/api/setup/use',
+        (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'there is no bot called assistant any more: reload the page' }) }),
+        { times: 1 },
+      )
       await local.getByRole('button', { name: 'Use this model' }).click()
       const error = local.locator('.error:not([hidden])')
       await error.waitFor()
-      expect([await error.textContent(), await error.locator('code').count()]).toEqual([
-        'Gemma4:latest cannot use tools, and the assistant needs them to answer anything: pull one that can with ollama pull gemma4, then try again',
-        1,
-      ])
+      expect(await error.textContent()).toBe('There is no bot called assistant any more: reload the page')
     })
 
     it('takes the last bot’s cards, turn, hint and unsent line off the page as a switch starts, and sizes the box to the words put back', async () => {

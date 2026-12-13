@@ -838,12 +838,13 @@ function outLink(href, text) {
 }
 
 // A refusal can repeat a bot's name, and inline() would make markdown in the
-// name a link or emphasis and get it wrong: the name goes in as it is, and the
-// rest keeps its markup, such as a command to run.
+// name a link or emphasis and get it wrong: its punctuation is escaped, as
+// inline() reads escapes, so the name shows as it is and the rest of the
+// refusal keeps its markup, such as a command to run.
 function problem(el, err, name = '') {
   const text = cap(err.message ?? String(err))
-  const parts = name ? text.split(name) : [text]
-  el.replaceChildren(icon('alert'), h('span', {}, parts.flatMap((p, i) => (i ? [name, inline(p)] : [inline(p)]))))
+  const shown = name ? text.split(name).join(name.replace(/[!-/:-@[-`{-~]/g, '\\$&')) : text
+  el.replaceChildren(icon('alert'), h('span', {}, inline(shown)))
   el.hidden = false
 }
 
@@ -2344,6 +2345,10 @@ function localRow() {
   use.addEventListener('click', async () => {
     const model = pick.value
     const had = document.activeElement === use
+    // A model that can't use tools is refused in words that name the bot
+    // asked about, though another may be in view when they come: read now.
+    // Any but the default one, which they call the assistant.
+    const who = st.assistant?.default ? '' : st.assistant?.name
     use.disabled = true
     error.hidden = true
     done.textContent = ''
@@ -2352,9 +2357,7 @@ function localRow() {
       done.textContent = `Saved. ${botName(true)} uses ${model} now.`
       await refresh().catch(() => {})
     } catch (err) {
-      // A model that can't use tools is refused in words that name the bot:
-      // any but the default one, which they call the assistant.
-      if (err.status !== 401) problem(error, err, st.assistant.default ? '' : st.assistant.name)
+      if (err.status !== 401) problem(error, err, who)
     } finally {
       use.disabled = false
       sync()

@@ -213,10 +213,8 @@ export class Schedule {
   // The bot as bot.toml has it now. One whose routines were added, changed or
   // taken out by hand since the bots were last read is read again first, so
   // the page shows the file and changes what is in it, and the scheduler runs
-  // that too, armed as the page's changes are. While its bot.toml is half
-  // edited and doesn't read, the bot is as last read, as the scheduler still
-  // runs it; while another bot's doesn't, no bot can be read again, and this
-  // one takes only its routines from its file.
+  // that too. While its bot.toml is half edited and doesn't read, the bot is
+  // as last read, as the scheduler still runs it.
   private current(bot: string | undefined): Persona {
     const p = this.bot(bot)
     let routines: Routine[]
@@ -226,13 +224,24 @@ export class Schedule {
       return p
     }
     if (isDeepStrictEqual(routines, p.routines)) return p
+    this.reread(p, true)
+    return this.bot(p.id)
+  }
+
+  // Reads the bots again once p's bot.toml has changed, and arms what it has
+  // now, not at the scheduler's next look, which may come after the lid has
+  // closed: a slot slept through is caught up only if it was on by then, and
+  // a brief taken out and put back before that look would keep its old
+  // arming, so a slot while it was gone would read as missed. While another
+  // bot's bot.toml doesn't read, none can be read again, and p takes only its
+  // routines from its file.
+  private reread(p: Persona, byHand = false): void {
     try {
-      this.deps.reload(p.id, true)
+      this.deps.reload(p.id, byHand)
     } catch {
-      this.deps.patch(p.id, routines)
+      this.deps.patch(p.id, loadPersona(p.dir).routines)
     }
     this.deps.scheduler.arm(this.now)
-    return this.bot(p.id)
   }
 
   // The routine a change names, which can only be the morning brief: the one
@@ -332,10 +341,7 @@ export class Schedule {
     }
     if (brief) setRoutine(p, BRIEF, { cron, tz: zone, enabled: on })
     else appendRoutine(p, { id: BRIEF, cron: cron ?? base.cron, tz: zone, enabled: on, prompt: base.prompt, catchUpMinutes: base.catchUpMinutes, readsOnly: base.readsOnly }, END_NOTE)
-    this.deps.reload(p.id)
-    // Now, not at the scheduler's next look, which may come after the lid has
-    // closed: a slot slept through is caught up only if it was on by then.
-    this.deps.scheduler.arm(this.now)
+    this.reread(p)
     return this.list(p.id)
   }
 
@@ -346,10 +352,7 @@ export class Schedule {
     const brief = this.brief(p, id)
     if (!brief || fresh(brief)) throw gone(p)
     removeRoutine(p, BRIEF)
-    this.deps.reload(p.id)
-    // Forgotten now: put back before the scheduler's next look, it would keep
-    // its old arming, and a slot while it was gone would read as missed.
-    this.deps.scheduler.arm(this.now)
+    this.reread(p)
     return this.list(p.id)
   }
 

@@ -476,6 +476,20 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(h.db.prepare('SELECT bot, routine FROM routine_runs').all()).toEqual([])
   })
 
+  it('turns the brief on and removes it while another bot’s bot.toml is half edited, in the scheduler too', async () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    h.bot('other', 'name = "Other"\n')
+    const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
+    writeFileSync(join(h.botsDir, 'other', 'bot.toml'), 'id = "other"\nname = \n')
+    expect(h.schedule.set('scout', 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'UTC', enabled: true }).brief.state).toBe('on')
+    expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
+    expect(h.schedule.remove('scout', 'morning-brief').brief.state).toBe('offer')
+    expect(armed()).toEqual([])
+    await h.scheduler.tick(new Date('2026-12-14T08:00:30Z'))
+    expect(h.db.prepare('SELECT bot, routine FROM routine_runs').all()).toEqual([])
+  })
+
   it('runs the brief now, paused or on, one run at a time', () => {
     const h = harness()
     h.bot('scout', `packs = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)

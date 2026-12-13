@@ -59,9 +59,26 @@ jobs:
           apps/daemon/test/replay-live.test.ts
           apps/daemon/test/ui-live.test.ts
           apps/daemon/test/chat-ui-live.test.ts
-          apps/daemon/test/thread-live.test.ts
           apps/daemon/test/own-servers-live.test.ts
           packages/watch/test/record-live.test.ts
+        env:
+          AGENTDA_LIVE: '1'
+
+  # thread-live waits on the scheduler's real ticks for its routine cases, about
+  # six minutes, so it runs beside the rest of the live list instead of after
+  # it. It needs no browser.
+  thread-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:live apps/daemon/test/thread-live.test.ts
         env:
           AGENTDA_LIVE: '1'
 

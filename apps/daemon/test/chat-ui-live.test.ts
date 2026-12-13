@@ -2433,7 +2433,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
 
     it('reads the list of bots again when a turn starts or ends, not for every word it streams', async () => {
       // Counted once the page has read them as it loaded.
-      await page.evaluate(() => new Promise((r) => setTimeout(r, 300)))
+      await listed(page, [BOT])
       const reads: string[] = []
       page.on('request', (r) => {
         if (new URL(r.url()).pathname === '/api/chats') reads.push(r.url())
@@ -3010,6 +3010,80 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await failed.count()).toBe(1)
       await choose('dev')
       expect(await inOrder(page)).toEqual(['reply: Dev’s own thread.'])
+    })
+
+    it('counts a reply another tab of this browser has on screen as read here too', async () => {
+      await add(persona('dev', 'Dev'))
+      const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+      const here = watch(await tabs.newPage())
+      const there = watch(await tabs.newPage())
+      for (const p of [here, there]) {
+        await p.goto(api.url())
+        await p.locator('#input:focus').waitFor()
+        await listed(p, ['dev'])
+      }
+      await there.locator('#bot-switch').click()
+      await row('dev', there).click()
+      await there.locator('#input:focus').waitFor()
+      // There, every read of the list waits until this tab has painted the reply as new.
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await there.route(
+        (url) => url.pathname === '/api/chats',
+        async (route) => {
+          await going
+          await route.continue()
+        },
+      )
+      await there.evaluate(() => new Promise((r) => setTimeout(r, 200)))
+      log('bot', 'Read over there.', undefined, 'dev')
+      await there.getByText('Read over there.').waitFor()
+      await expect.poll(() => here.locator('#elsewhere').textContent()).toBe(`New reply from ${iso('Dev')}.`)
+      go()
+      await expect.poll(() => here.locator('#elsewhere').textContent()).toBe('')
+      expect(await here.locator('#bot-dot').isVisible()).toBe(false)
+      await tabs.close()
+    })
+
+    it('fills in a picker opened before the list of bots came in, and reads the list again whenever it opens', async () => {
+      await add(persona('dev', 'Dev'))
+      let go!: () => void
+      const going = new Promise<void>((r) => (go = r))
+      await page.route(
+        (url) => url.pathname === '/api/chats',
+        async (route) => {
+          await going
+          await route.continue()
+        },
+      )
+      await page.reload()
+      await page.locator('#input:focus').waitFor()
+      await page.locator('#bot-switch').click()
+      expect(await picker().locator('.pick').allTextContents()).toEqual(['Assistant'])
+      go()
+      await expect.poll(() => picker().locator('.pick').allTextContents()).toEqual(['Assistant', 'Dev'])
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('data-id'))).toBe(BOT)
+      await page.keyboard.press('Escape')
+
+      // Said with no event this page heard, as when it was reconnecting.
+      chatLog.add('dev', 'desktop:dev', 'bot', 'Said quietly.')
+      await page.locator('#bot-switch').click()
+      await expect.poll(() => row('dev').textContent()).toBe('Dev, New')
+      await page.keyboard.press('Escape')
+    })
+
+    it('closes the picker on a click beside it, with focus back on the switch, and keeps Tab inside it both ways', async () => {
+      await add(persona('dev', 'Dev'))
+      await page.locator('#bot-switch').click()
+      await picker().waitFor()
+      await picker().getByRole('link', { name: 'Rename or remove bots in the full control panel', exact: true }).focus()
+      await page.keyboard.press('Tab')
+      expect(await page.evaluate(() => document.activeElement?.getAttribute('data-id'))).toBe(BOT)
+      await page.keyboard.press('Shift+Tab')
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe('bots-panel')
+      await page.mouse.click(1250, 840)
+      await picker().waitFor({ state: 'hidden' })
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe('bot-switch')
     })
   })
 

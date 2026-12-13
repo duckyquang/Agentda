@@ -3007,6 +3007,12 @@ async function readChats() {
   if (n !== chatsSeq) return
   chats = bots.sort((a, b) => Number(b.default) - Number(a.default) || nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' }))
   paintElsewhere()
+  // Opened before there was a list, the picker had the bot in view alone.
+  if (standIn && picker.open) {
+    const at = document.activeElement?.closest('.pick')?.dataset.id
+    fillPicker()
+    if (at) $('bots-list').querySelector(`[data-id="${CSS.escape(at)}"]`)?.focus()
+  }
 }
 
 // With no comma before the "and", as every other list on the page.
@@ -3021,9 +3027,17 @@ function paintElsewhere() {
   // afresh so what another tab showed counts here too. A bot listed for the
   // first time counts what it has as seen: a dot can be missing, never wrong.
   let upTo = {}
-  try { upTo = JSON.parse(localStorage.getItem(SEEN)) ?? {} } catch {}
+  let stored = null
+  try {
+    stored = localStorage.getItem(SEEN)
+    upTo = JSON.parse(stored) ?? {}
+  } catch {}
   for (const b of chats) if (b.id === bot || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
-  try { localStorage.setItem(SEEN, JSON.stringify(upTo)) } catch {}
+  // Written only when it changed: each write repaints the other tabs.
+  const marks = JSON.stringify(upTo)
+  if (marks !== stored) {
+    try { localStorage.setItem(SEEN, marks) } catch {}
+  }
   const was = painted
   painted = new Map(chats.map((b) => [b.id, [b.waiting > 0, !b.waiting && (b.last ?? 0) > upTo[b.id]]]))
   const others = chats.filter((b) => b.id !== bot)
@@ -3043,8 +3057,15 @@ function paintElsewhere() {
   for (const b of chats) picks.get(b.id)?.(b)
 }
 
+// A reply another tab of this browser has on screen is not new here either.
+addEventListener('storage', (e) => {
+  if (e.key === SEEN && chats.length) paintElsewhere()
+})
+
 const picker = $('bots')
 const picks = new Map()
+// Set while the picker's rows are the status's bot alone, before any list.
+let standIn = false
 
 function pickRow(b) {
   const here = b.id === bot
@@ -3072,10 +3093,15 @@ function pickRow(b) {
   return h('li', {}, el)
 }
 
-function openPicker() {
+// From the last list read, or from the status alone when none could be.
+function fillPicker() {
   picks.clear()
-  // From the last list read, or from the status alone when none could be.
+  standIn = !chats.length
   $('bots-list').replaceChildren(...(chats.length ? chats : [{ ...st.assistant, waiting: 0, busy: false }]).map(pickRow))
+}
+
+function openPicker() {
+  fillPicker()
   // Below the bar, where it covers none of the model's line, and lined up
   // with the switch. On a phone the sheet's own place wins over these.
   const r = $('bot-switch').getBoundingClientRect()

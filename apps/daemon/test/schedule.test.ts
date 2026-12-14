@@ -511,6 +511,27 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(h.schedule.list('scout').brief.state).toBe('offer')
   })
 
+  // A change is written into the file, which has to read first. The parser's
+  // own words quote the file, and mean nothing on the page; the loader's say
+  // what is missing.
+  it('changes nothing in a bot.toml that is half edited, and says so in words, with the line the edit has got to', () => {
+    const h = harness()
+    h.bot('scout', `name = "Scout"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)
+    const cfg = join(h.botsDir, 'scout', 'bot.toml')
+    for (const [half, error] of [
+      ['id = "scout"\nname = "Scout\n', "Scout's bot.toml can't be read at line 2: finish editing it, then try again."],
+      ['id = "scout"\nname = "Scout"\n[[triggers]]\nid = "watch"\nkind = "watch"\n', `Scout's bot.toml can't be read: ${join(h.botsDir, 'scout')}: trigger watch needs a prompt`],
+    ]) {
+      writeFileSync(cfg, half)
+      expect(refusal(() => h.schedule.set('scout', 'morning-brief', { enabled: true, shown: 'paused' }))).toEqual({ error })
+      expect(refusal(() => h.schedule.remove('scout', 'morning-brief'))).toEqual({ error })
+      expect(h.toml('scout')).toBe(half)
+      // Shown and run as last read meanwhile, as the scheduler runs it.
+      expect(h.schedule.list('scout').brief.state).toBe('paused')
+    }
+    expect(h.schedule.run('scout', 'morning-brief')).toEqual({ ok: true })
+  })
+
   // No bot can be read again then. Kept as last read, the brief would still
   // run at its time while the page offers it as one the bot doesn't have.
   it('takes a brief out of bot.toml by hand out of the scheduler while another bot’s is half edited, and keeps it while its own is', async () => {

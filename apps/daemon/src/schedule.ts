@@ -220,14 +220,22 @@ export class Schedule {
   // taken out by hand since the bots were last read is read again first, so
   // the page shows the file and changes what is in it, and the scheduler runs
   // that too. While its bot.toml is half edited and doesn't read, the bot is
-  // as last read, as the scheduler still runs it.
-  private current(bot: string | undefined): Persona {
+  // as last read, as the scheduler still runs it; a change, which is written
+  // into the file, waits for the edit to be finished. The parser's words
+  // quote the file around where it stopped, so the line is said instead.
+  private current(bot: string | undefined, writing = false): Persona {
     const p = this.bot(bot)
     let routines: Routine[]
     try {
       routines = loadPersona(p.dir).routines
-    } catch {
-      return p
+    } catch (err) {
+      if (!writing) return p
+      const { line, message } = err as Error & { line?: unknown }
+      throw refuse(
+        typeof line === 'number'
+          ? `${p.name}'s bot.toml can't be read at line ${line}: finish editing it, then try again.`
+          : `${p.name}'s bot.toml can't be read: ${message.split('\n')[0]}`,
+      )
     }
     if (isDeepStrictEqual(routines, p.routines)) return p
     this.reread(p, true)
@@ -299,7 +307,7 @@ export class Schedule {
   // Turns the brief on or off, or moves it. A bot without one gets the
   // shipped one, with its prompt and its limits as they were measured.
   set(bot: string | undefined, id: string, body: unknown) {
-    const p = this.current(bot)
+    const p = this.current(bot, true)
     const brief = this.brief(p, id)
     const change = body as Record<string, unknown>
     const extra = Object.keys(change).find((k) => !['time', 'days', 'tz', 'enabled', 'shown'].includes(k))
@@ -365,7 +373,7 @@ export class Schedule {
   // Neither takes the shipped block, never set up: the page offers it as a
   // missing brief, with nothing to remove or run.
   remove(bot: string | undefined, id: string) {
-    const p = this.current(bot)
+    const p = this.current(bot, true)
     const brief = this.brief(p, id)
     if (!brief || fresh(brief)) throw gone(p)
     removeRoutine(p, BRIEF)

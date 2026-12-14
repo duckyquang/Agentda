@@ -194,7 +194,7 @@ describe('the run directory', () => {
 describe('a bot’s own servers', () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  // SYNTHETIC: the variable and its value are made up.
+  // SYNTHETIC: the variables, their values and the servers are made up.
   const token = 'made-up-own-server-token'
   const own = {
     notes: {
@@ -207,9 +207,15 @@ describe('a bot’s own servers', () => {
         PLAIN: '$OWN_SERVER_TOKEN',
       },
     },
+    // Remote, which only claude starts. Nothing answers at .invalid.
+    api: {
+      type: 'http',
+      url: 'https://mcp.example.invalid/${OWN_SERVER_USER}',
+      headers: { Authorization: 'Bearer ${OWN_SERVER_TOKEN}', 'X-Mode': 'read' },
+    },
   }
-  const ownBot = (deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {}) => {
-    const s = setup('provider = "claude"\nmcp_config = "mcp.json"', { claude: 'ok' }, deps)
+  const ownBot = (deps: Partial<ConstructorParameters<typeof TurnRunner>[0]> = {}, provider = 'claude') => {
+    const s = setup(`provider = "${provider}"\nmcp_config = "mcp.json"`, { [provider]: 'ok' }, deps)
     writeFileSync(join(s.persona.dir, 'mcp.json'), JSON.stringify({ mcpServers: own }))
     return s
   }
@@ -217,7 +223,7 @@ describe('a bot’s own servers', () => {
   const holding = (dir: string) =>
     readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => statSync(join(dir, f)).isFile() && readFileSync(join(dir, f)).includes(token))
 
-  it('get ${VAR} in their env from the daemon’s environment, in the run’s mcp.json and nowhere else', async () => {
+  it('get ${VAR} in their env and headers from the daemon’s environment, in the run’s mcp.json and nowhere else', async () => {
     vi.stubEnv('OWN_SERVER_TOKEN', token)
     vi.stubEnv('OWN_SERVER_USER', 'app')
     let during: { runDir: string; mcp: any; mode: number; holding: string[] } | undefined
@@ -238,6 +244,12 @@ describe('a bot’s own servers', () => {
       args: ['${OWN_SERVER_TOKEN}'],
       env: { TOKEN: token, DSN: `postgres://app:${token}@db.example/app`, MODE: 'read', PLAIN: '$OWN_SERVER_TOKEN' },
     })
+    // A token goes in a header; the url is left as written.
+    expect(during!.mcp.mcpServers.api).toEqual({
+      type: 'http',
+      url: 'https://mcp.example.invalid/${OWN_SERVER_USER}',
+      headers: { Authorization: `Bearer ${token}`, 'X-Mode': 'read' },
+    })
     expect(during!.mcp.mcpServers.pack.env).toEqual({ X: '${OWN_SERVER_TOKEN}' })
     expect(during!.mode).toBe(0o600)
     expect(during!.holding).toEqual(['mcp.json'])
@@ -251,10 +263,40 @@ describe('a bot’s own servers', () => {
     const s = ownBot()
     const wrote = vi.spyOn(s.hook, 'writeSettings')
     await expect(s.runner.run(s.persona, 'chat', 'hello')).rejects.toThrow(
-      "the notes server in bot's mcp_config needs OWN_SERVER_TOKEN, which is not set in the daemon's environment",
+      /^the notes server in bot's mcp_config needs OWN_SERVER_TOKEN, which is not set in the daemon's environment \(\.env\.local or the shell\)$/,
     )
     expect(s.seen).toEqual([])
     expect(existsSync(wrote.mock.calls[0][0]!)).toBe(false)
+  })
+
+  it('take ${VAR} from the environment the runner is handed, since the keys saved on the chat page never reach the process’s own', async () => {
+    vi.stubEnv('OWN_SERVER_TOKEN', undefined)
+    const s = ownBot({ env: () => ({ OWN_SERVER_TOKEN: token, OWN_SERVER_USER: 'app' }) })
+    await s.runner.run(s.persona, 'chat', 'hello')
+    expect(JSON.parse(s.seen[0].mcp!).mcpServers.notes.env.TOKEN).toBe(token)
+  })
+
+  it('are neither filled in nor written for codex or a replay, which start none, so a variable that isn’t set stops neither', async () => {
+    vi.stubEnv('OWN_SERVER_TOKEN', undefined)
+    const codex = ownBot({}, 'codex')
+    expect((await codex.runner.run(codex.persona, 'chat', 'hello')).text).toBe('answered by codex')
+    expect(codex.seen[0].mcp).toBeUndefined()
+
+    const seen: Seen[] = []
+    const replay = { ...adapter('replay', 'ok', seen), capabilities: { streaming: false, tools: true, midTurnGating: true, scripted: true } }
+    const s = ownBot({ adapters: new Map([['replay', replay]]) })
+    expect((await s.runner.run(s.persona, 'chat', 'go', { provider: 'replay' })).text).toBe('answered by replay')
+    expect(seen[0].mcp).toBeUndefined()
+  })
+
+  it('have their headers filled in only on claude, the one provider that starts a remote server, so a variable only a header names stops no other', async () => {
+    vi.stubEnv('OWN_SERVER_USER', 'app')
+    vi.stubEnv('OWN_SERVER_TOKEN', undefined)
+    const s = ownBot({}, 'openai-api')
+    const servers = { notes: { command: 'node', env: { USER: '${OWN_SERVER_USER}' } }, api: own.api }
+    writeFileSync(join(s.persona.dir, 'mcp.json'), JSON.stringify({ mcpServers: servers }))
+    expect((await s.runner.run(s.persona, 'chat', 'hello')).text).toBe('answered by openai-api')
+    expect(JSON.parse(s.seen[0].mcp!).mcpServers).toEqual({ ...servers, notes: { command: 'node', env: { USER: 'app' } } })
   })
 })
 

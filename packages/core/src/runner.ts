@@ -106,6 +106,9 @@ export class TurnRunner {
       // How to launch Agentda's own MCP servers for a bot. Injected so core
       // stays free of assumptions about where the packages live.
       mcpEntries?: (p: Persona) => Record<string, { command: string; args: string[]; env?: Record<string, string> }>
+      // What a bot's own servers' ${VAR}s are filled in from, if not
+      // process.env, which never holds the keys saved on the chat page.
+      env?: () => NodeJS.ProcessEnv
       // More system prompt, placed straight after the tool briefing, for what
       // only the caller knows at the moment a turn starts: the date, which
       // services are connected right now. Asked per attempt, with the provider
@@ -218,7 +221,9 @@ export class TurnRunner {
       const settingsPath = this.deps.hook.writeSettings(runDir, 'claude', persona.id, run)
       const codexShim = this.deps.hook.shimPath(runDir, 'codex', persona.id, run)
       const memory = readMemory(persona)
-      const mcpConfig = this.materializeMcpConfig(persona, runDir)
+      // Codex and a replay start no servers: nothing is written for them, and
+      // a variable an own server names doesn't have to be set.
+      const mcpConfig = scripted || providerName === 'codex' ? undefined : this.materializeMcpConfig(persona, runDir, providerName)
       const systemFile = join(runDir, 'system.md')
       writeFileSync(
         systemFile,
@@ -354,23 +359,29 @@ export class TurnRunner {
   // no placeholder config for the user to hand-edit, and no stale paths.
   //
   // A bot's own servers (mcp_config) name what they need of the daemon's
-  // environment as ${VAR} in their env, filled in here: the bot folder is meant
-  // to be shared, and a vendor CLI no longer has the daemon's secrets to fill
-  // it in from. Only in env, since args are on the process list for anyone on
-  // the machine to read. The value is written only into this run's mcp.json,
-  // which only this user can read and which goes with the run.
-  private materializeMcpConfig(persona: Persona, runDir: string): string | undefined {
+  // environment as ${VAR} in their env, or a remote server's headers, filled
+  // in here: the bot folder is meant to be shared, and a vendor CLI no longer
+  // has the daemon's secrets to fill it in from. Not in args, which are on the
+  // process list for anyone on the machine to read, and not in a url: a token
+  // goes in a header. Headers only on claude, the one provider that starts a
+  // remote server: anywhere else they are never sent, so a variable only they
+  // name doesn't stop the turn. The value is written only into this run's
+  // mcp.json, which only this user can read and which goes with the run.
+  private materializeMcpConfig(persona: Persona, runDir: string, provider: string): string | undefined {
     const servers: Record<string, unknown> = { ...this.deps.mcpEntries?.(persona), ...persona.packServers }
     if (persona.mcpConfig && existsSync(persona.mcpConfig)) {
       const own: Record<string, any> = JSON.parse(readFileSync(persona.mcpConfig, 'utf8')).mcpServers ?? {}
+      const env = this.deps.env?.() ?? process.env
       for (const [name, server] of Object.entries(own)) {
-        for (const [k, v] of Object.entries(server?.env ?? {})) {
-          if (typeof v !== 'string') continue
-          server.env[k] = v.replace(/\$\{(\w+)\}/g, (_, key: string) => {
-            const value = process.env[key]
-            if (value === undefined) throw new Error(`the ${name} server in ${persona.id}'s mcp_config needs ${key}, which is not set in the daemon's environment (.env.local or the shell)`)
-            return value
-          })
+        for (const map of [server?.env, provider === 'claude' && server?.headers]) {
+          for (const [k, v] of Object.entries(map ?? {})) {
+            if (typeof v !== 'string') continue
+            map[k] = v.replace(/\$\{(\w+)\}/g, (_, key: string) => {
+              const value = env[key]
+              if (value === undefined) throw new Error(`the ${name} server in ${persona.id}'s mcp_config needs ${key}, which is not set in the daemon's environment (.env.local or the shell)`)
+              return value
+            })
+          }
         }
       }
       Object.assign(servers, own)

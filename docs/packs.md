@@ -144,10 +144,11 @@ mcp_config = "mcp.json"
 
 Every tool of every server in it is granted to the bot, unless `bot.toml` lists `grants`
 of its own. The folder is meant to be shared, so a secret doesn't go in the file: write
-`${NAME}` in a server's `env`, and each turn fills it in from the daemon's environment
-(`.env.local` or the shell). A key saved on the chat page isn't read here, since the
-daemon never puts those in its environment. Only values in `env` are filled in, since
-`args` are on the process list for anyone on the machine to read, and only in that form:
+`${NAME}` in a server's `env`, or in a remote server's `headers`, and each turn fills it
+in from the daemon's environment (`.env.local` or the shell). A key saved on the chat
+page isn't read here, since the daemon never puts those in its environment. Only values
+in `env` and `headers` are filled in, since `args` are on the process list for anyone on
+the machine to read, and only in that form:
 `$NAME` and `${NAME:-default}` are left as written. A variable that isn't set stops the
 turn before it starts, with an error that names the server and the variable. On `claude`,
 the CLI then fills in a `${NAME}` or `${NAME:-default}` that is left, from its own
@@ -158,17 +159,21 @@ so `${TOKEN:-}` hands the server an empty token. But it keeps Claude's own login
 cloud's credentials while that cloud's switch is on, and any secret under a name that
 doesn't look like one (above), so `${ANTHROPIC_API_KEY:-}` in a server's `env`, or
 `${ANTHROPIC_API_KEY}` in its `args`, hands the server the API key if `.env.local` or the
-shell sets one. A remote server's `url` and `headers` aren't filled in here at all, so a
-token it needs has to be written in the file.
+shell sets one. A remote server's `url` isn't filled in here, so a token that goes in it
+has to be written in the file; a header is the place for one. A remote (`http`) server
+runs only on `claude`, and only there are its `headers` filled in: the API providers and
+Ollama start only servers with a `command`, and leave it out of the turn with a note that
+they could not start it, so a variable only its headers name doesn't stop their turns.
 
 The value is written in one place: the turn's own copy of the file, in a folder made for
 the turn and removed when it ends. Only your user account can read it (`0600`), which
 still lets any command the turn runs read it, as it can a pack's credentials in the same
-file. A turn on the `claude` or `codex` CLI still running when the daemon stops leaves its
-folder behind, since the CLI may still be using what is in it. The server gets its `env`
-on top of what any server is handed (above): the CLI's environment on `claude`, the
-machine's settings on an API provider or Ollama. Codex bots and replayed routines run no
-servers, but a variable that isn't set stops their turns too.
+file. A turn on the `claude` CLI still running when the daemon stops leaves its folder
+behind, since the CLI may still be using what is in it. The server gets its `env` on top
+of what any server is handed (above): the CLI's environment on `claude`, the machine's
+settings on an API provider or Ollama. Codex bots and replayed routines run no servers,
+so nothing is filled in or written for them, and a variable that isn't set doesn't stop
+their turns.
 
 ## Codex
 

@@ -219,6 +219,10 @@ Each cuts the card's text again (Slack at 2,800 characters, Discord at 1,500), p
 note that says where it was cut and to open the desktop app. Telegram's cards say so. Not
 fixed yet.
 
+Fixed, 2026-12-14: each platform now cuts the card at its own limit (Slack at 2,800
+characters, Discord at 1,500, Telegram at 3,000) with the note inside it, so a card cut
+short says so on all three.
+
 ## Phase 4: Full desktop hands and watch-and-learn
 
 **Goal.** Beyond the browser: bots that can drive a whole desktop when a task needs an app outside the browser — without taking the user's desktop away — and bots that learn routines by watching the user do a task once. (The browser tool itself shipped in Phase 1; this phase is about everything a browser can't reach.)

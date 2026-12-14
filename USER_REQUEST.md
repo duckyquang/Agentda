@@ -703,15 +703,15 @@ longer limit means a server that hangs holds the turn longer.
 > **Decided (2026-12-10): 11 minutes.** A tool call on an API key or Ollama now gets 11
 > minutes, a minute past the longest a shipped tool runs on its own clock (`bash`, up to
 > 600 s), or as many milliseconds as `MCP_TOOL_TIMEOUT` says, up to 2^31 - 1, when it's
-> set to a whole number above 0 in digits (since 2026-12-12) or in digits with an
-> exponent, such as `1e6` (since 2026-12-13). Any other value, such as `1.8e6` or `1e+6`,
-> gets 11 minutes. A call still going then comes back to the model as `Tool failed: no
-> answer within 11 minutes; what it started may still be running, so check before you run
-> it again.` The cost is the one above: a server that hangs holds its bot's turn for up to
-> 11 minutes a call. To reverse: change `11 * 60_000` in `toolTimeout()` in
-> `packages/provider-api/src/loop.ts`. Setting `MCP_TOOL_TIMEOUT=60000` would do it too,
-> but the `claude` CLI reads the same variable, and would then give up on a card after a
-> minute.
+> set to a whole number above 0 in digits (since 2026-12-12) or with an exponent: `1e6`
+> since 2026-12-13, and `1.8e6` or `1e+6` since 2026-12-14. Any other value, such as
+> `30m` or `1_800_000`, gets 11 minutes. A call still going then comes back to the model
+> as `Tool failed: no answer within 11 minutes; what it started may still be running, so
+> check before you run it again.` The cost is the one above: a server that hangs holds its
+> bot's turn for up to 11 minutes a call. To reverse: change `11 * 60_000` in
+> `toolTimeout()` in `packages/provider-api/src/loop.ts`. Setting `MCP_TOOL_TIMEOUT=60000`
+> would do it too, but the `claude` CLI reads the same variable, and would then give up
+> on a card after a minute.
 
 **`[[providers]]` tables.** A bot.toml may list its providers as `[[providers]]` tables.
 Changing that bot's providers from the control panel writes `providers = [...]` above

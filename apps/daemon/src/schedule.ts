@@ -105,7 +105,10 @@ type Routine = Persona['routines'][number]
 // with the kind and the field when there are any.
 const refuse = (message: string, extra: { kind?: string; field?: string } = {}) => Object.assign(new Error(message), extra)
 
-const gone = (p: Persona) => refuse(`There's no morning brief for ${p.name} any more: reload the page.`)
+// The brief taken out of bot.toml since the page read it, or, as 'already',
+// put in: the page says which in its own words, as it reads what is scheduled
+// again itself.
+const gone = (p: Persona) => refuse(`There's no morning brief for ${p.name} any more: reload the page.`, { kind: 'gone' })
 
 // The brief only searches GitHub, and codex runs no MCP tools at all (ADR 0003).
 const hasGithub = (p: Persona) => p.packs.includes('github') && p.provider !== 'codex'
@@ -296,22 +299,25 @@ export class Schedule {
   // Turns the brief on or off, or moves it. A bot without one gets the
   // shipped one, with its prompt and its limits as they were measured.
   set(bot: string | undefined, id: string, body: unknown) {
-    // The bots as last read are what the page last showed.
-    const shown = this.bot(bot)
     const p = this.current(bot)
     const brief = this.brief(p, id)
-    // Taken out of bot.toml by hand since the page showed it on or paused:
-    // written back, even paused, it would undo that.
-    if (!brief && ['on', 'paused'].includes(briefState(shown))) throw gone(p)
     const change = body as Record<string, unknown>
-    const extra = Object.keys(change).find((k) => !['time', 'days', 'tz', 'enabled'].includes(k))
+    const extra = Object.keys(change).find((k) => !['time', 'days', 'tz', 'enabled', 'shown'].includes(k))
     if (extra) throw refuse(`${extra} can't be set here: the page sets the brief's time, days, zone and whether it's on`, { kind: 'invalid' })
-    const { time, days, tz, enabled } = change
+    const { time, days, tz, enabled, shown } = change
     // Written as it came, anything but false would read as on.
     if (enabled !== undefined && typeof enabled !== 'boolean') throw refuse('enabled must be true or false', { kind: 'invalid' })
     // The brief as the page has it: the shipped block, never set up, is
     // offered as a missing one is, and goes on unless told otherwise.
     const had = fresh(brief) ? undefined : brief
+    // Added only from the offer, and only to a bot without one. A page that
+    // showed the brief on or paused shows one taken out of bot.toml by hand
+    // since: written back, even paused, it would undo that. One that offered
+    // it shows none set up since, in another tab or by hand, which it would
+    // write over. The page says which it showed, as the bots as last read are
+    // only what any tab, or a reload, read last.
+    if (!had && shown !== 'offer') throw gone(p)
+    if (had && shown === 'offer') throw refuse(`${p.name} has a morning brief already: reload the page.`, { kind: 'already' })
     const on = enabled ?? had?.enabled ?? true
     // With nothing it could read, a brief would only ever skip. One a bot
     // has already can still be paused, and removed.

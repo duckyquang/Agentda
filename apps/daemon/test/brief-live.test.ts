@@ -212,7 +212,7 @@ async function connect(githubToken: string, withGoogle: boolean) {
   // The gate lets the brief's searches through unasked, so it has something
   // to read.
   expect((await api('GET', '/api/setup/schedule?bot=assistant')).body.brief).toEqual({ state: 'offer', canRead: true })
-  const set = await api('POST', '/api/setup/schedule/morning-brief?bot=assistant', { tz: ZONE, enabled: false })
+  const set = await api('POST', '/api/setup/schedule/morning-brief?bot=assistant', { tz: ZONE, enabled: false, shown: 'offer' })
   expect(set.body.brief).toEqual({ state: 'paused', canRead: true })
 }
 
@@ -458,7 +458,7 @@ describe.runIf(live && !!github)(`part A: the assistant's morning brief on ${PRO
       const said = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, ...o }).format(at)
       const time = said({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(said({ weekday: 'short' }))
-      expect((await api('POST', '/api/setup/schedule/morning-brief?bot=assistant', { time, days: [day], tz: ZONE, enabled: true })).status).toBe(200)
+      expect((await api('POST', '/api/setup/schedule/morning-brief?bot=assistant', { time, days: [day], tz: ZONE, enabled: true, shown: 'paused' })).status).toBe(200)
     }, 3 * 60_000 + TURN_MS)
     judge('B1', b, truth)
     expect(misses(b)).toEqual([])

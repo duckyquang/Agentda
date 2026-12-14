@@ -1686,7 +1686,10 @@ const connections = () => h('button', { class: 'btn', type: 'button', onclick: (
 
 // The brief run now, from a note of its own: disabled while it is asked, and
 // what the daemon says to it, under the note. The note stays as it is, so
-// that the run is under way is read out.
+// that the run is under way is read out. A brief removed since has nothing to
+// run, now or after a reload: the note says so in place of its button, and
+// focus goes back to the box. Scheduled offers the brief again only to a bot
+// that can have it, so the note says no more than where to look.
 function runNow() {
   const refused = h('p', { class: 'error', role: 'alert', hidden: true })
   const go = h('button', { class: 'btn', type: 'button' }, 'Run now')
@@ -1697,10 +1700,14 @@ function runNow() {
       await call('POST', setupPath(`/schedule/${BRIEF}/run`))
       announce('Running now')
     } catch (err) {
-      if (err.status !== 401) problem(refused, err, nameOf(named))
+      if (err.kind === 'gone') {
+        go.remove()
+        refused.replaceChildren(icon('alert'), h('span', {}, `There’s no morning brief for ${botName(false, named)} any more. Scheduled shows what’s set up now.`))
+        refused.hidden = false
+      } else if (err.status !== 401) problem(refused, err, nameOf(named))
     } finally {
       go.disabled = false
-      if (document.activeElement === document.body) go.focus()
+      if (document.activeElement === document.body) (go.isConnected ? go : input).focus()
     }
   })
   return [go, refused]
@@ -3743,7 +3750,9 @@ const scheduleView = (() => {
       if (refused === 'running' && !going(r)) unsay()
     }
 
-    // Moved at once, and back if the daemon refuses.
+    // Moved at once, and back if the daemon refuses. A change says the row
+    // showed the brief on or paused: one taken out of bot.toml by hand since
+    // is refused rather than written back, whatever read the bots meanwhile.
     toggle.addEventListener('click', async () => {
       const o = opening
       if (!current(o) || o.busy) return
@@ -3752,11 +3761,11 @@ const scheduleView = (() => {
       unsay()
       const n = ++o.n
       try {
-        drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { enabled: on }))
+        drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { enabled: on, shown: d.brief.state }))
       } catch (err) {
         if (err.status === 401 || !current(o)) return
         flip(!on)
-        say(err)
+        if (!changed(o, err)) say(err)
       }
     })
     run.addEventListener('click', async () => {
@@ -3770,7 +3779,7 @@ const scheduleView = (() => {
         announce('Running now')
         read(o)
       } catch (err) {
-        if (err.status !== 401 && current(o)) say(err)
+        if (err.status !== 401 && current(o) && !changed(o, err)) say(err)
       } finally {
         if (document.activeElement === document.body) run.focus()
       }
@@ -3802,14 +3811,14 @@ const scheduleView = (() => {
       editError.hidden = true
       const n = ++o.n
       try {
-        const data = await act(o, 'POST', `/schedule/${BRIEF}`, { ...when.value(), tz: here() })
+        const data = await act(o, 'POST', `/schedule/${BRIEF}`, { ...when.value(), tz: here(), shown: d.brief.state })
         // Left meanwhile, the next opening's Edit is its own.
         if (!current(o)) return
         editing = false
         unsay()
         if (drew(o, n, data)) edit.focus()
       } catch (err) {
-        if (err.status === 401 || !current(o)) return
+        if (err.status === 401 || !current(o) || changed(o, err)) return
         if (err.field === 'time' || err.field === 'days') when.refuse(err)
         else problem(editError, err, nameOf(named))
       } finally {
@@ -3825,15 +3834,24 @@ const scheduleView = (() => {
         // Asked about the bot in view, it goes with that bot.
         bot,
         // Nothing is sent once the view has been left, for this bot or another.
+        // Gone already, there is nothing left to ask about: the sheet closes,
+        // and the view says so under its heading, where focus goes, as it does
+        // when the switch, Run now or Save finds it gone.
         run: async () => {
           if (!current(o)) return
           const n = ++o.n
-          const data = await act(o, 'DELETE', `/schedule/${BRIEF}`)
+          let data
+          try {
+            data = await act(o, 'DELETE', `/schedule/${BRIEF}`)
+          } catch (err) {
+            if (changed(o, err)) return
+            throw err
+          }
           if (!current(o)) return
           editing = false
           drew(o, n, data)
         },
-        after: () => (visible(offerTitle) ? offerTitle : heading),
+        after: () => (!moved && visible(offerTitle) ? offerTitle : heading),
       })
     })
 
@@ -3870,8 +3888,40 @@ const scheduleView = (() => {
   const nothing = h('div', { class: 'stack', hidden: true }, nothingText, nothingFine)
   const routines = h('div', { class: 'routines' }, failure, offer, brief.el, nothing)
   const after = h('p', { class: 'fine', hidden: true }, 'If this computer is asleep or Agentda isn’t running at the brief’s time, it runs once both are back, up to 3 hours late. Missed for longer, it’s skipped, with a note in the chat.')
-  const el = h('div', { class: 'scheduled' }, heading, lede, routines, after,
+  const elsewhere = h('p', { class: 'error', role: 'alert', hidden: true })
+  const el = h('div', { class: 'scheduled' }, heading, lede, elsewhere, routines, after,
     h('div', { class: 'setup-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openChat() }, 'Done')))
+
+  // A change refused as the brief was taken out of bot.toml, or put in, since
+  // the view read it: the daemon's words ask for a reload, which the view
+  // does itself. Said over the view instead, as what it hid goes with the
+  // read, and kept until the next change, or until the brief is put back, or
+  // taken out, again. The row or the offer it was refused from goes at once,
+  // rather than once the view is read, and focus in it, or lost as its button
+  // was held, goes to the heading.
+  let moved = null
+  function changed(o, err) {
+    if (!current(o) || (err.kind !== 'gone' && err.kind !== 'already')) return false
+    moved = err.kind
+    const said =
+      moved === 'gone'
+        ? `There’s no morning brief for ${botName(false, named)} any more: it was removed in another tab or taken out of its bot.toml.`
+        : `${botName(true, named)} has a morning brief already: it was set up in another tab or added to its bot.toml.`
+    elsewhere.replaceChildren(icon('alert'), h('span', {}, said))
+    elsewhere.hidden = false
+    const at = document.activeElement
+    if (moved === 'gone') {
+      brief.reset()
+      brief.el.hidden = after.hidden = true
+    } else offer.hidden = true
+    if (at === document.body || (routines.contains(at) && !visible(at))) heading.focus()
+    read(o)
+    return true
+  }
+  const unmoved = () => {
+    moved = null
+    elsewhere.hidden = true
+  }
 
   // The view as opened for one bot, until it is left: no bot is chosen from
   // it, and one removed meanwhile closes it. What it asked meanwhile is drawn
@@ -3906,6 +3956,7 @@ const scheduleView = (() => {
   async function act(o, method, path, body) {
     o.busy = true
     held()
+    unmoved()
     try {
       return await call(method, setupPath(path), body)
     } finally {
@@ -3967,6 +4018,7 @@ const scheduleView = (() => {
     // Gone, its Edit goes with it: a brief turned on again starts as a row.
     if (b) brief.show(b, d)
     else brief.reset()
+    if (moved && !!b !== (moved === 'already')) unmoved()
     after.hidden = !b
     nothing.hidden = d.brief.state !== 'none' || d.routines.length > 0
     const was = rows
@@ -4016,9 +4068,9 @@ const scheduleView = (() => {
     const n = ++o.n
     try {
       // Heard as the brief's switch, on.
-      if (drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { ...offerWhen.value(), tz: here(), enabled: true }))) brief.focus()
+      if (drew(o, n, await act(o, 'POST', `/schedule/${BRIEF}`, { ...offerWhen.value(), tz: here(), enabled: true, shown: 'offer' }))) brief.focus()
     } catch (err) {
-      if (err.status === 401 || !current(o)) return
+      if (err.status === 401 || !current(o) || changed(o, err)) return
       if (err.field === 'time' || err.field === 'days') offerWhen.refuse(err)
       else problem(offerError, err, nameOf(named))
     } finally {
@@ -4043,6 +4095,7 @@ const scheduleView = (() => {
       offerWhen.set('08:00', [1, 2, 3, 4, 5])
       offerError.hidden = true
       brief.reset()
+      unmoved()
       for (const x of [failure, offer, brief.el, nothing, after]) x.hidden = true
       routines.replaceChildren(failure, offer, brief.el, nothing)
       names()

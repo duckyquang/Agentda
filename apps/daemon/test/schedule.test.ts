@@ -284,7 +284,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     const h = harness()
     h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
     const before = h.toml('scout')
-    const view = h.schedule.set('scout', 'morning-brief', { time: '07:30', days: [5, 1, 3], tz: 'Asia/Tokyo', enabled: true })
+    const view = h.schedule.set('scout', 'morning-brief', { time: '07:30', days: [5, 1, 3], tz: 'Asia/Tokyo', enabled: true, shown: 'offer' })
     expect(h.reloads).toEqual(['scout'])
     const ship = assistant.routines.find((r) => r.id === 'morning-brief')!
     expect(view.brief.state).toBe('on')
@@ -316,7 +316,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     const h = harness()
     h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
     const before = h.toml('scout')
-    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    h.schedule.set('scout', 'morning-brief', { enabled: true, shown: 'offer' })
     const end = (src: string) => src.trimEnd().split('\n').slice(-2)
     expect(end(h.toml('scout'))).toEqual(end(readFileSync(join(shipped, 'bot.toml'), 'utf8')))
     h.schedule.remove('scout', 'morning-brief')
@@ -330,9 +330,9 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.bot('later', 'packs = ["github"]\n')
     const set = (bot: string, body: object) => h.schedule.set(bot, 'morning-brief', body).routines.map((r) => [r.cron, r.tz, r.enabled])
     // Off, as it shipped, it goes on as a missing one does.
-    expect(set('assistant', { tz: 'Europe/London' })).toEqual([['0 8 * * 1-5', 'Europe/London', true]])
-    expect(set('scout', {})).toEqual([['0 8 * * 1-5', Intl.DateTimeFormat().resolvedOptions().timeZone, true]])
-    expect(h.schedule.set('later', 'morning-brief', { time: '09:00', days: [1], tz: 'UTC', enabled: false }).brief.state).toBe('paused')
+    expect(set('assistant', { tz: 'Europe/London', shown: 'offer' })).toEqual([['0 8 * * 1-5', 'Europe/London', true]])
+    expect(set('scout', { shown: 'offer' })).toEqual([['0 8 * * 1-5', Intl.DateTimeFormat().resolvedOptions().timeZone, true]])
+    expect(h.schedule.set('later', 'morning-brief', { time: '09:00', days: [1], tz: 'UTC', enabled: false, shown: 'offer' }).brief.state).toBe('paused')
   })
 
   // Turned on by hand in bot.toml, where it runs in this computer's zone.
@@ -349,7 +349,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.install(shipped)
     const before = h.toml('assistant')
     // No bot named: the default one.
-    const view = h.schedule.set(undefined, 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true })
+    const view = h.schedule.set(undefined, 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true, shown: 'offer' })
     expect(h.toml('assistant')).toBe(before.replace('id = "morning-brief"\n', 'id = "morning-brief"\ntz = "Europe/London"\n').replace('enabled = false', 'enabled = true'))
     expect(view.brief).toEqual({ state: 'on', canRead: true })
     expect(h.reloads).toEqual(['assistant'])
@@ -403,12 +403,12 @@ describe('turning the brief on, moving it and pausing it', () => {
   it('removes the brief, offers it again, and says it has gone when asked again', () => {
     const h = harness()
     h.install(shipped)
-    h.schedule.set('assistant', 'morning-brief', { tz: 'Europe/London', enabled: true })
+    h.schedule.set('assistant', 'morning-brief', { tz: 'Europe/London', enabled: true, shown: 'offer' })
     const view = h.schedule.remove('assistant', 'morning-brief')
     expect([view.brief.state, view.routines]).toEqual(['offer', []])
     expect(loadPersona(join(h.botsDir, 'assistant')).routines).toEqual([])
     expect(h.reloads).toEqual(['assistant', 'assistant'])
-    expect(refusal(() => h.schedule.remove('assistant', 'morning-brief'))).toEqual({ error: "There's no morning brief for Assistant any more: reload the page." })
+    expect(refusal(() => h.schedule.remove('assistant', 'morning-brief'))).toEqual({ error: "There's no morning brief for Assistant any more: reload the page.", kind: 'gone' })
   })
 
   // Without a reload, the bots as last read are not the file.
@@ -421,7 +421,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.schedule.set('scout', 'morning-brief', { enabled: true })
     expect(loadPersona(join(h.botsDir, 'scout')).routines.map((r) => [r.id, r.enabled, r.prompt])).toEqual([['morning-brief', true, 'brief me']])
     writeFileSync(cfg, 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
-    expect(refusal(() => h.schedule.remove('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page." })
+    expect(refusal(() => h.schedule.remove('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page.", kind: 'gone' })
     // The page reloaded, as it was told to.
     expect(h.schedule.list('scout')).toMatchObject({ brief: { state: 'offer' }, routines: [] })
   })
@@ -433,15 +433,51 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
     const cfg = join(h.botsDir, 'scout', 'bot.toml')
     const before = h.toml('scout')
-    h.schedule.set('scout', 'morning-brief', { tz: 'UTC', enabled: true })
+    h.schedule.set('scout', 'morning-brief', { tz: 'UTC', enabled: true, shown: 'offer' })
     const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
     expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
     writeFileSync(cfg, before)
-    const gone = { error: "There's no morning brief for Scout any more: reload the page." }
-    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { enabled: false }))).toEqual(gone)
+    const gone = { error: "There's no morning brief for Scout any more: reload the page.", kind: 'gone' }
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { enabled: false, shown: 'on' }))).toEqual(gone)
     expect(refusal(() => h.schedule.run('scout', 'morning-brief'))).toEqual(gone)
     expect([h.toml('scout'), h.running.size, armed(), h.reloads]).toEqual([before, 0, [], ['scout', 'scout']])
     expect(h.schedule.list('scout')).toMatchObject({ brief: { state: 'offer' }, routines: [] })
+  })
+
+  // Once another tab, or a reload, had read the bots again, they no longer
+  // had the brief either: a page still showing it wrote it back, and moved
+  // without a word on whether it was on, it went back on.
+  it('refuses a change from a page that still shows a brief taken out by hand, whatever read the bots since, and adds one only from the offer', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    const cfg = join(h.botsDir, 'scout', 'bot.toml')
+    const before = h.toml('scout')
+    const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
+    const gone = { error: "There's no morning brief for Scout any more: reload the page.", kind: 'gone' }
+    h.schedule.set('scout', 'morning-brief', { time: '12:00', days: [6], tz: 'UTC', enabled: true, shown: 'offer' })
+    writeFileSync(cfg, before)
+    // Another tab opens Scheduled.
+    expect(h.schedule.list('scout').brief.state).toBe('offer')
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { enabled: false, shown: 'on' }))).toEqual(gone)
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { time: '07:30', days: [1, 2, 3, 4, 5], tz: 'UTC', shown: 'paused' }))).toEqual(gone)
+    // Nor from anything that doesn't say it showed the offer.
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { time: '07:30' }))).toEqual(gone)
+    expect([h.toml('scout'), armed()]).toEqual([before, []])
+    expect(h.schedule.set('scout', 'morning-brief', { time: '07:30', days: [1, 2, 3, 4, 5], tz: 'UTC', enabled: true, shown: 'offer' }).brief.state).toBe('on')
+    expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
+  })
+
+  // Turned on from a tab that still offered it, a brief another tab had set
+  // up meanwhile took the offer's time and days instead of its own.
+  it('refuses to turn on from the offer a brief set up since the page offered it, and writes nothing', () => {
+    const h = harness()
+    h.bot('scout', 'name = "Scout"\npacks = ["github"]\n')
+    h.schedule.set('scout', 'morning-brief', { time: '06:30', days: [1, 3], tz: 'UTC', enabled: true, shown: 'offer' })
+    const before = h.toml('scout')
+    const offered = { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'UTC', enabled: true, shown: 'offer' }
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', offered))).toEqual({ error: 'Scout has a morning brief already: reload the page.', kind: 'already' })
+    expect(h.toml('scout')).toBe(before)
+    expect(h.schedule.list('scout').routines.map((r) => [r.time, r.days])).toEqual([['06:30', [1, 3]]])
   })
 
   it('shows the brief as last read while its bot.toml is half edited, and as the file has it while another bot’s is', () => {
@@ -454,7 +490,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     writeFileSync(cfg('scout'), 'id = "scout"\nname = "Scout"\npacks = ["github"]\n')
     writeFileSync(cfg('other'), 'id = "other"\nname = \n')
     expect(h.schedule.list('scout').brief.state).toBe('offer')
-    expect(refusal(() => h.schedule.run('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page." })
+    expect(refusal(() => h.schedule.run('scout', 'morning-brief'))).toEqual({ error: "There's no morning brief for Scout any more: reload the page.", kind: 'gone' })
     expect(h.running.size).toBe(0)
     writeFileSync(cfg('other'), 'id = "other"\nname = "Other"\n')
     expect(h.schedule.list('scout').brief.state).toBe('offer')
@@ -488,7 +524,7 @@ describe('turning the brief on, moving it and pausing it', () => {
     h.bot('other', 'name = "Other"\n')
     const armed = () => h.db.prepare('SELECT bot, routine FROM routine_armed').all()
     writeFileSync(join(h.botsDir, 'other', 'bot.toml'), 'id = "other"\nname = \n')
-    expect(h.schedule.set('scout', 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'UTC', enabled: true }).brief.state).toBe('on')
+    expect(h.schedule.set('scout', 'morning-brief', { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'UTC', enabled: true, shown: 'offer' }).brief.state).toBe('on')
     expect(armed()).toEqual([{ bot: 'scout', routine: 'morning-brief' }])
     expect(h.schedule.remove('scout', 'morning-brief').brief.state).toBe('offer')
     expect(armed()).toEqual([])
@@ -556,7 +592,7 @@ describe('what the Scheduled view refuses', () => {
     h.bot('inline', 'packs = ["github"]\nroutines = []\n')
     const bots = ['assistant', 'chief', 'scout', 'coder', 'shipped-coder', 'plain', 'quoted', 'inline']
     const before = bots.map(h.toml)
-    const ok = { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true }
+    const ok = { time: '08:00', days: [1, 2, 3, 4, 5], tz: 'Europe/London', enabled: true, shown: 'offer' }
     const set = (bot: string, body: unknown, id = 'morning-brief') => refusal(() => h.schedule.set(bot, id, body))
 
     const ghost = { error: 'there is no bot called ghost any more: reload the page' }
@@ -597,13 +633,17 @@ describe('what the Scheduled view refuses', () => {
       ['scout', 'Scout'],
       ['assistant', 'Assistant'],
     ]) {
-      const gone = { error: `There's no morning brief for ${name} any more: reload the page.` }
+      const gone = { error: `There's no morning brief for ${name} any more: reload the page.`, kind: 'gone' }
       expect(refusal(() => h.schedule.remove(bot, 'morning-brief'))).toEqual(gone)
       expect(refusal(() => h.schedule.run(bot, 'morning-brief'))).toEqual(gone)
     }
 
-    for (const bot of ['quoted', 'inline']) {
-      expect(set(bot, ok)).toEqual({
+    // The one shown paused, the other offered.
+    for (const [bot, shown] of [
+      ['quoted', 'paused'],
+      ['inline', 'offer'],
+    ]) {
+      expect(set(bot, { ...ok, shown })).toEqual({
         error: `${join(h.botsDir, bot, 'bot.toml')} would change more than this routine, so nothing was written: make the change in that file by hand`,
       })
     }
@@ -630,7 +670,7 @@ describe('what the Scheduled view refuses', () => {
     const h = harness(from)
     h.bot('scout', 'packs = ["github"]\n')
     const before = h.toml('scout')
-    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { tz: 'UTC' }))).toEqual({ error: `${join(from, 'bot.toml')} no longer has a morning-brief routine to copy` })
+    expect(refusal(() => h.schedule.set('scout', 'morning-brief', { tz: 'UTC', shown: 'offer' }))).toEqual({ error: `${join(from, 'bot.toml')} no longer has a morning-brief routine to copy` })
     expect([h.toml('scout'), h.reloads]).toEqual([before, []])
   })
 
@@ -658,7 +698,7 @@ describe('what the Scheduled view refuses', () => {
     const h = harness()
     h.bot('night', `name = "Night"\npacks = ["github"]\nquiet_hours = { start = ${hour}, end = ${(hour + 1) % 24} }\n`)
     h.bot('eight', 'name = "Eight"\npacks = ["github"]\nquiet_hours = { start = 8, end = 9 }\n')
-    const daily = { time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz, enabled: true }
+    const daily = { time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz, enabled: true, shown: 'offer' }
     const refused = {
       error: `08:00 is ${new Date(at).toTimeString().slice(0, 5)} on this computer, inside its quiet hours (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
       field: 'time',

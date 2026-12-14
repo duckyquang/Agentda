@@ -758,7 +758,7 @@ describe.runIf(live)('a scheduled brief', () => {
       row = await ended('briefer', before)
       // Moved while paused: the daemon reads it back, for the scheduler and
       // for the page.
-      moved = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { time: '09:00', days: [1] })
+      moved = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { time: '09:00', days: [1], shown: 'paused' })
       await until(() => d().seen.slice(from).find((e) => e.event === 'bots' && e.data.changed === 'briefer'), 5_000, 'the bots event')
     } finally {
       searcher()
@@ -784,7 +784,7 @@ describe.runIf(live)('a scheduled brief', () => {
     expect((await d().api('POST', '/api/reload')).status).toBe(200)
     let added: any
     try {
-      added = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { tz: 'UTC', enabled: false })
+      added = await d().api('POST', '/api/setup/schedule/morning-brief?bot=briefer', { tz: 'UTC', enabled: false, shown: 'offer' })
     } finally {
       searcher()
       await d().api('POST', '/api/reload')

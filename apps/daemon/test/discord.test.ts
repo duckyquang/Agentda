@@ -103,4 +103,16 @@ describe('discord bridge', () => {
     expect(cards).toEqual(['approval card\n\n✓ approved'])
     await d.client.destroy()
   })
+
+  it('cuts a long card where its note says, inside the 2,000 characters a message takes', async () => {
+    const { d, queue, sent } = harness()
+    void queue.request({ bot: 'chief', chat: 'C1', tool: 'Write', input: { content: 'x'.repeat(2000) } }, { mode: 'ask', grants: ['*'], autoApprove: [], alwaysAsk: [] })
+    await new Promise((r) => setImmediate(r))
+    await d.ask(queue.open()[0], 'C1')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatch(/\n\n… cut short here: \d+ more characters\. Open the desktop app to read the whole thing before approving\.$/)
+    expect(sent[0].length).toBeLessThanOrEqual(2000)
+    queue.denyAll()
+    await d.client.destroy()
+  })
 })

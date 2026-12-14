@@ -14,6 +14,9 @@ export interface OutboundRef {
 
 export interface BridgeTransport {
   platform: string
+  // How long a card's payload may be, note included: what the platform's card
+  // leaves room for. 3000 when unset.
+  cardLimit?: number
   send(chat: string, text: string): Promise<OutboundRef | undefined>
   edit(ref: OutboundRef, text: string): Promise<void>
   // The approve/deny buttons are the platform's own widget, so it renders them.
@@ -52,12 +55,16 @@ export interface BridgeHost {
 //
 // When it does not fit, say so. A payload silently cut at the platform's limit
 // means the human approved a prefix, and which prefix they saw is chosen by
-// whoever wrote the content.
+// whoever wrote the content. The note fits inside the limit, sized for the
+// longest count it could show: a platform that cut the card again would cut
+// the note off first. A limit with no room even for the note shows none of the
+// payload, rather than nearly all of it.
 export function cardBody(req: ApprovalRequest, limit = 3000): string {
   const full = JSON.stringify(req.input ?? {}, null, 2)
   if (full.length <= limit) return full
-  const cut = full.slice(0, limit - 80)
-  return `${cut}\n\n… cut short here: ${full.length - cut.length} more characters. Open the desktop app to read the whole thing before approving.`
+  const note = (n: number) => `\n\n… cut short here: ${n} more characters. Open the desktop app to read the whole thing before approving.`
+  const cut = full.slice(0, Math.max(0, limit - note(full.length).length))
+  return cut + note(full.length - cut.length)
 }
 
 // A reply too long for one message, as several, each as long as the platform
@@ -284,7 +291,7 @@ export class Bridge {
   }
 
   async ask(req: ApprovalRequest, chat: string): Promise<void> {
-    const ref = await this.transport.askApproval(chat, req, cardBody(req))
+    const ref = await this.transport.askApproval(chat, req, cardBody(req, this.transport.cardLimit))
     if (ref) this.cards.set(req.id, ref)
   }
 

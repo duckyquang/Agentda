@@ -27,6 +27,8 @@ export function createSlackBridge(deps: SlackDeps) {
 
   const transport: BridgeTransport = {
     platform: 'slack',
+    // Under the 3000 characters a section's text may have.
+    cardLimit: 2800,
     // A long reply goes as several messages, and the first is the one edits
     // in place go to.
     send: async (chat, text) => {
@@ -49,7 +51,7 @@ export function createSlackBridge(deps: SlackDeps) {
           // plain_text, not mrkdwn: the payload is content the bot read
           // somewhere, and mrkdwn would let it format itself into looking like
           // a different action than the one that will run.
-          { type: 'section', text: { type: 'plain_text', text: body.slice(0, 2800) } },
+          { type: 'section', text: { type: 'plain_text', text: body } },
           {
             type: 'actions',
             elements: [

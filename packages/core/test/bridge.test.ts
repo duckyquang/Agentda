@@ -4,8 +4,10 @@ import { join } from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ApprovalQueue,
+  type ApprovalRequest,
   Bridge,
   type BridgeTransport,
+  cardBody,
   cutMessage,
   defaultPolicy,
   LiveChecklist,
@@ -415,6 +417,30 @@ describe('live checklist', () => {
     const t = fakeTransport()
     await new LiveChecklist(t.transport, 'C1', 'working…', 0).finish()
     expect(t.sent).toEqual([])
+  })
+})
+
+// SYNTHETIC: made-up payloads.
+describe('a card longer than the platform takes', () => {
+  const card = (chars: number) => ({ input: { content: 'x'.repeat(chars) } }) as ApprovalRequest
+
+  it('is cut only when it does not fit, and then within the limit, note and all, with the exact count of what is left out', () => {
+    // Discord's limit, Slack's, and the default Telegram's.
+    for (const [chars, limit] of [[2000, 1500], [5000, 2800], [5000, undefined]] as const) {
+      const full = JSON.stringify(card(chars).input, null, 2)
+      const body = cardBody(card(chars), limit)
+      const [shown, note] = body.split('\n\n… cut short here: ')
+      expect(body.length).toBeLessThanOrEqual(limit ?? 3000)
+      expect(full.startsWith(shown)).toBe(true)
+      expect(note).toBe(`${full.length - shown.length} more characters. Open the desktop app to read the whole thing before approving.`)
+    }
+    // One that fits exactly: its JSON is 1,500 characters.
+    expect(cardBody(card(1481), 1500)).toBe(JSON.stringify(card(1481).input, null, 2))
+  })
+
+  it('shows the note alone, not nearly the whole payload, when the limit leaves no room for it', () => {
+    const full = JSON.stringify(card(5000).input, null, 2)
+    expect(cardBody(card(5000), 100)).toBe(`\n\n… cut short here: ${full.length} more characters. Open the desktop app to read the whole thing before approving.`)
   })
 })
 

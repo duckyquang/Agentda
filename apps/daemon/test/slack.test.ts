@@ -12,6 +12,7 @@ import { createSlackBridge } from '../src/slack'
 // handlers the bridge gives it.
 const slack = vi.hoisted(() => ({
   posted: [] as string[],
+  blocks: [] as { type: string; text?: { type: string; text: string } }[][],
   updated: [] as string[],
   ephemeral: [] as string[],
   onMessage: undefined as undefined | ((args: { message: object }) => Promise<void>),
@@ -21,8 +22,9 @@ vi.mock('@slack/bolt', () => ({
   App: class {
     client = {
       chat: {
-        postMessage: async (m: { text: string }) => {
+        postMessage: async (m: { text: string; blocks?: (typeof slack.blocks)[number] }) => {
           slack.posted.push(m.text)
+          if (m.blocks) slack.blocks.push(m.blocks)
           return { ts: String(slack.posted.length) }
         },
         update: async (m: { text: string }) => void slack.updated.push(m.text),
@@ -47,6 +49,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }))
 let n = 0
 function harness() {
   slack.posted.length = 0
+  slack.blocks.length = 0
   slack.updated.length = 0
   slack.ephemeral.length = 0
   const db = openDb(join(dir, `s${n++}.db`))
@@ -114,5 +117,17 @@ describe('slack bridge', () => {
     await press('U1')
     expect(slack.updated).toEqual(['Approval approved'])
     expect(queue.pendingCount()).toBe(0)
+  })
+
+  it('cuts a long card where its note says, inside the 3,000 characters a section takes', async () => {
+    const { s, queue } = harness()
+    void queue.request({ bot: 'chief', chat: 'C1', tool: 'Write', input: { content: 'x'.repeat(5000) } }, { mode: 'ask', grants: ['*'], autoApprove: [], alwaysAsk: [] })
+    await new Promise((r) => setImmediate(r))
+    await s.ask(queue.open()[0], 'C1')
+    expect(slack.blocks).toHaveLength(1)
+    const payload = slack.blocks[0].find((b) => b.text?.type === 'plain_text')!.text!.text
+    expect(payload).toMatch(/\n\n… cut short here: \d+ more characters\. Open the desktop app to read the whole thing before approving\.$/)
+    expect(payload.length).toBeLessThanOrEqual(3000)
+    queue.denyAll()
   })
 })

@@ -43,6 +43,8 @@ export function createDiscordBridge(deps: DiscordDeps) {
 
   const transport: BridgeTransport = {
     platform: 'discord',
+    // The card's bot, tool and reason go in the same 2000 characters.
+    cardLimit: 1500,
     // A long reply goes as several messages, and the first is the one edits
     // in place go to.
     send: async (chat, text) => {
@@ -64,7 +66,7 @@ export function createDiscordBridge(deps: DiscordDeps) {
         // The tool name and reason are ours; the payload is content the bot
         // read somewhere, so it goes in unformatted — a backtick inside a code
         // fence closes it, and the rest would render as whatever it likes.
-        content: `**${req.bot}** wants to run \`${req.tool}\`\n_${req.reason}_\n\n${body.slice(0, 1500)}`,
+        content: `**${req.bot}** wants to run \`${req.tool}\`\n_${req.reason}_\n\n${body}`,
         components: [
           new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(`ok:${req.id}`).setLabel('Approve').setStyle(ButtonStyle.Success),

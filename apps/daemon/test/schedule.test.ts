@@ -52,22 +52,37 @@ describe('whether a brief has anything to read', () => {
 describe('where a routine’s run posts', () => {
   it('in the bot’s own thread for the brief, which only reads, while a bridge is the bot’s home, and at home for any other routine', async () => {
     const said: string[] = []
+    // The routine each run says it was, in what it leaves in the thread.
+    const runs: unknown[] = []
     const run = routineRunner({
       home: () => '42',
-      note: (_p, chat, text) => void said.push(`${chat}: ${text}`),
+      note: (_p, chat, text, meta) => void (said.push(`${chat}: ${text}`), runs.push(meta.routine)),
       turn: async (_p, chat, prompt, _task, opts) => {
         said.push(`${chat}: ${prompt}${opts.readsOnly ? ' (reads only)' : ''}`)
+        runs.push(opts.routine)
         opts.outcome({ status: 'done' })
       },
       replay: () => undefined,
     })
     const bot = { ...assistant, routines: [...assistant.routines, { id: 'digest', cron: '0 9 * * *', prompt: 'Write the digest.', enabled: true }] }
+    // A routine of its bot.toml's own under the brief's id, as a person may write one.
+    const own = { ...assistant, routines: [{ id: 'morning-brief', cron: '0 9 * * *', prompt: 'Say good morning.', enabled: true }] }
     const slot = { occurrence: '2026-12-14T08:00:00.000Z' }
     expect(await run(withPacks(bot, packs, { GITHUB_TOKEN: 'x' }), 'morning-brief', 'Write my morning brief.', slot)).toEqual({ status: 'done' })
     expect(await run(withPacks(bot, packs, { GITHUB_TOKEN: 'x' }), 'digest', 'Write the digest.', slot)).toEqual({ status: 'done' })
+    expect(await run(withPacks(own, packs, { GITHUB_TOKEN: 'x' }), 'morning-brief', 'Say good morning.', slot)).toEqual({ status: 'done' })
     // A brief with nothing to read is skipped where it would have posted.
     expect(await run(withPacks(bot, packs, {}), 'morning-brief', 'Write my morning brief.', slot)).toEqual({ status: 'skipped', detail: NOTHING_TO_READ })
-    expect(said).toEqual(['desktop:assistant: Write my morning brief. (reads only)', '42: Write the digest.', `desktop:assistant: (skipped: ${NOTHING_TO_READ})`])
+    expect(said).toEqual([
+      'desktop:assistant: Write my morning brief. (reads only)',
+      '42: Write the digest.',
+      '42: Say good morning.',
+      `desktop:assistant: (skipped: ${NOTHING_TO_READ})`,
+    ])
+    // Only the brief says it only reads, which is how the page tells the brief
+    // it runs from a routine of the bot.toml's under its id.
+    const briefRun = { id: 'morning-brief', occurrence: slot.occurrence, readsOnly: true }
+    expect(runs).toEqual([briefRun, { id: 'digest', occurrence: slot.occurrence }, { id: 'morning-brief', occurrence: slot.occurrence }, briefRun])
   })
 })
 
@@ -687,22 +702,24 @@ describe('what the Scheduled view refuses', () => {
   // whatever zone the brief's time is in. 08:00 in Tokyo is 23:00 UTC, and in
   // New York 13:00 UTC: on this computer one of them isn't 8 o'clock, and the
   // refusal says what it is there.
+  const [tz, at] = (
+    [
+      ['Asia/Tokyo', '2026-12-14T23:00:00Z'],
+      ['America/New_York', '2026-12-14T13:00:00Z'],
+    ] as const
+  ).find(([, iso]) => new Date(iso).getHours() !== 8)!
+  const hour = new Date(at).getHours()
+  const quiet = `quiet_hours = { start = ${hour}, end = ${(hour + 1) % 24} }\n`
+  const refused = {
+    error: `08:00 is ${new Date(at).toTimeString().slice(0, 5)} on this computer, inside its quiet hours (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
+    field: 'time',
+  }
+
   it('refuses a time that a run in the next week would make at an hour quiet on this computer, whatever the brief’s zone says', () => {
-    const [tz, at] = (
-      [
-        ['Asia/Tokyo', '2026-12-14T23:00:00Z'],
-        ['America/New_York', '2026-12-14T13:00:00Z'],
-      ] as const
-    ).find(([, iso]) => new Date(iso).getHours() !== 8)!
-    const hour = new Date(at).getHours()
     const h = harness()
-    h.bot('night', `name = "Night"\npacks = ["github"]\nquiet_hours = { start = ${hour}, end = ${(hour + 1) % 24} }\n`)
+    h.bot('night', `name = "Night"\npacks = ["github"]\n${quiet}`)
     h.bot('eight', 'name = "Eight"\npacks = ["github"]\nquiet_hours = { start = 8, end = 9 }\n')
     const daily = { time: '08:00', days: [0, 1, 2, 3, 4, 5, 6], tz, enabled: true, shown: 'offer' }
-    const refused = {
-      error: `08:00 is ${new Date(at).toTimeString().slice(0, 5)} on this computer, inside its quiet hours (${hour}:00–${(hour + 1) % 24}:00), when Night runs nothing on a schedule. Pick another time.`,
-      field: 'time',
-    }
     expect(refusal(() => h.schedule.set('night', 'morning-brief', daily))).toEqual(refused)
     // In this computer's zone, one clock says it.
     expect(refusal(() => h.schedule.set('eight', 'morning-brief', { ...daily, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }))).toEqual({
@@ -715,5 +732,28 @@ describe('what the Scheduled view refuses', () => {
     expect(refusal(() => h.schedule.set('night', 'morning-brief', { enabled: true }))).toEqual(refused)
     // An hour on, it is out of them.
     expect(h.schedule.set('night', 'morning-brief', { time: '09:00', enabled: true }).routines.map((r) => [r.cron, r.enabled])).toEqual([['0 9 * * *', true]])
+  })
+
+  it('refuses turning on a brief written by hand at an hour quiet on this computer, as bot.toml has it now, and while another bot’s is half edited', () => {
+    const paused = brief(`cron = "0 8 * * *"\ntz = "${tz}"\nenabled = false\n`)
+    // The quiet hours and the brief both by hand since the bots were read.
+    const h = harness()
+    h.bot('night', 'name = "Night"\npacks = ["github"]\n')
+    writeFileSync(join(h.botsDir, 'night', 'bot.toml'), `id = "night"\nname = "Night"\npacks = ["github"]\n${quiet}${paused}`)
+    const before = h.toml('night')
+    expect(refusal(() => h.schedule.set('night', 'morning-brief', { enabled: true, shown: 'paused' }))).toEqual(refused)
+    // Read again, bridges and watches with it, and nothing written.
+    expect([h.reloads, h.restarts.n, h.toml('night')]).toEqual([['night'], 1, before])
+
+    // The brief alone, while no bot can be read again: night takes its
+    // routines from its own file.
+    const g = harness()
+    g.bot('night', `name = "Night"\npacks = ["github"]\n${quiet}`)
+    g.bot('other', 'name = "Other"\n')
+    writeFileSync(join(g.botsDir, 'other', 'bot.toml'), 'id = "other"\nname = \n')
+    appendFileSync(join(g.botsDir, 'night', 'bot.toml'), paused)
+    const was = g.toml('night')
+    expect(refusal(() => g.schedule.set('night', 'morning-brief', { enabled: true, shown: 'paused' }))).toEqual(refused)
+    expect([g.reloads, g.restarts.n, g.toml('night')]).toEqual([['night'], 0, was])
   })
 })

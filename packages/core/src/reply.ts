@@ -17,8 +17,9 @@ export type ApprovalReply =
 // One spelling of thanks for after a yes and after an and, so the two can't drift.
 const THANKS = '(thanks|thank you|thx|cheers)( a lot| so much| very much)?'
 
-// Thanks after any yes leaves it a yes: "yes, thanks a lot", "go ahead, cheers".
-const YES = new RegExp(`^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|ok with me|okay with me|👍|✅)([\\s,]+${THANKS})?$`)
+// Thanks after any yes leaves it a yes: "yes, thanks a lot", "go ahead, cheers",
+// "go ahead and thanks".
+const YES = new RegExp(`^(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|approve[d]?|allow(ed)?|send it|ship it|ok with me|okay with me|👍|✅)([\\s,]+(and )?${THANKS})?$`)
 const NO = /^(n|no|nope|nah|stop|don'?t|deny|denied|reject(ed)?|cancel|abort|👎|❌|🛑)$/
 
 // A refusal with something after it. Imperatives are unambiguous whatever

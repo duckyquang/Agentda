@@ -46,6 +46,8 @@ describe('parseApprovalReply', () => {
       expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
     }
     expect(parseApprovalReply('yes and thanks, but cc Anna')).toEqual({ kind: 'amend', instruction: 'thanks, but cc Anna' })
+    // Words after the thanks are never part of the yes: they may ask for a change.
+    for (const s of ['yes, thanks but cc Anna', 'go ahead, thanks and send it to bob too']) expect(parseApprovalReply(s), s).not.toEqual({ kind: 'allow' })
     // A dash brings in a change, as in "OK - send it to Bob".
     expect(parseApprovalReply('yes - thanks')).toEqual({ kind: 'amend', instruction: 'thanks' })
     // Leaving someone out is a change, whoever it is.
@@ -53,12 +55,14 @@ describe('parseApprovalReply', () => {
     expect(parseApprovalReply('yes, only me')).toEqual({ kind: 'amend', instruction: 'me' })
   })
 
-  // "Go ahead, thanks" went to the bot as words, and the card waited. "OK with
-  // me, thanks" went back as a change: "me, thanks".
+  // "Go ahead, thanks" and "go ahead and thanks" went to the bot as words, and
+  // the card waited. "OK with me, thanks" went back as a change: "me, thanks".
   it('reads thanks after every yes it knows as a yes', () => {
     const yeses = ['y', 'yes', 'yeah', 'yep', 'yup', 'ok', 'okay', 'sure', 'go', 'go ahead', 'do it', 'approve', 'approved', 'allow', 'allowed', 'send it', 'ship it', 'ok with me', 'okay with me', '👍', '✅']
     for (const yes of yeses) {
-      for (const s of [`${yes}, thanks`, `${yes} thank you very much!`]) expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
+      for (const s of [`${yes}, thanks`, `${yes} thank you very much!`, `${yes} and thanks`, `${yes}, and thank you so much.`]) {
+        expect(parseApprovalReply(s), s).toEqual({ kind: 'allow' })
+      }
     }
   })
 
@@ -124,7 +128,7 @@ describe('parseApprovalReply', () => {
   it('leaves ordinary messages alone', () => {
     // "no idea" starts with a no and still is not an answer, which is why a
     // bare no needs a punctuation break to count.
-    for (const s of ['what does that command do?', 'yesterday I asked you to stop', '', 'ok so what happened', 'no idea what that does', 'okthanks']) {
+    for (const s of ['what does that command do?', 'yesterday I asked you to stop', '', 'ok so what happened', 'no idea what that does', 'okthanks', 'go ahead and send it']) {
       expect(parseApprovalReply(s), s).toBeUndefined()
     }
   })

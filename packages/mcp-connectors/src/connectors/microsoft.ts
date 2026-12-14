@@ -1,4 +1,4 @@
-import { pick, pickAll } from '../engine'
+import { listedTitle, pick, pickAll } from '../engine'
 import type { AuthSpec, ConnectorSpec, HttpRequest } from '../types'
 
 // Microsoft 365 over Microsoft Graph v1.0. All five connectors share one
@@ -113,7 +113,7 @@ export const outlook: ConnectorSpec = {
           $orderby: a.search || a.filter ? undefined : 'receivedDateTime desc',
         },
       }),
-      transform: (d) => list(d, [], slimMessage),
+      transform: (d) => list(d, [], (m: any) => ({ ...slimMessage(m), subject: listedTitle(m?.subject) })),
       example: { search: 'invoice', top: 5 },
     },
     {
@@ -260,7 +260,7 @@ export const outlookCalendar: ConnectorSpec = {
         top: { type: 'integer', description: 'Max results', in: 'query', wire: '$top', default: 50 },
         orderby: { type: 'string', description: 'Sort order', in: 'query', wire: '$orderby', default: 'start/dateTime' },
       },
-      transform: (d) => list(d, [], slimEvent),
+      transform: (d) => list(d, [], (e: any) => ({ ...slimEvent(e), subject: listedTitle(e?.subject) })),
       example: { start: '2026-05-01T00:00:00Z', end: '2026-05-08T00:00:00Z' },
     },
     {
@@ -610,6 +610,7 @@ export const teams: ConnectorSpec = {
       transform: (d) =>
         list(d, [], (c: any) => ({
           ...pick(c ?? {}, ['id', 'topic', 'chatType', 'lastUpdatedDateTime', 'webUrl']),
+          topic: listedTitle(c?.topic),
           members: Array.isArray(c?.members) ? c.members.map((m: any) => m?.displayName) : undefined,
         })),
       example: {},

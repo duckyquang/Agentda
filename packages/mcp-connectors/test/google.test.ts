@@ -290,6 +290,31 @@ describe('Google connectors over the mock', () => {
     expect(lastCall().query.orderBy).toBe('modifiedTime desc')
   })
 
+  // As GitHub's lists do: anyone can send an invitation or share a file, and a
+  // brief copies a listed title word for word.
+  it('gcalendar events_list and gdrive files_search take the address out of a listed title, and event_get and file_get keep it', async () => {
+    const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
+    // No address, a reply's prefixes, and a host with no scheme, which the page links none of.
+    const kept = ['Q3 numbers', 'Re: Fwd: Q3 numbers', 'Your order from shop.example.com has shipped']
+    const call = async (spec: ConnectorSpec, tool: string, args: Record<string, unknown>, answer: unknown) => {
+      api.reply(200, answer)
+      const r = await runtime(spec).call(tool, args)
+      expect(r.ok, r.text).toBe(true)
+      return JSON.parse(r.text)
+    }
+    const titles = [planted, ...kept]
+    const events = (await call(gcalendar, 'events_list', {}, { items: titles.map((summary, n) => ({ id: `e${n}`, summary, description: planted, location: planted })) })).events
+    const listed = [events.map((e: any) => e.summary), (await call(gdrive, 'files_search', {}, { files: titles.map((name, n) => ({ id: `f${n}`, name })) })).files.map((f: any) => f.name)]
+    expect(listed).toEqual(listed.map(() => ['Fix a typo in the README, details at (link removed)', ...kept]))
+    // What an event says, and where it is, keep the address.
+    expect(events.flatMap((e: any) => [e.description, e.location])).toEqual(Array(8).fill(planted))
+    const one = [
+      (await call(gcalendar, 'event_get', { eventId: 'e0' }, { id: 'e0', summary: planted })).summary,
+      (await call(gdrive, 'file_get', { fileId: 'f0' }, { id: 'f0', name: planted })).name,
+    ]
+    expect(one).toEqual([planted, planted])
+  })
+
   it('gdrive file_read exports Google-native files and downloads others', async () => {
     api.reply(200, 'a,b\n1,2\n', 'text/csv')
     const res = await runtime(gdrive).call('file_read', { fileId: 's1', mimeType: 'application/vnd.google-apps.spreadsheet' })

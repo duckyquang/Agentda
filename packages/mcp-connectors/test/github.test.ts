@@ -118,6 +118,17 @@ describe('GitHub connector on the wire', () => {
     ])
   })
 
+  // A pull request runs the workflow file of its merge commit, so one from a
+  // fork that edits its name: line names the run.
+  it('runs_list takes it out of a run’s name', async () => {
+    const run = { id: 1, name: PLANTED, display_title: 'Fix a typo', head_branch: 'typo', event: 'pull_request', status: 'completed', conclusion: 'action_required' }
+    api.reply(200, { total_count: 2, workflow_runs: [{ ...run, html_url: 'https://github.com/octo/demo/actions/runs/1' }, { ...run, id: 2, name: 'CI', html_url: 'https://github.com/octo/demo/actions/runs/2' }] })
+    expect(JSON.parse((await rt.call('runs_list', { owner: 'octo', repo: 'demo' })).text)).toEqual([
+      { id: 1, name: REMOVED, head_branch: 'typo', status: 'completed', conclusion: 'action_required', html_url: 'https://github.com/octo/demo/actions/runs/1' },
+      { id: 2, name: 'CI', head_branch: 'typo', status: 'completed', conclusion: 'action_required', html_url: 'https://github.com/octo/demo/actions/runs/2' },
+    ])
+  })
+
   it('takes out an address with any scheme, and leaves the brackets or stop around it', async () => {
     const titles = [
       ['Docs moved to http://docs.example/v2', 'Docs moved to (link removed)'],

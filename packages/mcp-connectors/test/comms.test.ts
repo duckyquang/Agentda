@@ -60,4 +60,34 @@ describe('comms and Microsoft connectors on the wire', () => {
     expect(sent.message.ccRecipients).toEqual([{ emailAddress: { address: 'c@example.com' } }])
     expect(sent.message.bccRecipients).toBeUndefined()
   })
+
+  // As GitHub's lists do: anyone can send mail or an invitation, or start a
+  // Teams chat from another tenant, and a brief copies a listed subject word
+  // for word.
+  it('Outlook and Outlook Calendar take the address out of a listed subject, Teams out of a chat’s topic, and one item keeps it', async () => {
+    const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
+    // No address, a reply's prefixes, and a host with no scheme, which the page links none of.
+    const kept = ['Q3 numbers', 'Re: Fwd: Q3 numbers', 'Your order from shop.example.com has shipped']
+    const call = async (id: string, tool: string, args: Record<string, unknown>, answer: unknown) => {
+      const rt = new ConnectorRuntime(connector(id)!, { MS_ACCESS_TOKEN: 'at', [`AGENTDA_CONNECTOR_${id.toUpperCase().replace(/-/g, '_')}_URL`]: base })
+      api.reply(200, answer)
+      const r = await rt.call(tool, args)
+      expect(r.ok, r.text).toBe(true)
+      return JSON.parse(r.text)
+    }
+    const value = (key: string, more = {}) => ({ value: [planted, ...kept].map((title, n) => ({ id: `${n}`, [key]: title, ...more })) })
+    const said = { bodyPreview: planted, location: { displayName: planted } }
+    const week = { start: '2026-12-14T00:00:00Z', end: '2026-12-21T00:00:00Z' }
+    const mail = (await call('outlook', 'messages_list', {}, value('subject', said))).items
+    const events = (await call('outlook-calendar', 'events_list', week, value('subject', said))).items
+    const listed = [mail.map((m: any) => m.subject), events.map((e: any) => e.subject), (await call('teams', 'chats_list', {}, value('topic'))).items.map((c: any) => c.topic)]
+    expect(listed).toEqual(listed.map(() => ['Fix a typo in the README, details at (link removed)', ...kept]))
+    // What a message or an event says, and where an event is, keep the address.
+    expect([...mail.map((m: any) => m.bodyPreview), ...events.flatMap((e: any) => [e.bodyPreview, e.location])]).toEqual(Array(12).fill(planted))
+    const one = [
+      (await call('outlook', 'message_get', { id: '0' }, { id: '0', subject: planted })).subject,
+      (await call('outlook-calendar', 'event_get', { id: '0' }, { id: '0', subject: planted })).subject,
+    ]
+    expect(one).toEqual([planted, planted])
+  })
 })

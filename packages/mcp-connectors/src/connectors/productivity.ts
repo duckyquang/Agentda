@@ -1,4 +1,4 @@
-import { pick, pickAll, ToolInputError } from '../engine'
+import { listedTitle, pick, pickAll, ToolInputError } from '../engine'
 import type { ConnectorSpec } from '../types'
 
 // Productivity tools: docs, boards, task managers, tables, files, scheduling.
@@ -59,6 +59,14 @@ const slimNotionPage = (o: any) =>
         properties: o.properties ? Object.fromEntries(Object.entries(o.properties).map(([k, p]) => [k, notionProp(p)])) : undefined,
       }
     : o
+// A public form makes a database row an outsider titles, and a row carries its
+// title twice: as title and in its title property.
+const listedNotionPage = (o: any) => {
+  const page: any = slimNotionPage(o)
+  if (!page || typeof page !== 'object') return page
+  const key = Object.keys(o.properties ?? {}).find((k) => o.properties[k]?.type === 'title')
+  return { ...page, title: listedTitle(page.title), properties: key ? { ...page.properties, [key]: listedTitle(page.properties[key]) } : page.properties }
+}
 
 // Block list → readable text. Child blocks are not fetched recursively;
 // has_children is flagged so the model can call page_content on that id.
@@ -180,7 +188,7 @@ export const notion: ConnectorSpec = {
         start_cursor: { type: 'string', description: 'next_cursor from a previous page' },
       },
       transform: (d) => ({
-        results: arr(d?.results).map((o: any) => ({ ...pick(o ?? {}, ['object', 'id', 'url', 'last_edited_time']), title: notionTitle(o) })),
+        results: arr(d?.results).map((o: any) => ({ ...pick(o ?? {}, ['object', 'id', 'url', 'last_edited_time']), title: listedTitle(notionTitle(o)) })),
         next_cursor: d?.next_cursor ?? undefined,
       }),
       example: { query: 'roadmap' },
@@ -233,7 +241,7 @@ export const notion: ConnectorSpec = {
         page_size: { type: 'integer', description: 'Max rows (1-100)', default: 50 },
         start_cursor: { type: 'string', description: 'next_cursor from a previous page' },
       },
-      transform: (d) => ({ rows: arr(d?.results).map(slimNotionPage), next_cursor: d?.next_cursor ?? undefined }),
+      transform: (d) => ({ rows: arr(d?.results).map(listedNotionPage), next_cursor: d?.next_cursor ?? undefined }),
       example: { database_id: 'db1a2b3c4d5e6f47a8b9c0d1e2f3a4b5', filter: { property: 'Status', status: { equals: 'In progress' } } },
     },
     {

@@ -393,7 +393,10 @@ export const github: ConnectorSpec = {
         branch: { type: 'string', description: 'Filter by branch', in: 'query' },
         per_page: { type: 'integer', description: 'Max results', in: 'query', default: 10 },
       },
-      transform: (d) => (d?.workflow_runs ?? []).map((r: any) => pick(r, ['id', 'name', 'head_branch', 'status', 'conclusion', 'html_url', 'created_at'])),
+      // A pull request runs the workflow file of its merge commit, so a fork's
+      // pull request names its own run.
+      transform: (d) =>
+        (d?.workflow_runs ?? []).map((r: any) => ({ ...pick(r, ['id', 'name', 'head_branch', 'status', 'conclusion', 'html_url', 'created_at']), name: listedTitle(r?.name) })),
       example: { owner: 'octo', repo: 'demo' },
     },
   ],

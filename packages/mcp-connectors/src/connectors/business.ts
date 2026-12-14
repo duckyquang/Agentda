@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { pick, pickAll } from '../engine'
+import { listedTitle, pick, pickAll } from '../engine'
 import type { ConnectorSpec } from '../types'
 
 // CRM, payments, commerce, support and marketing. Same shape as the GitHub
@@ -196,6 +196,28 @@ const sfRecord = (r: any) => {
   const { attributes, ...rest } = r
   return { type: attributes?.type, ...rest }
 }
+// Email-to-Case and Web-to-Case give a case the customer's subject, and an
+// EmailMessage has its sender's, on a listed record or on one it brings along:
+// a parent (Parent.Subject) or a subquery's (Cases). Title is the record's own
+// on these, which a community member or a file's sender writes, and a job
+// title on a Lead or a Contact.
+const SF_TITLED = ['Idea', 'Question', 'FeedItem', 'ContentDocument', 'ContentVersion']
+const sfTitles = (r: any): any =>
+  r && typeof r === 'object'
+    ? Object.fromEntries(
+        Object.entries(r).map(([k, v]: [string, any]) => [
+          k,
+          k === 'Subject' || (k === 'Title' && SF_TITLED.includes(r.attributes?.type))
+            ? listedTitle(v)
+            : v?.attributes
+              ? sfTitles(v)
+              : Array.isArray(v?.records)
+                ? { ...v, records: v.records.map(sfTitles) }
+                : v,
+        ]),
+      )
+    : r
+const sfListed = (r: any) => sfRecord(sfTitles(r))
 
 export const salesforce: ConnectorSpec = {
   id: 'salesforce',
@@ -217,7 +239,7 @@ export const salesforce: ConnectorSpec = {
       params: { query: { type: 'string', description: 'SOQL query', required: true, in: 'query', wire: 'q' } },
       transform: (d) =>
         d && typeof d === 'object' && Array.isArray(d.records)
-          ? { total: d.totalSize, done: d.done, next: d.nextRecordsUrl, records: d.records.map(sfRecord) }
+          ? { total: d.totalSize, done: d.done, next: d.nextRecordsUrl, records: d.records.map(sfListed) }
           : d,
       example: { query: 'SELECT Id, Name FROM Account LIMIT 5' },
     },
@@ -286,7 +308,7 @@ export const salesforce: ConnectorSpec = {
       method: 'GET',
       path: `${SF}/search`,
       params: { query: { type: 'string', description: 'SOSL search string', required: true, in: 'query', wire: 'q' } },
-      transform: (d) => (d && typeof d === 'object' && Array.isArray(d.searchRecords) ? d.searchRecords.map(sfRecord) : d),
+      transform: (d) => (d && typeof d === 'object' && Array.isArray(d.searchRecords) ? d.searchRecords.map(sfListed) : d),
       example: { query: 'FIND {Acme} IN ALL FIELDS RETURNING Account(Id, Name)' },
     },
   ],
@@ -645,6 +667,7 @@ const slimTicket = (t: any) =>
   t && typeof t === 'object'
     ? pick(t, ['id', 'subject', 'description', 'status', 'priority', 'type', 'requester_id', 'assignee_id', 'tags', 'created_at', 'updated_at'])
     : t
+const listedTicket = (t: any) => (t && typeof t === 'object' ? { ...slimTicket(t), subject: listedTitle(t.subject) } : t)
 
 export const zendesk: ConnectorSpec = {
   id: 'zendesk',
@@ -668,7 +691,7 @@ export const zendesk: ConnectorSpec = {
         query: { type: 'string', description: 'Search terms (type:ticket is added for you)', required: true },
         per_page: { type: 'integer', description: 'Max results (1-100)', default: 25 },
       },
-      transform: (d) => (d && Array.isArray(d.results) ? { count: d.count, results: d.results.map(slimTicket) } : d),
+      transform: (d) => (d && Array.isArray(d.results) ? { count: d.count, results: d.results.map(listedTicket) } : d),
       example: { query: 'status:open refund' },
     },
     {
@@ -758,6 +781,8 @@ const slimConversation = (c: any) =>
         assignee: c.admin_assignee_id,
       }
     : c
+const listedConversation = (c: any) =>
+  c && typeof c === 'object' ? { ...slimConversation(c), title: listedTitle(c.title), subject: listedTitle(c.source?.subject) } : c
 
 export const intercom: ConnectorSpec = {
   id: 'intercom',
@@ -781,7 +806,7 @@ export const intercom: ConnectorSpec = {
         starting_after: { type: 'string', description: 'Paging cursor', in: 'query' },
       },
       transform: (d) =>
-        d && Array.isArray(d.conversations) ? { conversations: d.conversations.map(slimConversation), next: d.pages?.next?.starting_after } : d,
+        d && Array.isArray(d.conversations) ? { conversations: d.conversations.map(listedConversation), next: d.pages?.next?.starting_after } : d,
       example: {},
     },
     {

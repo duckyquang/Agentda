@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { buildRequest, ConnectorRuntime, normalizeArgs } from '../src/index'
-import { hubspot, stripe, zendesk } from '../src/connectors/business'
+import { buildRequest, ConnectorRuntime, type ConnectorSpec, normalizeArgs, requiredEnv } from '../src/index'
+import { hubspot, intercom, salesforce, stripe, zendesk } from '../src/connectors/business'
 import { htmlToText, http, isPrivateHost, parseFeed, rss } from '../src/connectors/web'
-import { MockApi } from './mock'
+import { fakeEnv, MockApi } from './mock'
 
 const api = new MockApi()
 let base = ''
@@ -61,6 +61,68 @@ describe('zendesk', () => {
     await rt.call('ticket_reply', { ticket_id: 5, body: 'hi' })
     expect(api.last.headers.authorization).toBe(`Basic ${Buffer.from('me@x.com/token:abc').toString('base64')}`)
     expect(JSON.parse(api.last.body)).toEqual({ ticket: { comment: { body: 'hi', public: true } } })
+  })
+})
+
+describe('listed subjects', () => {
+  const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
+  const removed = 'Fix a typo in the README, details at (link removed)'
+  const call = async (spec: ConnectorSpec, tool: string, args: Record<string, unknown>, answer: unknown) => {
+    const rt = new ConnectorRuntime(spec, { ...fakeEnv(requiredEnv(spec)), [`AGENTDA_CONNECTOR_${spec.id.toUpperCase()}_URL`]: base })
+    api.reply(200, answer)
+    const r = await rt.call(tool, args)
+    expect(r.ok, r.text).toBe(true)
+    return JSON.parse(r.text)
+  }
+
+  // As GitHub's lists do: a customer writes a ticket's subject, and a brief
+  // copies a listed one word for word.
+  it('Zendesk, Intercom and Salesforce take the address out of a listed subject or title, and keep it in one item', async () => {
+    // No address, a reply's prefixes, and a host with no scheme, which the page links none of.
+    const kept = ['Q3 numbers', 'Re: Fwd: Q3 numbers', 'Your order from shop.example.com has shipped']
+    const titles = [planted, ...kept]
+    const cases = titles.map((Subject, n) => ({ attributes: { type: 'Case' }, Id: `500${n}`, Subject, Description: planted }))
+    const tickets = (await call(zendesk, 'tickets_search', { query: 'status:open' }, { count: 4, results: titles.map((subject, n) => ({ id: n, subject, description: planted })) })).results
+    const conversations = (await call(intercom, 'conversations_list', {}, { conversations: titles.map((title, n) => ({ id: `${n}`, title, source: { subject: title, body: planted } })) })).conversations
+    const records = (await call(salesforce, 'soql_query', { query: 'SELECT Id, Subject, Description FROM Case LIMIT 4' }, { totalSize: 4, done: true, records: cases })).records
+    const listed = [
+      tickets.map((t: any) => t.subject),
+      conversations.map((c: any) => c.title),
+      conversations.map((c: any) => c.subject),
+      records.map((r: any) => r.Subject),
+      (await call(salesforce, 'sosl_search', { query: 'FIND {typo} RETURNING Case(Id, Subject)' }, { searchRecords: cases })).map((r: any) => r.Subject),
+    ]
+    expect(listed).toEqual(listed.map(() => [removed, ...kept]))
+    // What a ticket, a conversation or a case says keeps the address.
+    expect([...tickets.map((t: any) => t.description), ...conversations.map((c: any) => c.first_message), ...records.map((r: any) => r.Description)]).toEqual(Array(12).fill(planted))
+    const conversation = await call(intercom, 'conversation_get', { conversation_id: '0' }, { id: '0', title: planted, source: { subject: planted } })
+    const one = [
+      (await call(zendesk, 'ticket_get', { ticket_id: 1 }, { ticket: { id: 1, subject: planted } })).subject,
+      conversation.title,
+      conversation.subject,
+      (await call(salesforce, 'record_get', { sobject: 'Case', id: '5000' }, cases[0])).Subject,
+    ]
+    expect(one).toEqual(one.map(() => planted))
+  })
+
+  const sf = (type: string, fields: object) => ({ attributes: { type, url: `/services/data/v61.0/sobjects/${type}/x` }, Id: 'x', ...fields })
+  const query = async (soql: string, record: unknown) => (await call(salesforce, 'soql_query', { query: soql }, { totalSize: 1, done: true, records: [record] })).records[0]
+
+  it('Salesforce takes it out of a subject a parent or a subquery brings along, and keeps the rest of that record', async () => {
+    const account = await query('SELECT Id, Name, (SELECT Id, Subject FROM Cases) FROM Account LIMIT 5', sf('Account', { Name: 'Acme', Cases: { totalSize: 1, done: true, records: [sf('Case', { Subject: planted })] } }))
+    const email = await query('SELECT Id, Parent.Subject FROM EmailMessage LIMIT 5', sf('EmailMessage', { Parent: sf('Case', { Subject: planted }) }))
+    expect([account.Cases, email.Parent]).toEqual([{ totalSize: 1, done: true, records: [sf('Case', { Subject: removed })] }, sf('Case', { Subject: removed })])
+  })
+
+  // Community members post ideas and questions, and a file's title is its
+  // name. On a Lead or a Contact, Title is a job title.
+  it('Salesforce takes it out of a Title that is the record’s own, a related one’s too, and keeps a job title', async () => {
+    const link = await query("SELECT ContentDocument.Title FROM ContentDocumentLink WHERE LinkedEntityId = '500x'", sf('ContentDocumentLink', { ContentDocument: sf('ContentDocument', { Title: planted }) }))
+    expect(link.ContentDocument).toEqual(sf('ContentDocument', { Title: removed }))
+    const types = ['Idea', 'Question', 'FeedItem', 'ContentVersion', 'Lead', 'Contact']
+    const found = await call(salesforce, 'sosl_search', { query: `FIND {typo} RETURNING ${types.map((t) => `${t}(Id, Title)`).join(', ')}` }, { searchRecords: types.map((t) => sf(t, { Title: planted })) })
+    expect(found.map((r: any) => r.Title)).toEqual([removed, removed, removed, removed, planted, planted])
+    expect((await call(salesforce, 'record_get', { sobject: 'Idea', id: 'x' }, sf('Idea', { Title: planted }))).Title).toBe(planted)
   })
 })
 

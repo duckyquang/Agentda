@@ -36,17 +36,18 @@ describe('dev-extra and productivity connectors on the wire', () => {
     expect(bad.text).toMatch(/Entity not found/)
   })
 
+  const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
+  const call = async (id: string, tool: string, args: Record<string, unknown>, answer: unknown) => {
+    const spec = connector(id)!
+    const rt = new ConnectorRuntime(spec, { ...fakeEnv(requiredEnv(spec)), [`AGENTDA_CONNECTOR_${id.toUpperCase()}_URL`]: base })
+    api.reply(200, answer)
+    const r = await rt.call(tool, args)
+    expect(r.ok, r.text).toBe(true)
+    return JSON.parse(r.text)
+  }
+
   // As GitHub's lists do: a brief copies a listed title word for word.
   it('GitLab, Linear, Jira, Sentry and Confluence take the address out of a listed title, and keep it in one item', async () => {
-    const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
-    const call = async (id: string, tool: string, args: Record<string, unknown>, answer: unknown) => {
-      const spec = connector(id)!
-      const rt = new ConnectorRuntime(spec, { ...fakeEnv(requiredEnv(spec)), [`AGENTDA_CONNECTOR_${id.toUpperCase()}_URL`]: base })
-      api.reply(200, answer)
-      const r = await rt.call(tool, args)
-      expect(r.ok, r.text).toBe(true)
-      return JSON.parse(r.text)
-    }
     const item = { id: '1', iid: 1, title: planted }
     const listed = [
       (await call('gitlab', 'issues_list', { project: 'g/demo' }, [item]))[0].title,
@@ -67,6 +68,17 @@ describe('dev-extra and productivity connectors on the wire', () => {
       (await call('confluence', 'page_get', { page_id: '1' }, item)).title,
     ]
     expect(one).toEqual(one.map(() => planted))
+  })
+
+  // A public form makes a database row an outsider titles.
+  it('Notion database_query and search take it out of a row’s title, its title property too, and page_get keeps it', async () => {
+    const text = (s: string) => [{ type: 'text', plain_text: s, text: { content: s } }]
+    const row = { object: 'page', id: 'r1', properties: { Name: { id: 'title', type: 'title', title: text(planted) }, Notes: { id: 'n1', type: 'rich_text', rich_text: text(planted) } } }
+    const removed = 'Fix a typo in the README, details at (link removed)'
+    // What a row says in its other properties keeps the address.
+    expect((await call('notion', 'database_query', { database_id: 'db1' }, { results: [row] })).rows[0]).toMatchObject({ title: removed, properties: { Name: removed, Notes: planted } })
+    expect((await call('notion', 'search', { query: 'typo' }, { results: [row] })).results[0].title).toBe(removed)
+    expect(await call('notion', 'page_get', { page_id: 'r1' }, row)).toMatchObject({ title: planted, properties: { Name: planted, Notes: planted } })
   })
 
   it('Trello: key and token travel as query params, card fields too', async () => {

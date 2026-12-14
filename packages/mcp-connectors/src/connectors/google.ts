@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { pick, pickAll, ToolInputError } from '../engine'
+import { listedTitle, pick, pickAll, ToolInputError } from '../engine'
 import type { AuthSpec, ConnectorSpec, ParamSpec } from '../types'
 
 // Google Workspace. One OAuth client and refresh token cover every service;
@@ -364,7 +364,7 @@ export const gcalendar: ConnectorSpec = {
         maxResults: { type: 'integer', description: 'Max results', in: 'query', default: 50 },
         timeZone: { type: 'string', description: 'Time zone for the response (IANA)', in: 'query' },
       },
-      transform: (d) => ({ events: (Array.isArray(d?.items) ? d.items : []).map(slimEvent), nextPageToken: d?.nextPageToken }),
+      transform: (d) => ({ events: (Array.isArray(d?.items) ? d.items : []).map((e: any) => ({ ...slimEvent(e), summary: listedTitle(e?.summary) })), nextPageToken: d?.nextPageToken }),
       example: { timeMin: '2025-03-01T00:00:00Z', timeMax: '2025-03-08T00:00:00Z' },
     },
     {
@@ -547,7 +547,7 @@ export const gdrive: ConnectorSpec = {
           supportsAllDrives: a.supportsAllDrives,
         },
       }),
-      transform: (d) => ({ files: (Array.isArray(d?.files) ? d.files : []).map(slimFile), nextPageToken: d?.nextPageToken }),
+      transform: (d) => ({ files: (Array.isArray(d?.files) ? d.files : []).map((f: any) => ({ ...slimFile(f), name: listedTitle(f?.name) })), nextPageToken: d?.nextPageToken }),
       example: { query: "name contains 'budget' and trashed = false" },
     },
     {

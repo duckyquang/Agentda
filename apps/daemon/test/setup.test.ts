@@ -1097,7 +1097,7 @@ describe('POST /api/setup/bot', () => {
 
   // A name the panel kept as typed, or one in a hand-written bot.toml, can have
   // its spaces doubled.
-  it('reads a name made in the panel with its white space squeezed, keeps an emoji’s variation selector, and tells names apart by the marks a script is written in', async () => {
+  it('reads a name made in the panel with its white space squeezed, keeps an emoji’s variation selector and the joiners scripts and emoji need, and tells names apart by the marks a script is written in', async () => {
     const h = await harness()
     createPersona(h.botsDir, { id: 'mine', name: 'My  Bot' })
     expect(await h.call('POST', '/api/setup/bot', { name: 'My Bot' })).toEqual({
@@ -1109,6 +1109,14 @@ describe('POST /api/setup/bot', () => {
     // Devanagari's vowel signs are marks: "dav" and "dev" are two names.
     expect((await h.call('POST', '/api/setup/bot', { name: '\u{926}\u{935}' })).status).toBe(200)
     expect(await h.call('POST', '/api/setup/bot', { name: '\u{926}\u{947}\u{935}' })).toEqual({ status: 200, body: { ok: true, id: 'bot-2', name: '\u{926}\u{947}\u{935}' } })
+    // A family emoji is joined with zero-width joiners, and "books" in Persian
+    // is written with a zero-width non-joiner.
+    for (const [name, id] of [
+      ['\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} Family', 'family'],
+      ['\u{6A9}\u{62A}\u{627}\u{628}\u{200C}\u{647}\u{627}', 'bot-3'],
+    ]) {
+      expect(await h.call('POST', '/api/setup/bot', { name })).toEqual({ status: 200, body: { ok: true, id, name } })
+    }
     await h.close()
   })
 

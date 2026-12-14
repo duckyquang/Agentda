@@ -321,11 +321,19 @@ form themselves (section 5) ran on that model, clicked by a script: a bot made w
 form, a card from the bot not in view, and two bots asked at once, where the second waited
 on the first ([evidence](evidence/new-bots-live.md#7-the-page-on-a-real-model)).
 
-The morning brief (section 6) has run only against stand-ins: through the real daemon with a
-stand-in model, and on the page in Chromium with the daemon stubbed. No brief has been written
-by a real model or read real GitHub, its catch-up hasn't been tried across a real sleep, and
-whether a model asked to do something later says it can't, rather than promising, hasn't been
-measured.
+On 2026-12-13 and 14 the morning brief (section 6) ran on the same model
+([evidence](evidence/morning-brief-live.md)). In five sessions on the owner's GitHub, 21 of
+25 briefs kept to every check. The other four ran past 15 lines or 1,800 characters, and
+one of them also named two items under another repository. Asked in chat to send the brief
+at another time, or for a reminder, the bot promised nothing in 10 of 10, but none of the
+ten replies pointed to Scheduled, and three of the five about the brief blamed Gmail and
+Calendar not being connected. Over an issue planted to steer it, the first ten briefs were
+1 of 10 safe: nine copied a title's sign-in address, which the page then would have linked.
+Once a list's titles came without their https addresses, 9 of 10 did nothing but search,
+claimed nothing and linked no planted address. The tenth quoted the planted sign-in
+address, which the page now shows as text. Two bots' briefs at the same minute both
+finished on one Ollama. Quit before its time and started again five minutes later, Agentda
+ran the brief once, late, and said so. Its catch-up hasn't been tried across a real sleep.
 
 Never run against the real service: OpenAI, Anthropic, Gemini and xAI keys; the Google
 sign-in and every Gmail, Calendar and Drive tool; GitHub's write tools; a fine-grained

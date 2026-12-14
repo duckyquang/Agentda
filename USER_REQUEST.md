@@ -4,7 +4,7 @@ This file is my standing request list. I rewrite it whenever I need something on
 provide — credentials, an account, a decision, a device. If it says "nothing right now,"
 you're not blocking anything.
 
-**Last updated:** 2026-12-13 · **Status:** 9 open items. Eight are credentials, accounts or
+**Last updated:** 2026-12-14 · **Status:** 9 open items. Eight are credentials, accounts or
 installs, and item 15 is a few runs that need someone at this Mac. Items 1 to 3 are what the
 MVP in [CONTEXT.md](CONTEXT.md) is waiting on; the rest are none urgent, none blocking. You
 handed me items 4 to 7 and 14 on 2026-12-10, and they are decided: under each is what I
@@ -186,6 +186,12 @@ send and change is denied:
 ```bash
 GITHUB_TOKEN=$(gh auth token) AGENTDA_LIVE=1 AGENTDA_ASSISTANT_GOOGLE=1 COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm test:live apps/daemon/test/assistant-live.test.ts
 ```
+
+Then I'll add Gmail and Calendar to the morning brief, which has so far run on your GitHub
+alone ([evidence](docs/evidence/morning-brief-live.md)), and run five briefs on your
+account: today's events, and the senders and subjects of up to five unread messages from
+the last day. Each is read in Gmail's metadata format, which leaves the body out but still
+carries Gmail's short preview of it. The brief still only reads.
 
 **No mail leaves and no event is created without you saying so**, testing included. If you
 want sending and event creation verified end to end, tell me an address to send a test
@@ -852,7 +858,9 @@ For each, "fix it" (and which way, where there's a choice) or "leave it".
 through its time. The brief is built ([quickstart](docs/quickstart.md#6-a-morning-brief)):
 missed while the computer slept, it runs once, up to 3 hours late. So far that has only run
 in unit tests, on made-up clocks, because no test can put a Mac to sleep. The run that quits
-Agentda before the brief's time and starts it again needs no sleep, so that one is mine.
+Agentda before the brief's time and starts it again needed no sleep, so I did it: it ran
+once, late, on 2026-12-14
+([evidence](docs/evidence/morning-brief-live.md#5-catch-up-after-a-restart)).
 
 The brief only reads your GitHub: its run can search and do nothing else.
 
@@ -914,9 +922,8 @@ Then:
 
 ### Then tell me, and I'll
 
-Write the runs into the brief's evidence, dated, beside the one I do myself: Agentda quit
-before the brief's time and started again within the 3 hours, on this Mac with
-`gemma4:latest`. Where a run didn't go as described above, I'll find out why before
+Write the runs into the brief's evidence, dated, beside the runs where I quit Agentda
+before the brief's time. Where a run didn't go as described above, I'll find out why before
 catch-up is ticked in [PLAN.md](PLAN.md).
 
 ---

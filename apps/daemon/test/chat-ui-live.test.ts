@@ -3357,6 +3357,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       running.clear()
       plans.clear()
       scheduled.length = 0
+      refusal = undefined
       await page.close()
       page = watch(await browser.newPage({ viewport: { width: 1280, height: 860 } }))
       await page.goto(api.url())
@@ -4647,6 +4648,26 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await error.waitFor()
       // The rest of it as Setup wrote it, the command as code.
       expect([await error.textContent(), await error.locator('a').count(), await error.locator('code').count()]).toEqual([toolless(md), 0, 1])
+    })
+
+    it('shows a bot’s name in a refusal on the confirm sheet as it is, markdown and all', async () => {
+      const md = '[Ops](https://example.com)'
+      plans.set('md', { state: 'on', canRead: true, routines: [briefRow()] })
+      await add(persona('md', md))
+      await choose('md')
+      await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
+      const brief = page.locator('#setup article.routine')
+      await brief.getByRole('button', { name: 'Edit' }).click()
+      await brief.getByRole('button', { name: 'Remove' }).click()
+      const sheet = page.getByRole('dialog', { name: 'Remove the morning brief?' })
+      await sheet.waitFor()
+      // The brief turned into a routine of the bot.toml's own by hand, say.
+      const custom = `Only the morning brief is set here. ${md}'s other routines are set in its bot.toml.`
+      refusal = Object.assign(new Error(custom), { kind: 'custom' })
+      await sheet.getByRole('button', { name: 'Remove' }).click()
+      const error = page.locator('#confirm-error')
+      await error.waitFor()
+      expect([await error.textContent(), await error.locator('a').count(), await error.locator('bdi').allTextContents()]).toEqual([custom, 0, [md]])
     })
 
     it('keeps the command in a refusal as code when the bot’s name is part of it', async () => {

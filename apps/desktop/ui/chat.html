@@ -3212,7 +3212,9 @@ $('confirm-go').addEventListener('click', async () => {
     await asking.run()
     sheet.close()
   } catch (err) {
-    if (err.status !== 401) problem($('confirm-error'), err)
+    // Asked about a bot, the sheet shows its name in a refusal as it is, as
+    // Scheduled and the model step do. Connections' refusals name no bot.
+    if (err.status !== 401) problem($('confirm-error'), err, asking?.bot ? nameOf(named) : '')
   } finally {
     go.disabled = false
     if (document.activeElement === document.body) go.focus()

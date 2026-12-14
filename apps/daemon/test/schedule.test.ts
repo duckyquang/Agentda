@@ -93,6 +93,8 @@ function harness(from = shipped) {
   const read = () => loadPersonas(botsDir).map((p) => withPacks(p, packs, { GITHUB_TOKEN: 'x' }))
   let personas: Persona[] = []
   const reloads: string[] = []
+  // Each start of bridges and watches, and what the next throws, if anything.
+  const restarts = { n: 0, fail: undefined as Error | undefined }
   const running = new Set<string>()
   const scheduler = new Scheduler(db, () => personas, async () => {})
   const schedule = new Schedule({
@@ -103,6 +105,10 @@ function harness(from = shipped) {
     },
     patch: (bot, routines) => {
       personas = personas.map((p) => (p.id === bot ? { ...p, routines } : p))
+    },
+    restart: () => {
+      restarts.n++
+      if (restarts.fail) throw restarts.fail
     },
     shipped: from,
     db,
@@ -127,7 +133,7 @@ function harness(from = shipped) {
     personas = read()
   }
   const toml = (id: string) => readFileSync(join(botsDir, id, 'bot.toml'), 'utf8')
-  return { schedule, db, bot, install, toml, reloads, running, botsDir, scheduler }
+  return { schedule, db, bot, install, toml, reloads, restarts, running, botsDir, scheduler }
 }
 
 // The brief as the page leaves it in a bot.toml.
@@ -488,6 +494,40 @@ describe('turning the brief on, moving it and pausing it', () => {
     expect(armed()).toEqual([])
     await h.scheduler.tick(new Date('2026-12-14T08:00:30Z'))
     expect(h.db.prepare('SELECT bot, routine FROM routine_runs').all()).toEqual([])
+  })
+
+  // A change by hand may add a watch, or a bridge, as well. One that fails to
+  // start was taken for a bot.toml that doesn't read: nothing said so, and
+  // what came after it in the restart never started.
+  it('starts bridges and watches again after a change by hand that reads, and says so when they fail to', () => {
+    const h = harness()
+    h.bot('scout', `name = "Scout"\npacks = ["github"]\n${brief('cron = "0 8 * * 1-5"\ntz = "UTC"\nenabled = false\n')}`)
+    h.bot('other', 'name = "Other"\n')
+    const cfg = (bot: string) => join(h.botsDir, bot, 'bot.toml')
+    const move = (cron: string) => writeFileSync(cfg('scout'), h.toml('scout').replace(/^cron = .*$/m, `cron = "${cron}"`))
+    // The page's own change restarts nothing.
+    h.schedule.set('scout', 'morning-brief', { enabled: true })
+    expect(h.restarts.n).toBe(0)
+    // One by hand restarts them once, when the bot is next read.
+    move('15 8 * * 1-5')
+    h.schedule.list('scout')
+    h.schedule.list('scout')
+    expect(h.restarts.n).toBe(1)
+    // While another bot's doesn't read, the bots are as last read, with
+    // nothing new to start.
+    writeFileSync(cfg('other'), 'id = "other"\nname = \n')
+    move('30 8 * * 1-5')
+    expect(h.schedule.list('scout').routines[0].cron).toBe('30 8 * * 1-5')
+    expect(h.restarts.n).toBe(1)
+    writeFileSync(cfg('other'), 'id = "other"\nname = "Other"\n')
+    h.restarts.fail = new Error('pairing code insert refused')
+    move('45 8 * * 1-5')
+    expect(refusal(() => h.schedule.list('scout'))).toEqual({ error: 'pairing code insert refused' })
+    h.restarts.fail = undefined
+    // Read again and armed all the same.
+    expect(h.schedule.list('scout').routines[0].cron).toBe('45 8 * * 1-5')
+    expect(h.db.prepare('SELECT schedule FROM routine_armed').all()).toEqual([{ schedule: '45 8 * * 1-5|UTC' }])
+    expect(h.restarts.n).toBe(2)
   })
 
   it('runs the brief now, paused or on, one run at a time', () => {

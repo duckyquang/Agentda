@@ -184,12 +184,14 @@ export class Schedule {
     private deps: {
       personas: () => Persona[]
       // Re-reads the bots once a bot.toml has changed, so the scheduler runs
-      // what the file has: after the page's own change, or one by hand, which
-      // may have more in it than the routine.
-      reload: (bot: string, byHand?: boolean) => void
+      // what the file has. Throws while any bot's bot.toml doesn't read.
+      reload: (bot: string) => void
       // Gives a bot the routines its bot.toml has, in the bots the scheduler
       // runs, while another bot's doesn't read and none can be read again.
       patch: (bot: string, routines: Routine[]) => void
+      // Starts and stops bridges and watches as the bots now read say, as
+      // /reload does: a change by hand may have more in it than the routine.
+      restart: () => void
       // The repo's bots/assistant, whose brief is the one a bot without one gets.
       shipped: string
       db: Db
@@ -235,14 +237,19 @@ export class Schedule {
   // a brief taken out and put back before that look would keep its old
   // arming, so a slot while it was gone would read as missed. While another
   // bot's bot.toml doesn't read, none can be read again, and p takes only its
-  // routines from its file.
+  // routines from its file. A change by hand restarts bridges and watches once
+  // the bots read, outside the catch: a bridge that fails to start is said, as
+  // /reload says it, not taken for a file that doesn't read.
   private reread(p: Persona, byHand = false): void {
+    let read = true
     try {
-      this.deps.reload(p.id, byHand)
+      this.deps.reload(p.id)
     } catch {
+      read = false
       this.deps.patch(p.id, loadPersona(p.dir).routines)
     }
     this.deps.scheduler.arm(this.now)
+    if (byHand && read) this.deps.restart()
   }
 
   // The routine a change names, which can only be the morning brief: the one

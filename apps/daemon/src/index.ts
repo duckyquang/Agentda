@@ -323,17 +323,24 @@ function makeBot(spec: { id: string; name?: string } & PersonaPatch): Persona {
 
 const schedule = new Schedule({
   personas: () => personas,
-  // A change by hand is read as /reload reads it, watches and bridges too.
-  // The page's own, which every brief set or paused is, restarts no watch: a
-  // restart drops the files a watch was still waiting out.
-  reload: (bot, byHand) => {
-    if (byHand) reloadBots()
-    else personas = readPersonas()
+  reload: (bot) => {
+    personas = readPersonas()
     api.emit('bots', { changed: bot })
   },
   patch: (bot, routines) => {
     personas = personas.map((p) => (p.id === bot ? { ...p, routines } : p))
     api.emit('bots', { changed: bot })
+  },
+  // A change by hand is read as /reload reads it, watches and bridges too.
+  // The page's own, which every brief set or paused is, restarts no watch: a
+  // restart drops the files a watch was still waiting out. A bridge that
+  // fails to start keeps no watch from starting.
+  restart: () => {
+    try {
+      syncBridges()
+    } finally {
+      syncWatches()
+    }
   },
   shipped: join(repoRoot, 'bots/assistant'),
   db,

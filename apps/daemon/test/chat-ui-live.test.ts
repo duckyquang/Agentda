@@ -3737,6 +3737,43 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       }
     })
 
+    it('counts nothing as seen in the thread in view while it is read again on a reconnect', async () => {
+      await add(persona('dev', 'Dev'))
+      const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+      try {
+        const here = watch(await tabs.newPage())
+        const there = watch(await tabs.newPage())
+        for (const p of [here, there]) {
+          await p.goto(api.url())
+          await p.locator('#input:focus').waitFor()
+          await listed(p, ['dev'])
+        }
+        await here.locator('#bot-switch').click()
+        await row('dev', here).click()
+        await here.locator('#input:focus').waitFor()
+        const seen = () => here.evaluate(() => JSON.parse(localStorage.getItem('agentda-seen') ?? '{}').dev ?? null)
+        const before = await seen()
+        await api.close()
+        await here.locator('.bar .net').waitFor()
+        const m = chatLog.add('dev', 'desktop:dev', 'bot', 'Said while away.')
+        const reading = await hold((url) => url.pathname === '/api/chat/dev', here)
+        api = new ControlApi(deps)
+        expect(await api.listen(port)).toBe(port)
+        await reading.asked
+        // Brought into sight meanwhile, the tab reads what each bot has.
+        const listing = here.waitForResponse((r) => new URL(r.url()).pathname === '/api/chats')
+        await here.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+        await listing
+        await expect.poll(() => there.locator('#elsewhere').textContent(), { timeout: 25_000 }).toBe(`New reply from ${iso('Dev')}.`)
+        expect(await seen()).toBe(before)
+        reading.go()
+        await here.getByText('Said while away.').waitFor()
+        await expect.poll(seen).toBe(m.id)
+      } finally {
+        await tabs.close()
+      }
+    })
+
     it('counts a reply drawn in a tab out of sight as new until that tab is in sight', async () => {
       await add(persona('dev', 'Dev'))
       const tabs = await browser.newContext({ viewport: { width: 1280, height: 860 } })
@@ -3910,7 +3947,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect([await error.textContent(), await error.locator('code').count(), await ltr(error, 'needs them')]).toEqual([toolless(name), 1, true])
       await page.getByRole('button', { name: 'Back to chat' }).click()
 
-      // On the New bot form, as Setup refuses a name in use.
+      // On the New bot form, as Setup refuses a name in use. Another bot's
+      // name is isolated where it is a word, and not in another.
+      await add(persona('an', 'an'))
       await page.route(
         (url) => url.pathname === '/api/setup/bot',
         (route) => route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: `you already have a bot called ${name}: pick another name`, kind: 'invalid', field: 'name' }) }),
@@ -3923,7 +3962,11 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await form.getByRole('button', { name: 'Create bot' }).click()
       const refusal = form.locator('.error:not([hidden])')
       await refusal.waitFor()
-      expect([await refusal.textContent(), await ltr(refusal, 'pick another')]).toEqual([`You already have a bot called ${name}: pick another name`, true])
+      expect([await refusal.textContent(), await ltr(refusal, 'pick another'), await refusal.locator('bdi').allTextContents()]).toEqual([
+        `You already have a bot called ${name}: pick another name`,
+        true,
+        [name],
+      ])
     })
 
     it('takes the question whether to remove a brief away with the bot it is about', async () => {

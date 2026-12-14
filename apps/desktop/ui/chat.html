@@ -919,10 +919,12 @@ function problem(el, err, name = '') {
 // marks isolated() puts round a name, it adds nothing to the text: a command
 // in a refusal copies as it is. The longest name first, as one can hold
 // another; and as a refusal's first letter is made a capital, so is a name's.
+// A name is a word of its own: Al is not isolated in Also.
 function isolate(el, names) {
   const words = [...new Set(names.filter(Boolean).flatMap((n) => [n, cap(n)]))].sort((a, b) => b.length - a.length)
   if (!words.length) return
   const find = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g')
+  const letter = (c) => !!c && /[\p{L}\p{N}]/u.test(c)
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   const texts = []
   for (let n = walk.nextNode(); n; n = walk.nextNode()) texts.push(n)
@@ -930,8 +932,10 @@ function isolate(el, names) {
     const parts = []
     let from = 0
     for (const m of t.data.matchAll(find)) {
+      const end = m.index + m[0].length
+      if (letter(t.data[m.index - 1]) || letter(t.data[end])) continue
       parts.push(t.data.slice(from, m.index), h('bdi', {}, m[0]))
-      from = m.index + m[0].length
+      from = end
     }
     if (parts.length) t.replaceWith(...parts, t.data.slice(from))
   }
@@ -3334,8 +3338,9 @@ function paintElsewhere() {
   } catch {}
   // The bot in view's count once its thread is drawn: not while it is read,
   // nor when that read failed, nor while the stream is down and what came
-  // meanwhile is not in it, nor while the tab is out of sight.
-  for (const b of chats) if ((b.id === bot && drawn === bot && !down && !document.hidden) || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
+  // meanwhile is not in it, nor while it is read again on its way back, nor
+  // while the tab is out of sight.
+  for (const b of chats) if ((b.id === bot && drawn === bot && !down && !loading && !document.hidden) || own(upTo, b.id) === undefined) upTo[b.id] = Math.max(own(upTo, b.id) ?? 0, b.last ?? 0)
   // Written only when it changed: each write repaints the other tabs.
   const marks = JSON.stringify(upTo)
   if (marks !== stored) {

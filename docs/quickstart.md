@@ -254,7 +254,7 @@ removed there, the page goes back to the default bot.
 
 Scheduled, at the top of the chat, shows what the bot you have open does on its own. For the
 assistant, and any bot that can use GitHub's tools, it offers a morning brief: "Each morning
-it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned
+it searches GitHub for what’s waiting on you: reviews you’ve been asked for, issues assigned
 to you and your open pull requests. It writes a short brief in this chat, with links. It only
 reads: it never comments, sends, changes or saves anything." Pick a time and days, 8:00 on
 weekdays to start with, and press "Turn on". If GitHub isn't connected, the card says so and
@@ -269,25 +269,29 @@ be skipped then. The bot's other routines are listed below it as its `bot.toml` 
 and are changed there, not here.
 
 The brief shows up in the bot's own conversation, under a grey line such as "Morning brief ·
-scheduled for 8:00". While it's written the turn reads "Writing your morning brief", and
+scheduled for 8:00 AM". While it's written the turn reads "Writing your morning brief", and
 what you send meanwhile is answered after it. In the list of bots, a brief you haven't seen
-reads "New brief". Its links go to github.com and nowhere else: any other address shows as
-text after its label, since the brief is made from what other people wrote, with nobody
-watching.
+reads "New brief". Its links go only to GitHub issues and pull requests, under the item's own
+name, such as `owner/repo#number`, or as the address itself. Any other address, or one under
+another name, shows as text, after its label if it has one, since the brief is made from what
+other people wrote, with nobody watching.
 
 Its run may search GitHub and do nothing else. Anything else, a note included, is refused at
 once, with no card, and the audit log says why, such as "scheduled runs only read". Its
-prompt asks it to put anything an item asks of you under "Worth a look", in its own words,
-and never to do it. The searches read text other people wrote, so the brief marks its
+prompt asks it to put anything an item asks it or you to do under "Worth a look", in its own
+words, and never to do it. The searches read text other people wrote, so the brief marks its
 conversation as any GitHub read does: in Auto, writes there ask until you start a new chat.
 
 If the computer is asleep or Agentda isn't running at the brief's time, it runs once both are
 back, as long as that's within 3 hours, and its line says so: "Morning brief · scheduled for
-8:00, ran at 9:12 after this computer woke". It waits a minute first, for the network. Missed
-for longer, or held back by something else, such as GitHub not being connected or a turn cap,
-it doesn't run, and a note in the conversation says why, with "Run now" or "Open Connections"
-on it. A day missed before today gets no note, and shows under the brief's time in Scheduled
-instead.
+8:00 AM, ran at 9:12 AM after this computer woke". It waits a minute or so first, for the
+network. Missed for longer, or held back by something else, such as GitHub not being
+connected or a turn cap, it doesn't run, and a note in the conversation says why, with "Run
+now" or "Open Connections" on it. A note for a slot that came while the brief before it was
+still running has neither: that brief is on its way. Nor does a note for a turn cap, since
+Run now counts against the cap too: the brief can run again once the cap's window has
+passed, or once the cap is raised (see "Tuning usage"). A day missed before today gets no
+note, and shows under the brief's time in Scheduled instead.
 
 Every bot is told it can't do anything later by itself, and one that can have the brief is
 told it's under Scheduled. A bot that can't use GitHub's tools gets no brief: Scheduled says
@@ -347,7 +351,7 @@ first time.
 | You already have a bot called …: pick another name | Pick another name. Names are compared ignoring case, spacing and characters that don't show. |
 | That holds the value of …: … or That looks like an API key or a token: … | Take it out. A bot keeps its name and what it should do in plain files that its model reads every turn. |
 | There is no bot called … any more: reload the page | The bot was removed in the control panel or another tab. Reload; the page opens the default bot. |
-| Morning brief didn't run at 8:00: … | What follows the colon says why. Press Run now on the note, or Open Connections when GitHub isn't connected. To have it on time, keep the computer awake and Agentda running at the brief's time. |
+| Morning brief didn’t run at 8:00 AM: … | What follows the colon says why. Press Run now on the note, or Open Connections when GitHub isn't connected. A note that a turn cap was reached has neither, as Run now counts against the cap too: wait for the cap's window to pass, or raise the cap. To have it on time, keep the computer awake and Agentda running at the brief's time. |
 | It's running now. | The brief is already running, or waiting for the bot to finish a turn. Wait for it in the chat. |
 
 If the daemon stops as it starts and says `cannot write to …/.agentda`, the folder belongs

@@ -882,9 +882,9 @@ Set up once:
 2. Straight away, choose Sleep from the Apple menu, and write down the time.
 3. About 10 minutes later, wake the computer, and write down the time.
 4. Expect, a minute or so after waking, "Writing your morning brief", then the brief under
-   a line such as "Morning brief · scheduled for 10:03, ran at 10:14 after this computer
-   woke". Scheduled should then say "Ran today at 10:14, late: this computer was asleep at
-   10:03".
+   a line such as "Morning brief · scheduled for 10:03 AM, ran at 10:14 AM after this
+   computer woke". Scheduled should then say "Ran today at 10:14 AM, late: this computer was
+   asleep at 10:03 AM".
 
 **Asleep, past its window.**
 
@@ -894,8 +894,8 @@ Set up once:
    there has Agentda read the file again, with your change.
 3. Straight away, put the computer to sleep, wake it about 10 minutes later, and write down
    both times.
-4. Expect no brief, and within a minute of waking a note: "Morning brief didn't run at
-   10:30: missed while this computer was asleep.", with Run now on it. Press Run now: a
+4. Expect no brief, and within a minute of waking a note: "Morning brief didn’t run at
+   10:30 AM: missed while this computer was asleep.", with Run now on it. Press Run now: a
    brief should come under "Morning brief · run now".
 
 **Power Nap.** It's on here (`pmset -g` says `powernap 1`), so the Mac may wake in the dark

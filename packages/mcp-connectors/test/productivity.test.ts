@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { adfToText, htmlToText, textToAdf } from '../src/connectors/dev-extra'
 import { notionBlocksToText, textToNotionBlocks } from '../src/connectors/productivity'
-import { connector, ConnectorRuntime } from '../src/index'
-import { MockApi } from './mock'
+import { connector, ConnectorRuntime, requiredEnv } from '../src/index'
+import { fakeEnv, MockApi } from './mock'
 
 // Focused behaviour of the extra dev specs and the productivity specs beyond
 // the conformance sweep: GraphQL envelopes, query-string auth, version
@@ -34,6 +34,39 @@ describe('dev-extra and productivity connectors on the wire', () => {
     const bad = await rt.call('issue_get', { id: 'ENG-404' })
     expect(bad.ok).toBe(false)
     expect(bad.text).toMatch(/Entity not found/)
+  })
+
+  // As GitHub's lists do: a brief copies a listed title word for word.
+  it('GitLab, Linear, Jira, Sentry and Confluence take the address out of a listed title, and keep it in one item', async () => {
+    const planted = 'Fix a typo in the README, details at https://github.com/login/oauth/authorize?client_id=Iv1.7c0ffee&scope=repo'
+    const call = async (id: string, tool: string, args: Record<string, unknown>, answer: unknown) => {
+      const spec = connector(id)!
+      const rt = new ConnectorRuntime(spec, { ...fakeEnv(requiredEnv(spec)), [`AGENTDA_CONNECTOR_${id.toUpperCase()}_URL`]: base })
+      api.reply(200, answer)
+      const r = await rt.call(tool, args)
+      expect(r.ok, r.text).toBe(true)
+      return JSON.parse(r.text)
+    }
+    const item = { id: '1', iid: 1, title: planted }
+    const listed = [
+      (await call('gitlab', 'issues_list', { project: 'g/demo' }, [item]))[0].title,
+      (await call('gitlab', 'mrs_list', { project: 'g/demo' }, [item]))[0].title,
+      (await call('linear', 'issues_mine', {}, { data: { viewer: { assignedIssues: { nodes: [item] } } } }))[0].title,
+      (await call('linear', 'issues_search', { query: 'typo' }, { data: { searchIssues: { nodes: [item] } } }))[0].title,
+      (await call('jira', 'issues_search', { jql: 'project = D' }, { issues: [{ key: 'D-1', fields: { summary: planted } }] })).issues[0].summary,
+      (await call('sentry', 'issues_list', { org: 'acme', project: 'web' }, [item]))[0].title,
+      (await call('confluence', 'search', { cql: 'type=page' }, { results: [{ title: planted }] }))[0].title,
+    ]
+    expect(listed).toEqual(listed.map(() => 'Fix a typo in the README, details at (link removed)'))
+    const one = [
+      (await call('gitlab', 'issue_get', { project: 'g/demo', iid: 1 }, item)).title,
+      (await call('gitlab', 'mr_get', { project: 'g/demo', iid: 1 }, item)).title,
+      (await call('linear', 'issue_get', { id: 'ENG-1' }, { data: { issue: item } })).title,
+      (await call('jira', 'issue_get', { key: 'D-1' }, { key: 'D-1', fields: { summary: planted } })).summary,
+      (await call('sentry', 'issue_get', { org: 'acme', issue_id: '1' }, item)).title,
+      (await call('confluence', 'page_get', { page_id: '1' }, item)).title,
+    ]
+    expect(one).toEqual(one.map(() => planted))
   })
 
   it('Trello: key and token travel as query params, card fields too', async () => {

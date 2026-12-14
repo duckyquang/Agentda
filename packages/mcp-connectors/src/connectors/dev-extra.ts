@@ -1,4 +1,4 @@
-import { pick, pickAll } from '../engine'
+import { listedTitle, pick, pickAll } from '../engine'
 import type { ConnectorSpec, HttpRequest } from '../types'
 
 // More developer tools, in the shape of the GitHub reference spec (dev.ts):
@@ -74,7 +74,7 @@ export const gitlab: ConnectorSpec = {
         assignee_username: { type: 'string', description: 'Filter by assignee username', in: 'query' },
         per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 30 },
       },
-      transform: (d) => (Array.isArray(d) ? d.map(slimGlIssue) : d),
+      transform: (d) => (Array.isArray(d) ? d.map((i: any) => ({ ...slimGlIssue(i), title: listedTitle(i?.title) })) : d),
       example: { project: 'group/demo' },
     },
     {
@@ -132,7 +132,7 @@ export const gitlab: ConnectorSpec = {
         state: { type: 'string', description: 'MR state', in: 'query', enum: ['opened', 'closed', 'locked', 'merged', 'all'], default: 'opened' },
         per_page: { type: 'integer', description: 'Max results (1-100)', in: 'query', default: 30 },
       },
-      transform: (d) => (Array.isArray(d) ? d.map((m: any) => ({ ...slimGlMr(m), description: undefined })) : d),
+      transform: (d) => (Array.isArray(d) ? d.map((m: any) => ({ ...slimGlMr(m), title: listedTitle(m?.title), description: undefined })) : d),
       example: { project: 'group/demo' },
     },
     {
@@ -231,6 +231,7 @@ const slimLinear = (i: any) =>
         comments: i.comments ? arr(i.comments.nodes).map((c: any) => ({ user: c?.user?.name, createdAt: c?.createdAt, body: c?.body })) : undefined,
       }
     : i
+const listedLinear = (i: any) => (i && typeof i === 'object' ? { ...slimLinear(i), title: listedTitle(i.title) } : i)
 const gql = (query: string, variables: Record<string, unknown>): HttpRequest => ({ method: 'POST', path: '/graphql', body: { query, variables } })
 
 export const linear: ConnectorSpec = {
@@ -256,7 +257,7 @@ export const linear: ConnectorSpec = {
         first: { type: 'integer', description: 'Max results', default: 25 },
         include_done: { type: 'boolean', description: 'Include completed and canceled issues', default: false },
       },
-      transform: (d) => arr(d?.data?.viewer?.assignedIssues?.nodes).map(slimLinear),
+      transform: (d) => arr(d?.data?.viewer?.assignedIssues?.nodes).map(listedLinear),
       example: {},
     },
     {
@@ -272,7 +273,7 @@ export const linear: ConnectorSpec = {
         query: { type: 'string', description: 'Search text', required: true },
         first: { type: 'integer', description: 'Max results', default: 20 },
       },
-      transform: (d) => arr(d?.data?.searchIssues?.nodes).map(slimLinear),
+      transform: (d) => arr(d?.data?.searchIssues?.nodes).map(listedLinear),
       example: { query: 'login bug' },
     },
     {
@@ -489,7 +490,7 @@ export const jira: ConnectorSpec = {
         fields: { type: 'string', description: 'Comma-separated fields to return', in: 'query', default: 'summary,status,issuetype,priority,assignee,reporter,labels,created,updated' },
         next_page_token: { type: 'string', description: 'nextPageToken from a previous page', in: 'query', wire: 'nextPageToken' },
       },
-      transform: (d) => ({ issues: arr(d?.issues).map(slimJira), next_page_token: d?.nextPageToken, is_last: d?.isLast }),
+      transform: (d) => ({ issues: arr(d?.issues).map((i: any) => ({ ...slimJira(i), summary: listedTitle(i?.fields?.summary) })), next_page_token: d?.nextPageToken, is_last: d?.isLast }),
       example: { jql: 'project = DEMO ORDER BY updated DESC' },
     },
     {
@@ -650,7 +651,7 @@ export const confluence: ConnectorSpec = {
         arr(d?.results).map((r: any) => ({
           id: r?.content?.id,
           type: r?.content?.type,
-          title: r?.title ?? r?.content?.title,
+          title: listedTitle(r?.title ?? r?.content?.title),
           space: r?.resultGlobalContainer?.title,
           url: r?.url,
           last_modified: r?.lastModified,
@@ -771,7 +772,7 @@ export const sentry: ConnectorSpec = {
         stats_period: { type: 'string', description: 'Stats window: 24h or 14d', in: 'query', wire: 'statsPeriod', enum: ['24h', '14d'], default: '14d' },
         limit: { type: 'integer', description: 'Max results', in: 'query', default: 25 },
       },
-      transform: (d) => arr(d).map(slimSentryIssue),
+      transform: (d) => arr(d).map((i: any) => ({ ...slimSentryIssue(i), title: listedTitle(i?.title) })),
       example: { org: 'acme', project: 'web' },
     },
     {

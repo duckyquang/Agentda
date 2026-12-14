@@ -1,4 +1,4 @@
-import { cut, pick, pickAll } from '../engine'
+import { cut, listedTitle, pick, pickAll } from '../engine'
 import type { ConnectorSpec } from '../types'
 
 // Developer tools. GitHub is the reference spec: the other files follow its shape.
@@ -18,7 +18,7 @@ const slimIssue = (i: any) => ({
 const EXCERPT = 200
 const listedIssue = (i: any) => {
   const text = String(i?.body ?? '').replace(/\s+/g, ' ').trim()
-  return { ...slimIssue(i), body: undefined, excerpt: text.length > EXCERPT ? `${cut(text, EXCERPT)}…` : text || undefined }
+  return { ...slimIssue(i), title: listedTitle(i?.title), body: undefined, excerpt: text.length > EXCERPT ? `${cut(text, EXCERPT)}…` : text || undefined }
 }
 
 export const github: ConnectorSpec = {
@@ -170,7 +170,13 @@ export const github: ConnectorSpec = {
       },
       transform: (d) =>
         Array.isArray(d)
-          ? d.map((p: any) => ({ ...pick(p, ['number', 'title', 'state', 'html_url', 'draft', 'created_at']), user: p.user?.login, head: p.head?.ref, base: p.base?.ref }))
+          ? d.map((p: any) => ({
+              ...pick(p, ['number', 'title', 'state', 'html_url', 'draft', 'created_at']),
+              title: listedTitle(p.title),
+              user: p.user?.login,
+              head: p.head?.ref,
+              base: p.base?.ref,
+            }))
           : d,
       example: { owner: 'octo', repo: 'demo' },
     },

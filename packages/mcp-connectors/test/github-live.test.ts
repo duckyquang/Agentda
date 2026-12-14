@@ -7,7 +7,7 @@ import { decide, loadPersona, withPacks } from '@agentda/core'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type CallResult, checkGithub, connector, connectorPack, connectorPacks, CONNECTORS, ConnectorRuntime } from '../src/index'
+import { type CallResult, checkGithub, connector, connectorPack, connectorPacks, CONNECTORS, ConnectorRuntime, listedTitle } from '../src/index'
 
 // The GitHub connector against the real GitHub API, not a mock of it. The
 // conformance suite (specs.test.ts) proves each tool sends a sane request; only
@@ -211,7 +211,10 @@ describe.runIf(live)(`GitHub connector against the live API (${owner}/${repo})`,
     if (n) {
       const g = await call('issue_get', { ...R, number: n })
       expect(g.ok, g.text).toBe(true)
-      expect(JSON.parse(g.text)).toMatchObject({ number: n, title: list[0].title })
+      // A list takes any address out of a title, and issue_get doesn't.
+      const got = JSON.parse(g.text)
+      expect(got).toMatchObject({ number: n })
+      expect(listedTitle(got.title)).toBe(list[0].title)
       const c = await call('issue_comments', { ...R, number: n })
       expect(c.ok, c.text).toBe(true)
       expect(Array.isArray(JSON.parse(c.text))).toBe(true)

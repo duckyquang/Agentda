@@ -216,3 +216,23 @@ export const pick = <T extends Record<string, any>>(o: T, keys: string[]): Parti
 
 export const pickAll = (list: unknown, keys: string[]): unknown[] =>
   Array.isArray(list) ? list.map((x) => pick(x as Record<string, any>, keys)) : []
+
+// A brief copies a listed title word for word, and the chat page links an
+// address in a reply, https:host in a Markdown link too, so a listed title
+// keeps none. The page reads https:"@host as the host. http::Uri has no host
+// and stays. A path ends before a letter past ASCII, as Chinese runs on after
+// it with no space; a host keeps them, as the URL parser does.
+const ADDRESS = /([a-z][a-z\d+.-]*:\/\/|https?:(?!:[^\s@]*(?!\S)))[^\s/?#\\]*[!-~]*/gi
+export const listedTitle = (title: unknown) => {
+  if (typeof title !== 'string') return title
+  // Looked for as a brief may tidy it: with no character nothing draws in
+  // ASCII text, and no space by the // of https:// before a host.
+  const bare = title
+    .replace(/(?<=[!-~])\p{Default_Ignorable_Code_Point}+(?=[!-~])/gu, '')
+    .replace(/(?<=https?:)\s*\/\/\s*(?=[^\s/]+\.[^\s/]*[/?#])/gi, '//')
+  const shown = bare.replace(ADDRESS, (url: string, scheme: string) => {
+    const end = url.replace(/[<>"'`.,;:!?)\]*_]+$/, '').length
+    return end > scheme.length ? `(link removed)${url.slice(end)}` : url
+  })
+  return shown === bare ? title : shown
+}

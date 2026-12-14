@@ -315,6 +315,63 @@ describe('creating and editing a bot from the app', () => {
     expect(loadPersonas(bots).map((x) => x.policy.mode)).toEqual(['ask'])
   })
 
+  // The switch changes the first line that starts `mode =`. That may be a
+  // routine's, below the bot's own mode in quotes, or a line in a multi-line
+  // string above it: the bot stayed in Auto and was said to be in Ask.
+  it('refuses a mode switch that would land on a routine’s line or in a string, and writes nothing', () => {
+    const written = {
+      'a routine’s mode under the bot’s in quotes': 'id = "chief"\n"mode" = "auto"\n\n[[routines]]\nid = "am"\nmode = "quiet"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n',
+      'a mode line in a string above the bot’s': 'id = "chief"\nabout = """\nmode = "in a string"\n"""\nmode = "auto"\n',
+    }
+    for (const [what, src] of Object.entries(written)) {
+      const bots = botsDir()
+      const p = createPersona(bots, { id: 'chief' })
+      const cfg = join(bots, 'chief', 'bot.toml')
+      writeFileSync(cfg, src)
+      const loaded = loadPersona(p.dir)
+
+      expect(() => setPersonaMode(loaded, 'ask'), what).toThrow(`${cfg} sets mode where this can't change it`)
+      expect(readFileSync(cfg, 'utf8'), what).toBe(src)
+      expect(loaded.policy.mode, what).toBe('auto')
+    }
+  })
+
+  // Saved from the panel, a new name went over the routine's label, and the
+  // bot kept its own.
+  it('refuses a name that would land on a routine’s line, and writes nothing', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief' })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    const src = 'id = "chief"\n"name" = "Chief"\n\n[[routines]]\nid = "am"\nname = "Morning brief"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n'
+    writeFileSync(cfg, src)
+
+    expect(() => updatePersona(loadPersona(p.dir), { name: 'Chief of Staff' })).toThrow(`${cfg} sets name where this can't change it`)
+    expect(readFileSync(cfg, 'utf8')).toBe(src)
+  })
+
+  // `/mode chief ask` on a bot already in Ask, or a save that sends back the
+  // name it already has, still changed the first line that starts with the key,
+  // a routine's or one in a string, and said nothing.
+  it('writes nothing for a mode or name the bot already has, and saves the rest', () => {
+    const named = 'id = "chief"\n"name" = "Chief"\nmode = "ask"\n\n[[routines]]\nid = "am"\nname = "Morning brief"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n'
+    const asked: [string, string, (p: Persona) => unknown, string?][] = [
+      ['a routine’s mode under the bot’s in quotes', 'id = "chief"\n"mode" = "ask"\n\n[[routines]]\nid = "am"\nmode = "quiet"\ncron = "0 9 * * *"\nprompt = "check the inbox"\n', (p) => setPersonaMode(p, 'ask')],
+      ['a mode line in a string above the bot’s', 'id = "chief"\nabout = """\nmode = "in a string"\n"""\nmode = "ask"\n', (p) => setPersonaMode(p, 'ask')],
+      ['a line of a routine’s prompt', 'id = "chief"\n"mode" = "ask"\n\n[[routines]]\nid = "am"\ncron = "0 9 * * *"\nprompt = """\nCheck the inbox.\nmode = "quiet" means list it and send nothing.\n"""\n', (p) => setPersonaMode(p, 'ask')],
+      ['a routine’s name under the bot’s in quotes', named, (p) => updatePersona(p, { name: 'Chief' })],
+      ['the same name sent with a new mode', named, (p) => updatePersona(p, { name: 'Chief', mode: 'auto' }), named.replace('mode = "ask"', 'mode = "auto"')],
+    ]
+    for (const [what, src, ask, after = src] of asked) {
+      const bots = botsDir()
+      const p = createPersona(bots, { id: 'chief' })
+      const cfg = join(bots, 'chief', 'bot.toml')
+      writeFileSync(cfg, src)
+
+      ask(loadPersona(p.dir))
+      expect(readFileSync(cfg, 'utf8'), what).toBe(after)
+    }
+  })
+
   it('switches the bot\'s own mode, not a key of that name inside a routine', () => {
     const bots = botsDir()
     const p = createPersona(bots, { id: 'chief' })
@@ -729,10 +786,13 @@ describe('installing a bot from a template', () => {
   })
 
   // The line the switch to Ask changes is in the string; the mode is below it.
+  // The copy is gone by the time the refusal is read, so its reason names the
+  // template too.
   it('takes away a copy that still reads Auto after the switch to Ask', () => {
     const tpl = template('id = "assistant"\nname = "Assistant"\nabout = """\nmode = "in a string"\n"""\nmode = "auto"\n')
+    const cfg = join(tpl, 'bot.toml')
     const bots = botsDir()
-    expect(() => installPersona(tpl, bots)).toThrow(`${join(tpl, 'bot.toml')} could not be put in Ask: set mode = "ask" in it by hand`)
+    expect(() => installPersona(tpl, bots)).toThrow(`${cfg} could not be put in Ask: set mode = "ask" in it by hand (${cfg} sets mode where this can't change it`)
     expect(existsSync(join(bots, 'assistant'))).toBe(false)
   })
 })

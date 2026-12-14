@@ -201,8 +201,8 @@ export function writeMemory(p: Persona, file: string, content: string): { path: 
 }
 
 // Mode changes persist by rewriting the one line in bot.toml, so what the user
-// sees in the file is always the truth (NFR-7). setConfigValues finds the bot's
-// own line, and refuses a switch that would leave the file unable to load.
+// sees in the file is always the truth (NFR-7). setConfigValues refuses a
+// switch that would leave the file unable to load, or the bot's mode as it was.
 export function setPersonaMode(p: Persona, mode: Mode): void {
   setConfigValues(join(p.dir, 'bot.toml'), { mode })
   p.policy.mode = mode
@@ -269,15 +269,19 @@ export function setConfigValues(cfgPath: string, values: Record<string, unknown>
   const src = readFileSync(cfgPath, 'utf8')
   // The bot's own keys, as the parser sees them. A line that sets a key the
   // bot does not have belongs to a routine or a trigger, and stays as it is.
-  let own: string[] | undefined
+  let was: Record<string, unknown> | undefined
   try {
-    own = Object.keys(parseToml(src))
+    was = parseToml(src)
   } catch {
     // A file that no longer parses is patched by name, as it always was: the
     // patch may be what mends it.
   }
+  const own = was && Object.keys(was)
   let lines = src.split('\n')
   for (const [key, value] of Object.entries(values)) {
+    // A value the bot already has is not written again: the check below passes
+    // such a write whichever line it changed.
+    if (was && isDeepStrictEqual(was[key], value ?? undefined)) continue
     const at = !own || own.includes(key) ? lines.findIndex((l) => new RegExp(`^\\s*${key}\\s*=`).test(l)) : -1
     if (value === null || value === undefined) {
       if (at >= 0) lines.splice(at, valueLines(lines, at))
@@ -298,11 +302,16 @@ export function setConfigValues(cfgPath: string, values: Record<string, unknown>
   // and a bot.toml that no longer parses takes every bot with it on the next
   // start. A file that loaded is left as it was instead.
   if (own) {
+    let after: Record<string, unknown>
     try {
-      parseToml(next)
+      after = parseToml(next)
     } catch (e) {
       throw new Error(`${cfgPath} would no longer load after this change, so nothing was written: make it in that file by hand (${(e as Error).message.split('\n')[0]})`)
     }
+    // The first line that starts with the key may be a routine's, or may sit in
+    // a multi-line string, and then the bot's own value is left as it was.
+    const missed = Object.keys(values).find((k) => JSON.stringify(after[k]) !== JSON.stringify(values[k] ?? undefined))
+    if (missed) throw new Error(`${cfgPath} sets ${missed} where this can't change it, so nothing was written: make it in that file by hand`)
   }
   writeFileSync(cfgPath, next)
 }
@@ -412,15 +421,17 @@ export function installPersona(templateDir: string, botsDir: string): Persona {
     }
     const p = loadPersona(dir)
     // Every bot starts in Ask, whatever the template it came from says.
-    if (p.policy.mode === 'auto') setPersonaMode(p, 'ask')
-    // Read back as the next start will read it: setPersonaMode changes the
-    // first line that starts `mode =`, and a template can put one in a
-    // multi-line string above its real mode.
-    const installed = loadPersona(dir)
-    if (installed.policy.mode !== 'ask') {
-      throw new Error(`${join(templateDir, 'bot.toml')} could not be put in Ask: set mode = "ask" in it by hand`)
+    if (p.policy.mode === 'auto') {
+      const tpl = join(templateDir, 'bot.toml')
+      try {
+        setPersonaMode(p, 'ask')
+      } catch (e) {
+        // The copy is taken away below, so the reason names the template, which
+        // has the same lines.
+        throw new Error(`${tpl} could not be put in Ask: set mode = "ask" in it by hand (${(e as Error).message.replaceAll(join(dir, 'bot.toml'), tpl)})`)
+      }
     }
-    return installed
+    return p
   } catch (err) {
     // Left behind, a copy that never got to Ask is a bot in Auto on the next reload.
     rmSync(dir, { recursive: true, force: true })

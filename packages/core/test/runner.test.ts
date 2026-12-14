@@ -269,6 +269,15 @@ describe('a bot’s own servers', () => {
     expect(existsSync(wrote.mock.calls[0][0]!)).toBe(false)
   })
 
+  it('leave a string written where env or headers belong as it is, since filling it in throws an error that quotes it, token and all', async () => {
+    vi.stubEnv('OWN_SERVER_TOKEN', token)
+    const s = ownBot()
+    const odd = { local: { command: 'node', env: 'TOKEN=${OWN_SERVER_TOKEN}' }, remote: { type: 'http', url: 'https://mcp.example.invalid/', headers: 'Bearer made-up' } }
+    writeFileSync(join(s.persona.dir, 'mcp.json'), JSON.stringify({ mcpServers: odd }))
+    await s.runner.run(s.persona, 'chat', 'hello')
+    expect(JSON.parse(s.seen[0].mcp!).mcpServers).toEqual(odd)
+  })
+
   it('take ${VAR} from the environment the runner is handed, since the keys saved on the chat page never reach the process’s own', async () => {
     vi.stubEnv('OWN_SERVER_TOKEN', undefined)
     const s = ownBot({ env: () => ({ OWN_SERVER_TOKEN: token, OWN_SERVER_USER: 'app' }) })

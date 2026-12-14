@@ -374,7 +374,10 @@ export class TurnRunner {
       const env = this.deps.env?.() ?? process.env
       for (const [name, server] of Object.entries(own)) {
         for (const map of [server?.env, provider === 'claude' && server?.headers]) {
-          for (const [k, v] of Object.entries(map ?? {})) {
+          // Left as written unless an object: assigning into a string throws,
+          // and the error quotes it, token and all, in the thread.
+          if (!map || typeof map !== 'object') continue
+          for (const [k, v] of Object.entries(map)) {
             if (typeof v !== 'string') continue
             map[k] = v.replace(/\$\{(\w+)\}/g, (_, key: string) => {
               const value = env[key]

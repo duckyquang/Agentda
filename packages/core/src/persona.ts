@@ -337,17 +337,29 @@ export function updatePersona(p: Persona, patch: PersonaPatch): Persona {
   }
   // A bot.toml may list its chain as [[providers]] tables, the key quoted or
   // not. A providers line written above them sets the key twice, and the file
-  // then fails to load, taking every bot with it on the next start. The panel
-  // sends the chain with every save, so the chain as it stands is left alone
-  // and the rest saved; only a different one is refused, before anything is
-  // written. A spelling this misses, such as an escaped key, is refused by
-  // setConfigValues instead, changed or not, with a vaguer message.
+  // then fails to load, taking every bot with it on the next start. A chain
+  // sent as it stands is left alone and the rest saved; only a different one
+  // is refused, before anything is written. A spelling this misses, such as
+  // an escaped key, is refused by setConfigValues instead, changed or not,
+  // with a vaguer message.
   const cfg = join(p.dir, 'bot.toml')
   if (values.providers !== undefined && /^\s*\[\[\s*(["']?)providers\1\s*\]\]/m.test(readFileSync(cfg, 'utf8'))) {
     if (JSON.stringify(values.providers) !== JSON.stringify(p.providers.map((x) => x.provider))) {
       throw new Error(`${cfg} lists the providers as [[providers]] tables, which cannot be changed from here: edit that file, or replace the tables with one providers = [...] line`)
     }
     delete values.providers
+  }
+  // Packs are ticked on the bot as last read, p. Sent over a list changed in
+  // bot.toml by hand since, they would undo that, so they are refused until
+  // the bots are read again.
+  if (values.packs !== undefined) {
+    let now: string[] | undefined
+    try {
+      now = loadPersona(p.dir).packs
+    } catch {
+      // Patched by name, as setConfigValues does: the patch may mend it.
+    }
+    if (now && !isDeepStrictEqual(now, p.packs)) throw new Error(`${cfg} lists other packs than when the bots were last read: reload them, then tick the packs again`)
   }
   // bot.toml first: setConfigValues refuses a value TOML can't hold, or a file
   // that would no longer load, before writing it, and an edit that was refused

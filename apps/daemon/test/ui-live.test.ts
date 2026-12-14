@@ -1226,6 +1226,64 @@ describe.runIf(live)('desktop UI in a real browser', () => {
     await expect.poll(() => patched.at(-1)?.patch.name, { timeout: 10_000 }).toBe('Night Desk')
   })
 
+  // Save sent every box as drawn, so what another tab or a hand edit had
+  // changed since went back as it was, packs included.
+  it('saves only what the person changed, and their ticks on the packs the bot has by then', async () => {
+    // Chief's packs as the daemon has them, or null for a read that can't reach it.
+    let stored: string[] | null = []
+    const read = async (route: Route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      if (!stored) return route.abort('connectionrefused')
+      const res = await route.fetch()
+      await route.fulfill({ response: res, json: { ...(await res.json()), packs: stored } })
+    }
+    await page.route('**/api/bots/chief', read)
+    onTestFinished(() => page.unroute('**/api/bots/chief', read))
+    // The editor is drawn again from what chief has, once saved or opened.
+    const drawnAgain = async (go: () => Promise<void>) => {
+      await page.locator('#e-save').evaluate((el) => el.setAttribute('data-was', ''))
+      await go()
+      await page.locator('#e-save[data-was]').waitFor({ state: 'detached' })
+    }
+    const save = async () => {
+      const saves = patched.length
+      await drawnAgain(() => page.click('#e-save'))
+      expect(patched.length).toBe(saves + 1)
+      return patched.at(-1)
+    }
+    // Opened from another view, chief's settings are read once: read again,
+    // they would be drawn over what is typed.
+    await page.click('[data-view="audit"]')
+    await page.locator('.bot', { hasText: 'Chief' }).click()
+    await page.click('[data-view="settings"]')
+    await expect.poll(prompt).toBe('You are chief.')
+
+    // Another tab gives chief memory-graph, which this one doesn't show.
+    stored = ['memory-graph']
+    await page.fill('#e-prompt', 'You are chief. Keep it short.')
+    expect(await save()).toEqual({ bot: 'chief', patch: { prompt: 'You are chief. Keep it short.' } })
+    stored = ['memory-graph', 'thinking']
+    await page.check('[data-pack="files"]')
+    expect(await save()).toEqual({ bot: 'chief', patch: { packs: ['memory-graph', 'thinking', 'files'] } })
+
+    stored = ['files', 'memory-graph']
+    await drawnAgain(() => page.click('[data-view="settings"]'))
+    stored = ['files', 'memory-graph', 'thinking']
+    await page.uncheck('[data-pack="files"]')
+    expect(await save()).toEqual({ bot: 'chief', patch: { packs: ['memory-graph', 'thinking'] } })
+
+    // Without the packs it has now, nothing is saved.
+    stored = ['files']
+    await drawnAgain(() => page.click('[data-view="settings"]'))
+    stored = null
+    const said = dialogs()
+    const saves = patched.length
+    await page.uncheck('[data-pack="files"]')
+    await page.click('#e-save')
+    await expect.poll(() => said, { timeout: 10_000 }).toEqual([OFFLINE])
+    expect(patched.length).toBe(saves)
+  })
+
   // Picked with Settings open, a bot's settings were read but not drawn, so it
   // said Pick a bot; picked with Routines open, they were not read at all, so
   // none of its routines showed.

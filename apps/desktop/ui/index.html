@@ -654,30 +654,43 @@ function renderSettings() {
 
   const csv = (id) => el(id).value.split(',').map((s) => s.trim()).filter(Boolean)
   const num = (id) => (el(id).value === '' ? null : Number(el(id).value))
+  const fields = () => ({
+    name: el('e-name').value,
+    prompt: el('e-prompt').value,
+    providers: csv('e-providers'),
+    model: el('e-model').value || null,
+    allowMeteredFailover: el('e-metered').checked,
+    agentdaTools: el('e-memory').checked,
+    browser: el('e-browser').checked,
+    email: el('e-email').checked,
+    browserSurface: el('e-surface').value,
+    scope: csv('e-scope'),
+    autoApprove: csv('e-auto'),
+    alwaysAsk: csv('e-always'),
+    dailyTurnCap: num('e-daily'),
+    weeklyTurnCap: num('e-weekly'),
+  })
+  const ticked = () => [...document.querySelectorAll('[data-pack]')].filter((c) => c.checked).map((c) => c.dataset.pack)
+  // Save sends only what the person changed: sent as drawn, the rest would
+  // undo what another tab or a hand edit changed since. Compared with what
+  // the boxes held, a name they can't hold as stored, a line break dropped,
+  // isn't sent either: the daemon would check it as a rename, and could
+  // refuse the whole save.
+  const drawn = fields()
+  const drawnPacks = ticked()
 
   el('e-save').onclick = async () => {
-    // Only a name the person changed: one the box can't hold as stored comes
-    // back as another, which the daemon checks as a rename and can refuse,
-    // the whole save with it. The box drops a line break, which defaultValue
-    // keeps.
-    const name = el('e-name')
-    const r = await api(`/api/bots/${encodeURIComponent(current)}`, { method: 'POST', body: JSON.stringify({
-      ...(name.value !== name.defaultValue.replace(/[\r\n]/g, '') && { name: name.value }),
-      prompt: el('e-prompt').value,
-      providers: csv('e-providers'),
-      model: el('e-model').value || null,
-      allowMeteredFailover: el('e-metered').checked,
-      agentdaTools: el('e-memory').checked,
-      browser: el('e-browser').checked,
-      email: el('e-email').checked,
-      browserSurface: el('e-surface').value,
-      scope: csv('e-scope'),
-      autoApprove: csv('e-auto'),
-      alwaysAsk: csv('e-always'),
-      dailyTurnCap: num('e-daily'),
-      weeklyTurnCap: num('e-weekly'),
-      packs: [...document.querySelectorAll('[data-pack]')].filter((c) => c.checked).map((c) => c.dataset.pack),
-    }) })
+    const change = Object.fromEntries(Object.entries(fields()).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(drawn[k])))
+    const now = ticked()
+    const on = now.filter((p) => !drawnPacks.includes(p))
+    const off = drawnPacks.filter((p) => !now.includes(p))
+    if (on.length || off.length) {
+      // The person's ticks, on the packs the bot has now.
+      const read = await api(`/api/bots/${encodeURIComponent(d.id)}`)
+      if (read.error) return alert(read.error)
+      change.packs = [...read.packs.filter((p) => !off.includes(p)), ...on.filter((p) => !read.packs.includes(p))]
+    }
+    const r = await api(`/api/bots/${encodeURIComponent(d.id)}`, { method: 'POST', body: JSON.stringify(change) })
     if (r.error) return alert(r.error)
     await refresh()
     await loadDetail()

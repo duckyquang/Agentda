@@ -95,14 +95,15 @@ keeps the chain saves everything else in it. One that changes the chain is refus
 anything is written, and the error names the `bot.toml` to edit by hand, or to turn into
 one `providers = [...]` line. On the chat page, saving a key that would change such a
 chain still saves the key; only the switch to it is refused. Inline tables, as in
-`providers = [{ provider = "ollama", metered = true }]`, load the same way, but any save
-from the control panel writes them back as plain names, and the `metered` marks are lost.
+`providers = [{ provider = "ollama", metered = true }]`, load the same way, but a save
+from the control panel that changes the chain writes them back as plain names, and the
+`metered` marks are lost.
 
 The check knows a `[[providers]]` header however it is spaced, quoted or indented. A chain
 written another way, with an escape in the key such as `[["provid\u0065rs"]]`, or on one
 line with the key in quotes, `"providers" = [...]`, gets every save that sends a chain
-refused, the panel's Save included, since writing the chain would leave the file unable to
-load. The error names the `bot.toml` to change by hand.
+refused, the panel's Save of a changed chain included, since writing the chain would leave
+the file unable to load. The error names the `bot.toml` to change by hand.
 
 ## API-key providers
 

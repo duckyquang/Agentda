@@ -242,7 +242,25 @@ describe('creating and editing a bot from the app', () => {
     }
   })
 
-  it('saves the rest when a chain written as tables comes back unchanged, as the panel sends it with every save', () => {
+  // The panel ticks packs on the bot as the daemon last read it. A pack added
+  // to bot.toml by hand since was dropped from the list it sent back.
+  it('refuses packs sent over a list changed in bot.toml by hand since the bot was read, and writes nothing', () => {
+    const bots = botsDir()
+    const p = createPersona(bots, { id: 'chief', packs: ['github'] })
+    const cfg = join(bots, 'chief', 'bot.toml')
+    writeFileSync(cfg, readFileSync(cfg, 'utf8').replace('packs = ["github"]', 'packs = ["github", "thinking"]'))
+    const before = readFileSync(cfg, 'utf8')
+    const prompt = readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8')
+    expect(() => updatePersona(p, { packs: ['github', 'files'], prompt: 'changed' })).toThrow(
+      `${cfg} lists other packs than when the bots were last read: reload them, then tick the packs again`,
+    )
+    expect([readFileSync(cfg, 'utf8'), readFileSync(join(bots, 'chief', 'prompt.md'), 'utf8')]).toEqual([before, prompt])
+    // The rest still saves, and the packs once the bot is read again.
+    expect(updatePersona(p, { dailyTurnCap: 20 }).packs).toEqual(['github', 'thinking'])
+    expect(updatePersona(loadPersona(p.dir), { packs: ['github', 'thinking', 'files'] }).packs).toEqual(['github', 'thinking', 'files'])
+  })
+
+  it('saves the rest when a chain written as tables comes back unchanged', () => {
     const bots = botsDir()
     const p = createPersona(bots, { id: 'chief' })
     const cfg = join(bots, 'chief', 'bot.toml')

@@ -353,6 +353,20 @@ describe('C5: bash', () => {
     await vi.waitFor(() => expect(() => process.kill(-group, 0)).toThrow(), { timeout: 5_000 })
     expect(existsSync(f('late.txt'))).toBe(false)
   }, 20_000)
+
+  // A finished command's pid is free for the system to give to another
+  // process, which stopping the server must not then kill.
+  it('forgets a foreground command once it has finished, so stopping the server signals nothing', async () => {
+    const { ws } = setup()
+    await ws.bash('true')
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+    try {
+      ws.dispose()
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+    }
+  })
 })
 
 describe('C6: git on a real temporary repository', () => {

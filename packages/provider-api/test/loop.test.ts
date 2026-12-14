@@ -608,16 +608,19 @@ describe('how long a tool call may run', () => {
     } finally {
       vi.unstubAllEnvs()
     }
-    // Number() would read the last three as 1.9, 16 and Infinity.
-    for (const raw of ['', '0', '-5', 'soon', '0.5', '30m', '1.8e6', '64_000', '1.9', '0x10', 'Infinity']) {
+    // Number() would read the last six as 1, 1.5, 0.001, 1.9, 16 and Infinity.
+    for (const raw of ['', '0', '-5', 'soon', '0.5', '30m', '64_000', '1.0', '1.5e0', '1e-3', '1.9', '0x10', 'Infinity']) {
       expect(toolTimeout(raw), raw).toBe(660_000)
     }
     // An exponent, which claude reads too.
     expect(toolTimeout('1e6')).toBe(1_000_000)
     expect(toolTimeout('2E6')).toBe(2_000_000)
+    expect(toolTimeout('1.8e6')).toBe(1_800_000)
+    expect(toolTimeout('1e+6')).toBe(1_000_000)
     // Node fires a timer set any longer at once.
     expect(toolTimeout('1000000000000')).toBe(2 ** 31 - 1)
     expect(toolTimeout('1e12')).toBe(2 ** 31 - 1)
+    expect(toolTimeout('1e400')).toBe(2 ** 31 - 1)
   })
 
   it('tells the model a call that ran past it may still be running, so it checks before running it again', async () => {

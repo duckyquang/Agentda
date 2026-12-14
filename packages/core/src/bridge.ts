@@ -128,7 +128,7 @@ const JOINED: Record<Role, string> = {
   owner: 'Paired as an owner: you can talk to these bots, answer their approvals, and run every command.',
   approver: 'Paired as an approver: you can talk to these bots and answer their approvals. Every decision is recorded under your name.',
   member:
-    'Paired as a member: you can talk to these bots, but your taps do not count as approvals, and what you write counts as outside content, so their writes after it ask someone who can approve, even in Auto.',
+    'Paired as a member: you can talk to these bots, but your taps do not count as approvals. What you write counts as outside content, so their writes after it ask, even in Auto. In a group an owner or an approver there can answer the card; from your private chat with a bot only the desktop app can, and a card nobody answers is refused when it times out.',
 }
 
 // The rules that must be identical on every platform (FR-18): who may talk,

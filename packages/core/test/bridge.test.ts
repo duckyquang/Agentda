@@ -182,6 +182,15 @@ describe('pairing once someone is paired', () => {
     expect(await h.bridge.authenticate('U2', 'hello', h.reply)).toBe(true)
   })
 
+  it('tells a member who can answer the cards their words raise, since their own taps do not count', async () => {
+    const h = harness({ paired: 'U1' })
+    expect(await h.bridge.authenticate('U3', h.owners.invite('testchat', 'member'), h.reply)).toBe(false)
+    expect(h.owners.role('testchat', 'U3')).toBe('member')
+    expect(h.replies).toEqual([
+      'Paired as a member: you can talk to these bots, but your taps do not count as approvals. What you write counts as outside content, so their writes after it ask, even in Auto. In a group an owner or an approver there can answer the card; from your private chat with a bot only the desktop app can, and a card nobody answers is refused when it times out.',
+    ])
+  })
+
   it('answers a stranger with nothing, whatever they send: a wrong code, a used one, one that ran out, or the code the daemon printed', async () => {
     const h = harness({ paired: 'U1' })
     const used = h.owners.invite('testchat', 'member')

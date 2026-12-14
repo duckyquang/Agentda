@@ -139,13 +139,14 @@ the prompt's first. It runs on the model of the bot in view, and on that bot's c
 providers up to the first metered one it would fail over to, since failing over onto a
 metered provider is the other bot's opt-in. Its id comes from the name, and an id a loaded
 bot has, a folder in the bots folder has, or the database still holds rows under, is
-passed over. A name is refused if it has a character it cannot keep, such as a direction
-mark or any other invisible format character but the joiners some scripts and emoji need,
-or if it reads the same as a bot's already there; the words lose those characters and
-their blank lines. A key or a token in either, or the value of a stored secret, is refused
-by its name, never its value. Every bot made or installed starts in Ask, whatever its
-template says, and an installed copy that still reads Auto after the switch is taken away.
-The first-run install is unchanged.
+passed over. The panel's form, where the id is typed, refuses such an id and says why. A
+name is refused if it has a character it cannot keep, such as a direction mark or any
+other invisible format character but the joiners some scripts and emoji need, or if it
+reads the same as a bot's already there; the words lose those characters and their blank
+lines. A key or a token in either, or the value of a stored secret, is refused by its
+name, never its value. Every bot made or installed starts in Ask, whatever its template
+says, and an installed copy that still reads Auto after the switch is taken away. The
+first-run install is unchanged.
 
 **The page keeps the bot in view per tab.** The chat page switches bots from the name at
 the top, and keeps the one in view in the tab's session storage, so a reload stays on it

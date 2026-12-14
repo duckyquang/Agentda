@@ -73,6 +73,9 @@ export function cardBody(req: ApprovalRequest, limit = 3000): string {
 // back together, the parts are the text, in order, less any part that would
 // have been only blank space: no platform sends a message of nothing.
 export function splitMessage(text: string, limit: number): string[] {
+  // At 1 an emoji never fits, and at 0 nothing does: the loop would never end.
+  // Written this way round so NaN is refused too.
+  if (!(limit >= 2)) throw new RangeError(`splitMessage needs a limit of at least 2, not ${limit}`)
   const parts: string[] = []
   let rest = text
   while (rest.length > limit) {

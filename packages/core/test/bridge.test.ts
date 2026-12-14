@@ -483,4 +483,26 @@ describe('a reply longer than one message', () => {
     expect(cutMessage(list, 60)).toBe('chief is working on it…\n✓ step 1\n✓ step 2\n… (cut short)')
     expect(cutMessage(list, list.length)).toBe(list)
   })
+
+  // Each of these once spun until the list of parts ran out of room, or sent
+  // the text whole. One per it, since each took seconds to fail.
+  it('refuses a limit of 0', () => {
+    expect(() => splitMessage('abc', 0)).toThrow(/at least 2/)
+  })
+
+  it('refuses a limit of 1, which half an emoji fills', () => {
+    expect(() => splitMessage('😀😀', 1)).toThrow(/at least 2/)
+  })
+
+  it('refuses a limit that is not a number', () => {
+    expect(() => splitMessage('abc', NaN)).toThrow(/at least 2/)
+  })
+
+  it('refuses an edit with no room left after the mark', () => {
+    expect(() => cutMessage('x'.repeat(32), 14)).toThrow(/at least 2/)
+  })
+
+  it('still splits at a limit of 2', () => {
+    expect(splitMessage('ab\nc d', 2)).toEqual(['ab', '\nc', ' d'])
+  })
 })

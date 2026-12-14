@@ -2251,7 +2251,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         'Your assistant does these on its own while this computer is awake and Agentda is running. What they find shows up in this chat.',
       )
       // Such as your assistant would point the assistant at itself.
-      expect(await reads(view.locator('.routines'))).toEqual(['Nothing is scheduled for your assistant.', "The morning brief needs a bot that can use GitHub's tools."])
+      expect(await reads(view.locator('.routines'))).toEqual(['Nothing is scheduled for your assistant.', 'The morning brief needs a bot that can use GitHub’s tools.'])
       await view.getByRole('button', { name: 'Done' }).click()
       await tab.locator('#input:focus').waitFor()
       await ctx!.close()
@@ -2279,7 +2279,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const view = tab.locator('#setup')
       const failed = view.getByRole('alert')
       await failed.waitFor()
-      expect(await failed.textContent()).toBe("Couldn't read what's scheduled: Agentda is not answering. Check that it is still running, then try again.")
+      expect(await failed.textContent()).toBe('Couldn’t read what’s scheduled: Agentda is not answering. Check that it is still running, then try again.')
       await view.getByRole('button', { name: 'Try again' }).click()
       await view.locator('form.routine').waitFor()
       expect(await failed.isVisible()).toBe(false)
@@ -2304,8 +2304,8 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       expect(await isFocused(time)).toBe(true)
       expect(await reads(offer)).toEqual([
         'Morning brief',
-        "Each morning it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything.",
-        "GitHub isn't connected yet, so the brief would have nothing to read.",
+        'Each morning it searches GitHub for what’s waiting on you: reviews you’ve been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything.',
+        'GitHub isn’t connected yet, so the brief would have nothing to read.',
         'Open Connections',
         'Time',
         'Days',
@@ -2336,7 +2336,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await drawer.waitFor()
       plan(BOT).canRead = true
       api.emit('setup', { changed: 'github' })
-      await offer.getByText("GitHub isn't connected yet").waitFor({ state: 'hidden' })
+      await offer.getByText('GitHub isn’t connected yet').waitFor({ state: 'hidden' })
       await tab.keyboard.press('Escape')
       await drawer.waitFor({ state: 'hidden' })
       await expect.poll(() => focused(tab)).toBe('Scheduled')
@@ -2346,13 +2346,13 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await row.waitFor()
       expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { time: '08:00', days: [1, 2, 3, 4, 5], tz: ZONE, enabled: true } }])
       // Named first, as a screen reader moving by heading lands on it.
-      expect(await reads(row)).toEqual(['Morning brief · Weekdays', '8:00 AM', 'On', "Hasn't run yet", 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await reads(row)).toEqual(['Morning brief · Weekdays', '8:00 AM', 'On', 'Hasn’t run yet', 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
       expect(await offer.isVisible()).toBe(false)
       // On the switch, in place of the button that went, heard as on.
       const toggle = row.getByRole('switch', { name: 'Morning brief', checked: true })
       expect(await isFocused(toggle)).toBe(true)
       expect(await view.locator('.scheduled > .fine').textContent()).toBe(
-        "If this computer is asleep or Agentda isn't running at the brief's time, it runs once both are back, up to 3 hours late. Missed for longer, it's skipped, with a note in the chat.",
+        'If this computer is asleep or Agentda isn’t running at the brief’s time, it runs once both are back, up to 3 hours late. Missed for longer, it’s skipped, with a note in the chat.',
       )
       await row.getByText('What it asks').click()
       expect(await row.locator('.more .block').textContent()).toBe('Write my morning brief.')
@@ -2364,7 +2364,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Should GitHub go, the row says so as the offer did.
       plan(BOT).canRead = false
       api.emit('setup', { changed: 'github' })
-      await row.getByText("GitHub isn't connected yet, so the brief would have nothing to read.").waitFor()
+      await row.getByText('GitHub isn’t connected yet, so the brief would have nothing to read.').waitFor()
       expect(await row.getByRole('button', { name: 'Open Connections' }).isVisible()).toBe(true)
     })
 
@@ -2410,7 +2410,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       saving.go()
       await row.getByText('Morning brief · Mon, Wed, Fri').waitFor()
       expect(scheduled.at(-1)).toEqual({ method: 'POST', bot: BOT, body: { time: '07:15', days: [1, 3, 5], tz: ZONE } })
-      expect(await reads(row)).toEqual(['Morning brief · Mon, Wed, Fri', '7:15 AM', 'On', "Hasn't run yet", 'Next: Wednesday at 7:15 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await reads(row)).toEqual(['Morning brief · Mon, Wed, Fri', '7:15 AM', 'On', 'Hasn’t run yet', 'Next: Wednesday at 7:15 AM', 'What it asks', 'Run now', 'Edit'])
       expect(await focused(tab)).toBe('Edit')
       // Opened again, it has what was saved, and no mark of what was refused.
       await edit.click()
@@ -2430,7 +2430,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const row = view.locator('article.routine')
       const toggle = row.getByRole('switch', { name: 'Morning brief' })
       const now = () => Promise.all([toggle.getAttribute('aria-checked'), row.locator('.routine-state').textContent(), reads(row.locator('.lines'))])
-      expect(await now()).toEqual(['true', 'On', ["Hasn't run yet", 'Next: tomorrow at 8:00 AM']])
+      expect(await now()).toEqual(['true', 'On', ['Hasn’t run yet', 'Next: tomorrow at 8:00 AM']])
       // The switch says on or off itself: the word beside it is for the eye.
       expect(await row.locator('.routine-state > [aria-hidden="true"]').textContent()).toBe('On')
       // Ink, on and off, in either theme: nothing about it waits on anyone.
@@ -2447,7 +2447,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
 
       await toggle.focus()
       await tab.keyboard.press('Space')
-      await expect.poll(now).toEqual(['false', 'Paused', ["Hasn't run yet", 'Paused']])
+      await expect.poll(now).toEqual(['false', 'Paused', ['Hasn’t run yet', 'Paused']])
       expect(scheduled).toEqual([{ method: 'POST', bot: BOT, body: { enabled: false } }])
       expect(await ink()).toEqual([])
 
@@ -2455,12 +2455,12 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       refusal = Object.assign(new Error(quiet), { field: 'time' })
       await tab.keyboard.press('Space')
       await row.getByText(quiet).waitFor()
-      expect(await now()).toEqual(['false', 'Paused', ["Hasn't run yet", 'Paused']])
+      expect(await now()).toEqual(['false', 'Paused', ['Hasn’t run yet', 'Paused']])
       expect(scheduled.at(-1)).toEqual({ method: 'POST', bot: BOT, body: { enabled: true } })
       expect([await isFocused(toggle), await row.locator('.error:not([hidden])').getAttribute('role')]).toEqual([true, 'alert'])
 
       await tab.keyboard.press('Space')
-      await expect.poll(now).toEqual(['true', 'On', ["Hasn't run yet", 'Next: tomorrow at 8:00 AM']])
+      await expect.poll(now).toEqual(['true', 'On', ['Hasn’t run yet', 'Next: tomorrow at 8:00 AM']])
       expect(await row.getByText(quiet).isVisible()).toBe(false)
 
       // Refused again, the reason goes once the brief is moved instead.
@@ -2471,7 +2471,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await row.getByLabel('Time').fill('09:30')
       await row.getByRole('button', { name: 'Save' }).click()
       await row.getByRole('button', { name: 'Edit' }).waitFor()
-      expect([await row.getByText(quiet).isVisible(), await now()]).toEqual([false, ['true', 'On', ["Hasn't run yet", 'Next: tomorrow at 9:30 AM']]])
+      expect([await row.getByText(quiet).isVisible(), await now()]).toEqual([false, ['true', 'On', ['Hasn’t run yet', 'Next: tomorrow at 9:30 AM']]])
     })
 
     it('keeps the switch where it was moved while the change is out, whatever reads of what is scheduled come back or are asked for meanwhile', async () => {
@@ -2503,7 +2503,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
       expect([sent, await toggle.getAttribute('aria-checked')]).toEqual([0, 'false'])
       change.go()
-      await expect.poll(() => Promise.all([toggle.getAttribute('aria-checked'), reads(row.locator('.lines'))])).toEqual(['false', ["Hasn't run yet", 'Paused']])
+      await expect.poll(() => Promise.all([toggle.getAttribute('aria-checked'), reads(row.locator('.lines'))])).toEqual(['false', ['Hasn’t run yet', 'Paused']])
     })
 
     it('draws no read of what is scheduled that set out before a change and came back after it', async () => {
@@ -2513,7 +2513,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const row = view.locator('article.routine')
       const toggle = row.getByRole('switch', { name: 'Morning brief' })
       const now = () => Promise.all([toggle.getAttribute('aria-checked'), reads(row.locator('.lines'))])
-      const off = ['false', ["Hasn't run yet", 'Paused']]
+      const off = ['false', ['Hasn’t run yet', 'Paused']]
       // Set off by a reply of the brief's, and answered at once, with the
       // brief on.
       const stale = await hold((url) => url.pathname === '/api/setup/schedule', tab, true)
@@ -2584,7 +2584,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       // Turned on again, it starts as a row.
       await offer.getByRole('button', { name: 'Turn on' }).click()
       await row.getByRole('button', { name: 'Edit' }).waitFor()
-      expect(await reads(row)).toEqual(['Morning brief · Weekdays', '8:00 AM', 'On', "Hasn't run yet", 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
+      expect(await reads(row)).toEqual(['Morning brief · Weekdays', '8:00 AM', 'On', 'Hasn’t run yet', 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
 
       // A Save sent before the view was left and opened again closes nothing
       // in the Edit opened since.
@@ -2666,7 +2666,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const row = view.locator('article.routine')
       const lines = () => reads(row.locator('.lines'))
       const toggle = row.getByRole('switch', { name: 'Morning brief' })
-      expect(await lines()).toEqual(["Hasn't run yet", 'Paused'])
+      expect(await lines()).toEqual(['Hasn’t run yet', 'Paused'])
       // While it is asked, the switch is held too, marked so as it keeps focus.
       const asked = await hold((url) => url.pathname === '/api/setup/schedule/morning-brief/run', tab)
       await row.getByRole('button', { name: 'Run now' }).click()
@@ -2737,7 +2737,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const view = await openScheduled(tab)
       const rows = view.locator('article.routine:visible')
       expect(await rows.count()).toBe(2)
-      expect(await reads(rows.nth(0))).toEqual(['Day summary · Every day', '6:00 PM', 'Off', "Hasn't run yet", 'Set in bot.toml.'])
+      expect(await reads(rows.nth(0))).toEqual(['Day summary · Every day', '6:00 PM', 'Off', 'Hasn’t run yet', 'Set in bot.toml.'])
       expect(await reads(rows.nth(1))).toEqual([
         'Standup',
         'On',
@@ -2772,7 +2772,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         ],
         [
           { last: ran('2026-12-14T08:00:00.000Z', '2026-12-14T08:31:00.000Z', { detail: "ran late: Agentda wasn't running at its time", late: 'stopped' }) },
-          ['8:00 AM', 'Morning brief · Weekdays', "Ran today at 8:31 AM, late: Agentda wasn't running at 8:00 AM", 'Next: tomorrow at 8:00 AM'],
+          ['8:00 AM', 'Morning brief · Weekdays', 'Ran today at 8:31 AM, late: Agentda wasn’t running at 8:00 AM', 'Next: tomorrow at 8:00 AM'],
         ],
         [
           { last: ran('run-now:2026-12-14T10:15:00.000Z', '2026-12-14T10:15:40.000Z', { detail: 'run now', manual: true }) },
@@ -2780,7 +2780,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         ],
         [
           { last: ran('2026-12-11T08:00:00.000Z', '2026-12-11T11:00:00.000Z', { status: 'skipped', detail: "Agentda wasn't running" }) },
-          ['8:00 AM', 'Morning brief · Weekdays', "Didn't run on Friday at 8:00 AM: Agentda wasn't running", 'Next: tomorrow at 8:00 AM'],
+          ['8:00 AM', 'Morning brief · Weekdays', 'Didn’t run on Friday at 8:00 AM: Agentda wasn’t running', 'Next: tomorrow at 8:00 AM'],
         ],
         [
           { last: ran('2026-12-02T08:00:00.000Z', '2026-12-02T08:00:30.000Z', { status: 'error', detail: 'GitHub answered 502' }) },
@@ -2795,9 +2795,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
           { time: '09:30', days: [0, 6], last: ran('2026-12-13T09:30:00.000Z', '2026-12-13T09:30:30.000Z'), next: '2026-12-19T09:30:00.000Z' },
           ['9:30 AM', 'Morning brief · Weekends', 'Ran yesterday at 9:30 AM', 'Next: Saturday at 9:30 AM'],
         ],
-        [{ time: '08:00', days: [1, 3, 5], last: null, next: '2026-12-16T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Wed, Fri', "Hasn't run yet", 'Next: Wednesday at 8:00 AM']],
-        [{ days: [0, 1], next: '2026-12-20T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Sun', "Hasn't run yet", 'Next: Sunday at 8:00 AM']],
-        [{ days: [1], next: '2026-12-21T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon', "Hasn't run yet", 'Next: 21 Dec at 8:00 AM']],
+        [{ time: '08:00', days: [1, 3, 5], last: null, next: '2026-12-16T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Wed, Fri', 'Hasn’t run yet', 'Next: Wednesday at 8:00 AM']],
+        [{ days: [0, 1], next: '2026-12-20T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon, Sun', 'Hasn’t run yet', 'Next: Sunday at 8:00 AM']],
+        [{ days: [1], next: '2026-12-21T08:00:00.000Z' }, ['8:00 AM', 'Morning brief · Mon', 'Hasn’t run yet', 'Next: 21 Dec at 8:00 AM']],
       ]
       for (const [change, words] of says) {
         Object.assign(b, change)
@@ -2824,9 +2824,9 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       const view = await openScheduled(tab)
       const rows = view.locator('article.routine')
       expect(await reads(rows.nth(0))).toEqual(['Morning brief · Weekdays', '8:00 AM', 'On', 'In Europe/London time', 'Ran on Friday at 8:00 AM', 'Next: tomorrow at 8:00 AM', 'What it asks', 'Run now', 'Edit'])
-      expect(await reads(rows.nth(1))).toEqual(['Day summary · Every day', '6:00 PM', 'On', 'In Europe/London time', "Hasn't run yet", 'Next: today at 6:00 PM', 'Set in bot.toml.'])
-      expect(await reads(rows.nth(2))).toEqual(['Standup · Weekdays', '9:30 AM', 'On', "Hasn't run yet", 'Next: today at 9:30 AM', 'Set in bot.toml.'])
-      expect(await reads(rows.nth(3))).toEqual(['Night check', 'On', 'Runs on its own schedule: 0 21 * * *', "Hasn't run yet", 'Next: today at 11:00 AM', 'Set in bot.toml.'])
+      expect(await reads(rows.nth(1))).toEqual(['Day summary · Every day', '6:00 PM', 'On', 'In Europe/London time', 'Hasn’t run yet', 'Next: today at 6:00 PM', 'Set in bot.toml.'])
+      expect(await reads(rows.nth(2))).toEqual(['Standup · Weekdays', '9:30 AM', 'On', 'Hasn’t run yet', 'Next: today at 9:30 AM', 'Set in bot.toml.'])
+      expect(await reads(rows.nth(3))).toEqual(['Night check', 'On', 'Runs on its own schedule: 0 21 * * *', 'Hasn’t run yet', 'Next: today at 11:00 AM', 'Set in bot.toml.'])
       // Its label in the thread says the same.
       logAt('2026-12-14T08:00:40Z', 'bot', 'Nothing is waiting on you.', briefReply(brief()))
       await expect.poll(async () => plain(await tab.locator('.routine-mark').textContent())).toBe('Morning brief · scheduled for 8:00 AM (Europe/London time)')
@@ -2966,14 +2966,14 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
       await note(notes.length - 1).waitFor()
       const shown = await Promise.all(notes.map(async (_, i) => [plain(await note(i).locator('p').first().textContent()), ...(await note(i).getByRole('button').allTextContents())]))
       expect(shown).toEqual([
-        ["Morning brief didn't run at 8:00 AM: Agentda wasn't running.", 'Run now'],
-        ["Morning brief didn't run: GitHub isn't connected.", 'Open Connections'],
-        ["Morning brief didn't run at 8:00 AM: the run before it was still going."],
-        ["Morning brief didn't run at 8:00 AM: soft budget reached: 50 turns per day (estimate)."],
-        ["Morning brief didn't run at 8:00 AM: assistant is recording a routine right now — stop the recording first."],
-        ["Day summary didn't run at 6:00 PM: missed while this computer was asleep."],
-        ["Morning brief didn't run at 8:00 AM (America/New York time): quiet hours (23:00–7:00).", 'Run now'],
-        ["Morning brief didn't run at 8:00 AM: Agentda wasn't running."],
+        ['Morning brief didn’t run at 8:00 AM: Agentda wasn’t running.', 'Run now'],
+        ['Morning brief didn’t run: GitHub isn’t connected.', 'Open Connections'],
+        ['Morning brief didn’t run at 8:00 AM: the run before it was still going.'],
+        ['Morning brief didn’t run at 8:00 AM: soft budget reached: 50 turns per day (estimate).'],
+        ['Morning brief didn’t run at 8:00 AM: assistant is recording a routine right now — stop the recording first.'],
+        ['Day summary didn’t run at 6:00 PM: missed while this computer was asleep.'],
+        ['Morning brief didn’t run at 8:00 AM (America/New York time): quiet hours (23:00–7:00).', 'Run now'],
+        ['Morning brief didn’t run at 8:00 AM: Agentda wasn’t running.'],
       ])
       // Not read out: nothing waits on the person.
       await tab.evaluate(() => new Promise((r) => setTimeout(r, 100)))
@@ -3585,7 +3585,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         await page.getByRole('button', { name: 'Scheduled', exact: true }).click()
         await view.getByRole('heading', { name: 'Scheduled', level: 1 }).waitFor()
       }
-      const nothing = [`Nothing is scheduled for ${iso('Aria')}.`, "The morning brief needs a bot that can use GitHub's tools, such as your assistant."]
+      const nothing = [`Nothing is scheduled for ${iso('Aria')}.`, 'The morning brief needs a bot that can use GitHub’s tools, such as your assistant.']
       // What the view shows, and where focus is.
       const shown = async () => [await reads(view.locator('.routines')), await page.evaluate(() => document.activeElement?.textContent)]
 
@@ -3975,7 +3975,7 @@ describe.runIf(live)('chat page in a real browser, against a stubbed daemon', ()
         await small.getByRole('button', { name: 'Scheduled', exact: true }).click()
         const view = small.locator('#setup')
         await view.locator('.routines > :not([hidden])').first().waitFor()
-        expect(await reads(view.locator('.routines'))).toEqual([`Nothing is scheduled for ${iso('W'.repeat(40))}.`, "The morning brief needs a bot that can use GitHub's tools, such as your assistant."])
+        expect(await reads(view.locator('.routines'))).toEqual([`Nothing is scheduled for ${iso('W'.repeat(40))}.`, 'The morning brief needs a bot that can use GitHub’s tools, such as your assistant.'])
         expect(await overflow(small)).toBe(0)
       } finally {
         await ctx.close()

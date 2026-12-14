@@ -1618,6 +1618,8 @@ const isBrief = (r) => r?.id === BRIEF && !!r.readsOnly
 const NOTHING_TO_READ = "GitHub isn't connected"
 const CAPPED = 'soft budget reached:'
 const STILL_GOING = 'the run before it was still going'
+// Said in the page's own sentence, a reason is set as the page sets its words.
+const curly = (s) => s.replace(/'/g, '’')
 const here = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 // A zone this browser can say a time in. One the daemon's cron reader takes,
 // such as UTC+5, need not be.
@@ -1713,7 +1715,7 @@ function skipNote(m) {
   const tz = zoned(r.tz)
   const when = r.manual || !Number.isFinite(slot) ? '' : ` at ${at(slot, tz)}${tz === here() ? '' : ` (${zoneName(tz)} time)`}`
   const fix = !isBrief(r) ? [] : why === NOTHING_TO_READ ? [connections()] : skipped && why !== STILL_GOING && !why.startsWith(CAPPED) ? runNow() : []
-  return h('div', { class: 'note' }, icon('alert'), h('div', {}, h('p', {}, `${routineName(r.id)} didn't run${when}: ${why}${/[.!?]$/.test(why) ? '' : '.'}`), fix))
+  return h('div', { class: 'note' }, icon('alert'), h('div', {}, h('p', {}, `${routineName(r.id)} didn’t run${when}: ${curly(why)}${/[.!?]$/.test(why) ? '' : '.'}`), fix))
 }
 
 // What a turn is doing, in words. A brief is nobody's question.
@@ -3582,14 +3584,14 @@ const scheduleView = (() => {
   function lastWords(r, tz) {
     const l = r.last
     if (going(r)) return 'Running now'
-    if (!l) return "Hasn't run yet"
+    if (!l) return 'Hasn’t run yet'
     const asked = l.manual ? l.occurrence.slice('run-now:'.length) : l.occurrence
     const slot = `${dayWords(asked, tz)} at ${at(asked, tz)}`
-    const why = l.detail ? `: ${l.detail}` : ''
-    if (l.status === 'skipped') return `Didn't run ${slot}${why}`
+    const why = l.detail ? `: ${curly(l.detail)}` : ''
+    if (l.status === 'skipped') return `Didn’t run ${slot}${why}`
     if (l.status === 'error') return `Stopped with an error ${slot}${why}`
     if (l.manual) return `Ran ${slot} (Run now)`
-    if (l.late) return `Ran ${dayWords(l.ranAt, tz)} at ${at(l.ranAt, tz)}, late: ${l.late === 'asleep' ? 'this computer was asleep' : "Agentda wasn't running"} at ${at(asked, tz)}`
+    if (l.late) return `Ran ${dayWords(l.ranAt, tz)} at ${at(l.ranAt, tz)}, late: ${l.late === 'asleep' ? 'this computer was asleep' : 'Agentda wasn’t running'} at ${at(asked, tz)}`
     return `Ran ${slot}`
   }
   const nextWords = (r, tz) => (!r.enabled ? (r.editable ? 'Paused' : '') : r.next ? `Next: ${dayWords(r.next, tz, true)} at ${at(r.next, tz)}` : '')
@@ -3607,7 +3609,7 @@ const scheduleView = (() => {
       nextWords(r, tz),
     ].filter(Boolean).map((x) => h('p', {}, x))
   }
-  const github = () => h('div', { class: 'inline' }, h('p', { class: 'about' }, "GitHub isn't connected yet, so the brief would have nothing to read."), connections())
+  const github = () => h('div', { class: 'inline' }, h('p', { class: 'about' }, 'GitHub isn’t connected yet, so the brief would have nothing to read.'), connections())
 
   // Time and Days, as Turn on and Edit ask for them. A refusal that names one
   // is said under it, and it is marked and focused, as on the New bot form.
@@ -3667,7 +3669,7 @@ const scheduleView = (() => {
   const offerError = h('p', { class: 'error', role: 'alert', hidden: true })
   const offer = h('form', { class: 'routine stack', 'aria-labelledby': offerTitle.id, hidden: true },
     offerTitle,
-    h('p', { class: 'about' }, "Each morning it searches GitHub for what's waiting on you: reviews you've been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything."),
+    h('p', { class: 'about' }, 'Each morning it searches GitHub for what’s waiting on you: reviews you’ve been asked for, issues assigned to you and your open pull requests. It writes a short brief in this chat, with links. It only reads: it never comments, sends, changes or saves anything.'),
     offerGithub,
     offerWhen.el,
     offerError,
@@ -3862,7 +3864,7 @@ const scheduleView = (() => {
   const nothingFine = h('p', { class: 'fine' })
   const nothing = h('div', { class: 'stack', hidden: true }, nothingText, nothingFine)
   const routines = h('div', { class: 'routines' }, failure, offer, brief.el, nothing)
-  const after = h('p', { class: 'fine', hidden: true }, "If this computer is asleep or Agentda isn't running at the brief's time, it runs once both are back, up to 3 hours late. Missed for longer, it's skipped, with a note in the chat.")
+  const after = h('p', { class: 'fine', hidden: true }, 'If this computer is asleep or Agentda isn’t running at the brief’s time, it runs once both are back, up to 3 hours late. Missed for longer, it’s skipped, with a note in the chat.')
   const el = h('div', { class: 'scheduled' }, heading, lede, routines, after,
     h('div', { class: 'setup-foot' }, h('button', { class: 'btn', type: 'button', onclick: () => openChat() }, 'Done')))
 
@@ -3936,7 +3938,7 @@ const scheduleView = (() => {
     } else if (failed.status !== 401 && current(o) && n > o.shown) {
       // Focus in what is hidden, such as Edit's time, goes to Try again.
       const lost = routines.contains(document.activeElement)
-      problem(failText, new Error(`Couldn't read what's scheduled: ${failed.message}`), nameOf(named))
+      problem(failText, new Error(`Couldn’t read what’s scheduled: ${failed.message}`), nameOf(named))
       for (const x of [offer, brief.el, nothing, after]) x.hidden = true
       failure.hidden = false
       for (const row of rows.values()) row.el.remove()
@@ -3997,7 +3999,7 @@ const scheduleView = (() => {
     lede.textContent = `${botName(true, named)} does these on its own while this computer is awake and Agentda is running.${rows.size ? '' : ' What they find shows up in this chat.'}`
     nothingText.textContent = `Nothing is scheduled for ${botName(false, named)}.`
     // Of the assistant itself, "such as your assistant" would be no help.
-    nothingFine.textContent = `The morning brief needs a bot that can use GitHub's tools${named?.default ? '' : ', such as your assistant'}.`
+    nothingFine.textContent = `The morning brief needs a bot that can use GitHub’s tools${named?.default ? '' : ', such as your assistant'}.`
   }
 
   offer.addEventListener('submit', async (e) => {

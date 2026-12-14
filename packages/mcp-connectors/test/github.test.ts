@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { connector, ConnectorRuntime, MAX_OUTPUT, untrustedTools } from '../src/index'
+import { connector, ConnectorRuntime, listedTitle, MAX_OUTPUT, untrustedTools } from '../src/index'
 import { MockApi } from './mock'
 
 // GitHub beyond the conformance sweep: what the tools behind "list my open
@@ -242,6 +242,16 @@ describe('GitHub connector on the wire', () => {
     expect(JSON.parse((await rt.call('issues_list', { owner: 'octo', repo: 'demo' })).text).map((i: any) => i.title)).toEqual(kept)
     api.reply(200, kept.map((title, n) => pull(n + 1, title)))
     expect(JSON.parse((await rt.call('prs_list', { owner: 'octo', repo: 'demo' })).text).map((p: any) => p.title)).toEqual(kept)
+  })
+
+  // A calendar invite or a shared file can carry a title of any length, and
+  // each of these took seconds while the check backtracked.
+  it('reads a long title a stranger wrote in linear time', () => {
+    const long = ['a'.repeat(100_000), `See https://x${'.'.repeat(100_000)}`, `See https://x${','.repeat(100_000)}a`]
+    const t0 = performance.now()
+    const shown = long.map(listedTitle)
+    expect(performance.now() - t0).toBeLessThan(500)
+    expect(shown).toEqual([long[0], `See (link removed)${'.'.repeat(100_000)}`, 'See (link removed)'])
   })
 
   it('issue_get still returns the whole body: it is where an excerpt sends the model', async () => {
